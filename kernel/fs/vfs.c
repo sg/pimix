@@ -536,6 +536,14 @@ long vfs_pread(int fd, void *buf, size_t n, uint64_t offset)
 
     if (!f || !readable(f))
         return -EBADF;
+    if (f->ops->size) {
+        // a device reads at the file's own position, which is put back afterwards
+        uint64_t saved = f->offset;
+        f->offset = offset;
+        long got = f->ops->read(f, buf, n);
+        f->offset = saved;
+        return got;
+    }
     return v && v->ops->read ? v->ops->read(v, buf, n, offset) : -ESPIPE;
 }
 
@@ -546,6 +554,13 @@ long vfs_pwrite(int fd, const void *buf, size_t n, uint64_t offset)
 
     if (!f || !writable(f))
         return -EBADF;
+    if (f->ops->size) {
+        uint64_t saved = f->offset;
+        f->offset = offset;
+        long put = f->ops->write(f, buf, n);
+        f->offset = saved;
+        return put;
+    }
     return v && v->ops->write ? v->ops->write(v, buf, n, offset) : -ESPIPE;
 }
 
@@ -554,14 +569,24 @@ int vfs_lseek(int fd, int64_t *offset, int whence)
     struct file *f = fd_file(fd);
     int64_t base;
 
+    uint64_t size;
+
     if (!f)
         return -EBADF;
-    if (f->ops != &vnode_file_ops || !(S_ISREG(f->vnode->mode) || S_ISDIR(f->vnode->mode)))
+    if (f->ops->size) {
+        int err = f->ops->size(f, &size);
+
+        if (err)
+            return err;
+    } else if (f->ops == &vnode_file_ops && (S_ISREG(f->vnode->mode) || S_ISDIR(f->vnode->mode))) {
+        size = f->vnode->size;
+    } else {
         return -ESPIPE;
+    }
     switch (whence) {
     case 0: base = 0; break;
     case 1: base = (int64_t)f->offset; break;
-    case 2: base = (int64_t)f->vnode->size; break;
+    case 2: base = (int64_t)size; break;
     default: return -EINVAL;
     }
     if (*offset < -base || *offset > INT64_MAX - base)

@@ -9,6 +9,7 @@
 #include <sys/stat.h>
 
 #include "check.h"
+#include "fs_stubs.h"
 #include "core/kmem.h"
 #include "core/kprintf.h"
 #include "core/pmem.h"
@@ -20,86 +21,6 @@
 #include "fs/vfs.h"
 
 #define PAGES 512u
-
-// What the file layer needs from the rest of the kernel.
-
-static struct fs_context context = { .umask = 022 };
-static struct fs_context *current_context = &context;
-static long blocks_live;
-// the allocation that fails, counted down from here; 0 for none
-static long fail_at;
-static char logged[256];
-
-struct fs_context *fs_context(void)
-{
-    return current_context;
-}
-
-int64_t ktime_seconds(void)
-{
-    return 1767225600;
-}
-
-void *kmalloc(size_t size)
-{
-    if (fail_at && --fail_at == 0)
-        return NULL;
-    blocks_live++;
-    return malloc(size);
-}
-
-void *kzalloc(size_t size)
-{
-    void *p = kmalloc(size);
-
-    if (p)
-        memset(p, 0, size);
-    return p;
-}
-
-void kfree(void *p)
-{
-    if (p)
-        blocks_live--;
-    free(p);
-}
-
-void kprintf(const char *fmt, ...)
-{
-    va_list ap;
-
-    va_start(ap, fmt);
-    vsnprintf(logged + strlen(logged), sizeof logged - strlen(logged), fmt, ap);
-    va_end(ap);
-}
-
-size_t klog_read(uint32_t *pos, char *buf, size_t n)
-{
-    size_t have = strlen(logged), from = *pos < have ? *pos : have;
-    size_t got = have - from < n ? have - from : n;
-
-    memcpy(buf, logged + from, got);
-    *pos = (uint32_t)(from + got);
-    return got;
-}
-
-int waitq_sleep(struct waitq *q, uint32_t ticks)
-{
-    (void)q;
-    (void)ticks;
-    printf("FAIL the code under test went to sleep, which nothing here would end\n");
-    exit(1);
-}
-
-int waitq_sleep_signal(struct waitq *q, uint32_t ticks)
-{
-    return waitq_sleep(q, ticks);
-}
-
-void waitq_wake_all(struct waitq *q)
-{
-    (void)q;
-}
 
 // Helpers.
 

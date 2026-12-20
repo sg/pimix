@@ -7,7 +7,7 @@
 #include "core/kprintf.h"
 #include "fs/tmpfs.h"
 
-#define DEV_MAX 32
+#define DEV_MAX 48
 
 static struct {
     const struct file_ops *ops;
@@ -15,7 +15,7 @@ static struct {
 } devices[DEV_MAX];
 static unsigned device_count;
 
-int dev_register(const char *name, const struct file_ops *ops, uint32_t mode, void *data)
+static int add(const char *name, const struct file_ops *ops, uint32_t mode, void *data)
 {
     char path[5 + PIMIX_NAME_MAX + 1] = "/dev/";
 
@@ -26,13 +26,30 @@ int dev_register(const char *name, const struct file_ops *ops, uint32_t mode, vo
     strcpy(path + 5, name);
 
     // a device's number is its place in the table plus one, so that 0 is never a device
-    int err = vfs_mknod(path, S_IFCHR | (mode & 0777), device_count + 1);
+    int err = vfs_mknod(path, mode, device_count + 1);
     if (err)
         return err;
     devices[device_count].ops = ops;
     devices[device_count].data = data;
     device_count++;
     return 0;
+}
+
+int dev_register(const char *name, const struct file_ops *ops, uint32_t mode, void *data)
+{
+    return add(name, ops, S_IFCHR | (mode & 0777), data);
+}
+
+int dev_register_block(const char *name, const struct file_ops *ops, uint32_t mode, void *data)
+{
+    return add(name, ops, S_IFBLK | (mode & 0777), data);
+}
+
+void *dev_data(const struct vnode *v, const struct file_ops *ops)
+{
+    if (v->rdev == 0 || v->rdev > device_count || devices[v->rdev - 1].ops != ops)
+        return NULL;
+    return devices[v->rdev - 1].data;
 }
 
 int dev_open(struct vnode *v, struct file *f)

@@ -256,6 +256,18 @@ struct pimix_winsize {
 // pimix_vt_font; one with no glyphs brings back the font the system starts with.
 #define PIMIX_VTSETFONT  0x5680
 
+// The requests ioctl() takes on a block device, which is a whole SD card or a partition of
+// one. The first stores the device's size in bytes in a uint64_t, the second the size of a
+// sector in an int, and the third the sector of the whole device at which a partition starts
+// in a uint32_t.
+#define PIMIX_BLKGETSIZE64 0x4200
+#define PIMIX_BLKSSZGET    0x4201
+#define PIMIX_BLKGETSTART  0x4202
+// reads the partition table again, on a whole device none of whose partitions is mounted
+#define PIMIX_BLKRRPART    0x4203
+// writes what is waiting to be written, and forgets what has been read
+#define PIMIX_BLKFLSBUF    0x4204
+
 // Glyphs for the characters from first to first + count - 1: for each, height bytes, one for
 // each row from the top, whose bit 7 is the leftmost of the width pixels.
 struct pimix_vt_font {

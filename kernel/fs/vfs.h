@@ -87,6 +87,9 @@ struct file_ops {
     int (*ioctl)(struct file *f, unsigned long request, void *arg);
     // Called when the last descriptor for the file is closed.
     void (*close)(struct file *f);
+    // For a device that has a size, which lets its files be read and written at any place in
+    // it: read and write then start at file->offset and move it on.
+    int (*size)(struct file *f, uint64_t *size);
 };
 
 struct file {
