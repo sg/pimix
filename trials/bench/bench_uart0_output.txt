@@ -1,0 +1,25 @@
+bench: start
+cpu: RP2350 A2, clk_sys 150000000 Hz
+psram: 8192 KB, qmi m1 timing 0x60242202, flash m0 timing 0x60007206
+psram memset: 9361 KB/s
+psram to psram memcpy: 4531 KB/s
+sram to psram memcpy: 9119 KB/s
+psram to sram memcpy: 25859 KB/s
+psram scattered read: 545 ns each
+sort, code in flash, data in sram: 80381 us
+sort, code in flash, data in psram: 213721 us
+sort, code in sram, data in sram: 84127 us
+sort, code in sram, data in psram: 199549 us
+clk_peri: 150000000 Hz
+lcd spi at 25000000 Hz (asked 25000000): one frame in 99633 us
+lcd spi at 37500000 Hz (asked 50000000): one frame in 66414 us
+lcd spi at 37500000 Hz (asked 62500000): one frame in 66413 us
+lcd spi at 75000000 Hz (asked 75000000): one frame in 33207 us
+keyboard controller version (0x01): 00 16 in 5041 us
+keyboard controller key status (0x04): 00 00 in 4825 us
+keyboard controller key fifo (0x09): 00 00 in 4825 us
+keyboard controller lcd backlight (0x05): 05 20 in 4825 us
+keyboard controller keyboard backlight (0x0a): 0a 00 in 4825 us
+keyboard controller battery (0x0b): 0b da in 4825 us
+bench: done
+
