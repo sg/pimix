@@ -21,7 +21,8 @@ ln -s motd "$work/root/etc/rc"
 printf '#!/bin/sh\n' > "$work/root/bin/tool"
 chmod 755 "$work/root/bin/tool"
 printf 'an added file\n' > "$work/added"
-"$repo/tools/mkbootfs" -o "$work/boot.img" --mtime 1234567890 --add bin/added="$work/added" "$work/root"
+"$repo/tools/mkbootfs" -o "$work/boot.img" --mtime 1234567890 --add bin/added="$work/added" \
+    --dir tmp=1777 --dir var/empty "$work/root"
 
 # each test is listed with the kernel sources it needs
 while read -r name sources; do

@@ -811,15 +811,18 @@ static void test_boot_archive(const char *file)
 
     CHECK(vfs_mkdir("/etc", 0700) == 0);
     CHECK(bootfs_unpack(archive, size) == 0);
-    CHECK(same(names("/", 256), "bin dev etc readme"));
+    CHECK(same(names("/", 256), "bin dev etc readme tmp var"));
+    CHECK(same(names("/var", 256), "empty") && same(names("/var/empty", 256), ""));
     CHECK(same(names("/bin", 256), "added tool"));
     CHECK(same(names("/etc", 256), "motd rc"));
     CHECK(same(get("/readme"), "about this system\n"));
     CHECK(same(get("/etc/motd"), "welcome\n"));
     CHECK(same(get("/etc/rc"), "welcome\n"));
     CHECK(same(get("/bin/added"), "an added file\n"));
-    // a directory that was there already takes the mode the archive gives it
+    // a directory that was there already takes the mode the archive gives it, and the mask
+    // for new files takes nothing away from any of them
     CHECK(mode_of("/etc") == (S_IFDIR | 0755));
+    CHECK(mode_of("/tmp") == (S_IFDIR | 01777) && mode_of("/var/empty") == (S_IFDIR | 0755));
     CHECK(mode_of("/bin/tool") == (S_IFREG | 0755) && mode_of("/readme") == (S_IFREG | 0644));
     CHECK(vfs_stat("/etc/rc", 0, &st) == 0 && S_ISLNK(st.mode));
     CHECK(vfs_stat("/readme", 0, &st) == 0 && st.mtime.sec == 1234567890 && st.uid == 0);
@@ -856,7 +859,8 @@ static void test_boot_archive(const char *file)
     for (const char *const *p = (const char *const[]){ "/readme", "/etc/motd", "/etc/rc", "/bin/tool", "/bin/added", NULL };
          *p; p++)
         CHECK(vfs_unlink(*p) == 0);
-    CHECK(vfs_rmdir("/etc") == 0 && vfs_rmdir("/bin") == 0);
+    CHECK(vfs_rmdir("/etc") == 0 && vfs_rmdir("/bin") == 0 && vfs_rmdir("/tmp") == 0);
+    CHECK(vfs_rmdir("/var/empty") == 0 && vfs_rmdir("/var") == 0);
     free(archive);
     free(pristine);
 }

@@ -30,7 +30,7 @@ static int unpack_entry(const uint8_t *archive, uint32_t total, const struct boo
     if (S_ISDIR(e->mode)) {
         err = vfs_mkdir(path, e->mode & 07777);
         if (err == -EEXIST)
-            err = vfs_chmod(path, e->mode & 07777);
+            err = 0;
     } else if (S_ISLNK(e->mode)) {
         if (e->size >= PIMIX_PATH_MAX)
             return -EINVAL;
@@ -42,6 +42,9 @@ static int unpack_entry(const uint8_t *archive, uint32_t total, const struct boo
     } else {
         err = -EINVAL;
     }
+    // the mode in the archive is the one wanted, whatever the mask for new files is
+    if (!err)
+        err = vfs_chmod(path, e->mode & 07777);
     if (!err)
         err = vfs_lookup(path, 0, &v);
     if (err)
