@@ -462,7 +462,6 @@ SYSCALL(setid)
     return a0 == 0 ? 0 : -EPERM;
 }
 
-#ifdef PIMIX_SELFTEST_SYSCALL
 static char hostname[PIMIX_HOST_NAME_MAX + 1] = "pimix";
 
 SYSCALL(uname)
@@ -491,6 +490,7 @@ SYSCALL(sethostname)
     return 0;
 }
 
+#ifdef PIMIX_SELFTEST_SYSCALL
 SYSCALL(selftest)
 {
     return (long)(a0 + 2 * a1 + 3 * a2 + 4 * a3 + 5 * a4 + 6 * a5);
@@ -550,9 +550,9 @@ static const syscall_fn table[SYS_COUNT] = {
     [SYS_getegid] = sys_getid,
     [SYS_setuid] = sys_setid,
     [SYS_setgid] = sys_setid,
-#ifdef PIMIX_SELFTEST_SYSCALL
     [SYS_uname] = sys_uname,
     [SYS_sethostname] = sys_sethostname,
+#ifdef PIMIX_SELFTEST_SYSCALL
     [SYS_selftest] = sys_selftest,
 #endif
 };
