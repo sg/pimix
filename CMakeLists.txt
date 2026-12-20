@@ -57,11 +57,14 @@ set(PIMIX_PROCESS_SOURCES
     ${CMAKE_SOURCE_DIR}/kernel/core/uaccess.c
     ${CMAKE_SOURCE_DIR}/kernel/core/user_entry.S
     ${CMAKE_SOURCE_DIR}/kernel/drivers/font.c
+    ${CMAKE_SOURCE_DIR}/kernel/block/bcache.c
+    ${CMAKE_SOURCE_DIR}/kernel/block/block.c
     ${CMAKE_SOURCE_DIR}/kernel/drivers/i2c.c
     ${CMAKE_SOURCE_DIR}/kernel/drivers/kbc.c
     ${CMAKE_SOURCE_DIR}/kernel/drivers/keyboard.c
     ${CMAKE_SOURCE_DIR}/kernel/drivers/lcd.c
     ${CMAKE_SOURCE_DIR}/kernel/drivers/power.c
+    ${CMAKE_SOURCE_DIR}/kernel/drivers/sd.c
     ${CMAKE_SOURCE_DIR}/kernel/drivers/uart_tty.c
     ${CMAKE_SOURCE_DIR}/kernel/fs/bootfs.c
     ${CMAKE_SOURCE_DIR}/kernel/fs/dev.c
@@ -99,6 +102,7 @@ function(pimix_kernel_image target)
     target_link_libraries(${target}
         pico_runtime
         hardware_clocks
+        hardware_dma
         hardware_gpio
         hardware_i2c
         hardware_irq

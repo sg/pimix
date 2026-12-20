@@ -8,7 +8,9 @@
 #include "core/process.h"
 #include "core/signal.h"
 #include "core/sched.h"
+#include "block/bcache.h"
 #include "drivers/kbc.h"
+#include "drivers/sd.h"
 #include "drivers/uart.h"
 #include "fs/bootfs.h"
 #include "fs/dev.h"
@@ -61,6 +63,13 @@ static void boot(void *arg)
     // the system runs from the serial port alone if the keyboard's controller does not answer
     if (kbc_init() == 0)
         keyboard_init();
+    err = bcache_init();
+    if (!err)
+        err = sd_init();
+    if (err)
+        kprintf("sd0: the SD card cannot be used: error %d\n", -err);
+    else
+        bcache_start();
 #ifdef PIMIX_TEST_DEVICES
     dev_register("panic", &panic_ops, 0200, NULL);
 #endif

@@ -5,6 +5,7 @@
 #include <sys/stat.h>
 
 #include "core/arch.h"
+#include "block/bcache.h"
 #include "core/kprintf.h"
 #include "core/ktime.h"
 #include "core/process.h"
@@ -484,9 +485,9 @@ SYSCALL(mknodat)
     return err ? err : vfs_mknodat((int)a0, (const char *)a1, type | (a2 & 07777 & ~fs_context()->umask), a3);
 }
 
-// Nothing is kept anywhere that a sync would have to write out yet.
 SYSCALL(sync)
 {
+    bcache_sync(NULL);
     return 0;
 }
 
