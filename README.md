@@ -7,7 +7,8 @@ The design, the reasons for it, and the order of work are in [PLAN.md](PLAN.md).
 
 ## Status
 
-Under construction. What exists so far:
+Under construction. `build/pimix.uf2` boots to a shell on the serial port, with about ninety
+utilities. What exists so far:
 
 - A kernel core: preemptive scheduler, timers, memory allocators, fault reports.
 - Processes that run C programs in place from flash, with system calls, memory protection and
@@ -16,9 +17,12 @@ Under construction. What exists so far:
   `/dev`, pipes, symbolic links.
 - A C library for programs (picolibc plus Pimix's own layer) and `tools/pimix-cc` to build them.
 - A terminal layer on UART0.
+- `init`, a shell, and the utilities of [sbase](https://core.suckless.org/sbase/).
 
-`build/pimix.uf2` does not start a shell yet. The test firmware under `build/tests` is what
-exercises the above.
+Not yet: the PicoCalc's own keyboard and screen, the SD card, the network, a compiler on the
+device. Nothing typed at the terminal can stop a running program yet (Ctrl-C comes with
+signals, in the next phase), so one that will not end means a reset. What is in memory is lost
+at power-off, which until the SD card is supported is every file that has been written.
 
 ## Building
 
@@ -31,11 +35,21 @@ Needed on the build machine:
   tests that run in the simulator
 
 ```sh
-third_party/fetch.sh    # once: clones picolibc at a fixed release
+third_party/fetch.sh    # once: clones picolibc and sbase at fixed versions
 ./build.sh              # builds build/pimix.uf2 and the test firmware
 ./build.sh test         # builds, then runs every test
 ./build.sh clean
 ```
+
+A program of your own is built with `tools/pimix-cc`, which takes the options of `gcc`:
+
+```sh
+tools/pimix-cc -Os -o hello hello.c
+```
+
+To have it in the image, build it in `user/CMakeLists.txt` with `pimix_program()`, as `init` is
+built there, and add it to the files given to `stage.sh`. Files other than programs go under
+`user/root`.
 
 ## Running on the PicoCalc
 
@@ -45,7 +59,8 @@ drive that appears.
 
 | File | What it is |
 |---|---|
-| `build/pimix.uf2` | the kernel |
+| `build/pimix.uf2` | the system: it boots to a shell on the serial port |
+| `build/tests/system/system_test.uf2` | the same with test programs and scripts added, under `/bin` and `/test` |
 | `build/tests/kernel/kernel_test.uf2` | scheduler, timers and allocators under load, reporting once a second |
 | `build/tests/proc/proc_test.uf2` | programs, system calls, files and memory protection |
 | `build/trials/pic/trial_pic.uf2` | position-independent programs run from flash and from PSRAM |
@@ -92,6 +107,22 @@ Unix systems do: Ctrl-S holds a program's output so that it can be read, and Ctr
 continue. Nothing is lost while output is held. A program that wants both keys for itself, as a
 full-screen editor does, turns this off for as long as it runs (`IXON` in `termios`).
 
+## The shell
+
+`sh` is Pimix's own. It is a POSIX shell in most of what scripts use: pipelines, redirections,
+here-documents, variables and their `${...}` forms, `$(...)`, `$((...))`, `if`, `while`, `until`,
+`for`, `case`, functions, `&` and `wait`, `set -e -u -x -f`. Where it differs:
+
+- The last command of a pipeline runs in the shell itself, so `echo a b | read x y` sets `x` and
+  `y`.
+- `echo` prints backslashes as they are; use `printf` for `\n` and the like.
+- `local`, `$((i++))` and prompts that expand variables (`PS1='$PWD # '`) are there although
+  POSIX does not ask for them.
+- Not there yet: job control, `trap`, `kill`, history and line editing beyond backspace and
+  Ctrl-U, `getopts`, aliases.
+
+It reads `/etc/profile` and `~/.profile` when started by `init`. `/etc/rc` is run once at start.
+
 ## Layout
 
 | Directory | Contents |
@@ -99,8 +130,9 @@ full-screen editor does, turns this off for as long as it runs (`IXON` in `termi
 | `kernel` | the kernel: `core`, `fs`, `tty`, `drivers` |
 | `include/pimix` | what the kernel and programs share: system call numbers, structures |
 | `lib` | the C library for programs |
+| `user` | `init`, the shell, how the utilities are built, and the files the system starts with |
 | `tools` | tools for the build machine: `pimix-cc`, `mkbootfs`, `chmem` |
-| `tests` | tests for the build machine (`host`), the simulator (`sim`) and the firmware they run |
+| `tests` | tests for the build machine (`host`, `sh`), the simulator (`sim`) and the firmware they run |
 | `trials` | experiments that settled design questions in PLAN.md |
 | `third_party` | `fetch.sh`, which clones what Pimix builds from but does not contain |
 
