@@ -212,7 +212,11 @@ static void process_start(void *arg)
             // closing a descriptor that is not open is not an error here
             vfs_close(a->fd);
         } else if (a->op == PIMIX_SPAWN_DUP2) {
-            err = vfs_dup2(a->fd, a->newfd);
+            // a descriptor copied onto itself is one the new program is meant to keep
+            long got = a->fd == a->newfd ? vfs_fcntl(a->fd, PIMIX_F_SETFD, 0) : vfs_dup2(a->fd, a->newfd);
+
+            if (got < 0)
+                err = (int)got;
         } else {
             int fd = vfs_open(a->path, a->oflag, a->mode);
 
