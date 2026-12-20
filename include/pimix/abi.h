@@ -77,4 +77,22 @@ struct pimix_dirent {
 // stat() with this flag describes a symbolic link itself and not the file it points to.
 #define PIMIX_STAT_NOFOLLOW 1
 
+// What spawn() does to the new process's open files before the program starts, in order.
+#define PIMIX_SPAWN_CLOSE 1
+#define PIMIX_SPAWN_DUP2  2
+#define PIMIX_SPAWN_OPEN  3
+
+struct pimix_spawn_action {
+    uint32_t op;
+    int32_t fd;
+    // for DUP2: the descriptor to make a copy of fd at
+    int32_t newfd;
+    // for OPEN: the file to open as fd
+    const char *path;
+    uint32_t oflag;
+    uint32_t mode;
+};
+
+#define PIMIX_SPAWN_ACTIONS_MAX 16
+
 #endif

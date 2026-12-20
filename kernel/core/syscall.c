@@ -2,11 +2,14 @@
 
 #include <errno.h>
 #include <signal.h>
+#include <sys/stat.h>
 
 #include "core/kprintf.h"
+#include "core/ktime.h"
 #include "core/process.h"
 #include "core/sched.h"
 #include "core/uaccess.h"
+#include "fs/vfs.h"
 #include "pimix/abi.h"
 #include "pimix/syscall.h"
 
@@ -14,54 +17,131 @@ void user_return(void) __attribute__((noreturn));
 
 typedef long (*syscall_fn)(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
 
-#define UNUSED4 uint32_t a2, uint32_t a3, uint32_t a4, uint32_t a5
-#define IGNORE4 ((void)a2, (void)a3, (void)a4, (void)a5)
+#define ARG(n) uint32_t n __attribute__((unused))
+#define SYSCALL(name) static long sys_##name(ARG(a0), ARG(a1), ARG(a2), ARG(a3), ARG(a4), ARG(a5))
 
-static long sys_exit(uint32_t code, uint32_t a1, UNUSED4)
+// Every address a program passes is checked before the kernel uses it; these give 0 or the
+// error to return.
+static int path_ok(uint32_t path)
 {
-    (void)a1;
-    IGNORE4;
-    process_exit(STATUS_EXITED(code));
+    long n = user_strnlen((const char *)path, PIMIX_PATH_MAX - 1);
+
+    return n < 0 ? (int)n : 0;
 }
 
-static long sys_getpid(uint32_t a0, uint32_t a1, UNUSED4)
+static int read_ok(uint32_t p, size_t n)
 {
-    (void)a0;
-    (void)a1;
-    IGNORE4;
+    return !n || user_readable((const void *)p, n) ? 0 : -EFAULT;
+}
+
+static int write_ok(uint32_t p, size_t n)
+{
+    return !n || user_writable((void *)p, n) ? 0 : -EFAULT;
+}
+
+// An array of strings that ends with a NULL, as the arguments and environment of a program are.
+static int vector_ok(uint32_t vector)
+{
+    const char *const *v = (const char *const *)vector;
+
+    for (unsigned i = 0; v; i++) {
+        if (i > PROC_ARGS_MAX / sizeof *v)
+            return -E2BIG;
+        if (!user_readable(&v[i], sizeof v[i]))
+            return -EFAULT;
+        if (!v[i])
+            break;
+
+        long n = user_strnlen(v[i], PROC_ARGS_MAX);
+        if (n < 0)
+            return n == -ENAMETOOLONG ? -E2BIG : (int)n;
+    }
+    return 0;
+}
+
+static uint64_t pair(uint32_t low, uint32_t high)
+{
+    return ((uint64_t)high << 32) | low;
+}
+
+SYSCALL(exit)
+{
+    process_exit(STATUS_EXITED(a0));
+}
+
+SYSCALL(spawn)
+{
+    const struct pimix_spawn_action *actions = (const struct pimix_spawn_action *)a3;
+    int err = path_ok(a0);
+
+    if (!err)
+        err = vector_ok(a1);
+    if (!err)
+        err = vector_ok(a2);
+    if (!err && a4 > PIMIX_SPAWN_ACTIONS_MAX)
+        err = -EINVAL;
+    if (!err)
+        err = read_ok(a3, a4 * sizeof *actions);
+    for (uint32_t i = 0; !err && i < a4; i++) {
+        if (actions[i].op == PIMIX_SPAWN_OPEN)
+            err = path_ok((uint32_t)actions[i].path);
+        else if (actions[i].op != PIMIX_SPAWN_CLOSE && actions[i].op != PIMIX_SPAWN_DUP2)
+            err = -EINVAL;
+    }
+    if (err)
+        return err;
+    return process_spawn((const char *)a0, (const char *const *)a1, (const char *const *)a2, actions, a4);
+}
+
+SYSCALL(execve)
+{
+    int err = path_ok(a0);
+
+    if (!err)
+        err = vector_ok(a1);
+    if (!err)
+        err = vector_ok(a2);
+    if (!err)
+        err = process_exec((const char *)a0, (const char *const *)a1, (const char *const *)a2);
+    if (err)
+        return err;
+    // the program that made the call is gone, and with it the place for a result
+    preempt_enable();
+    user_return();
+}
+
+SYSCALL(waitpid)
+{
+    if (a1 && !user_writable((void *)a1, sizeof(int)))
+        return -EFAULT;
+    return process_wait((int)a0, (int *)a1, (int)a2);
+}
+
+SYSCALL(getpid)
+{
     return process_current()->pid;
 }
 
-static long sys_getppid(uint32_t a0, uint32_t a1, UNUSED4)
+SYSCALL(getppid)
 {
-    (void)a0;
-    (void)a1;
-    IGNORE4;
     return process_current()->parent->pid;
 }
 
-static long sys_brk(uint32_t addr, uint32_t a1, UNUSED4)
+SYSCALL(brk)
 {
-    (void)a1;
-    IGNORE4;
-    return (long)process_brk(addr);
+    return (long)process_brk(a0);
 }
 
-static long sys_sched_yield(uint32_t a0, uint32_t a1, UNUSED4)
+SYSCALL(sched_yield)
 {
-    (void)a0;
-    (void)a1;
-    IGNORE4;
     sched_yield();
     return 0;
 }
 
-static long sys_nanosleep(uint32_t req, uint32_t rem, UNUSED4)
+SYSCALL(nanosleep)
 {
-    const struct pimix_timespec *ts = (const struct pimix_timespec *)req;
+    const struct pimix_timespec *ts = (const struct pimix_timespec *)a0;
 
-    (void)rem;
-    IGNORE4;
     if (!user_readable(ts, sizeof *ts))
         return -EFAULT;
     if (ts->sec < 0 || ts->nsec < 0 || ts->nsec >= 1000000000)
@@ -77,38 +157,296 @@ static long sys_nanosleep(uint32_t req, uint32_t rem, UNUSED4)
     return 0;
 }
 
-static long sys_waitpid(uint32_t pid, uint32_t status, uint32_t options, uint32_t a3, uint32_t a4, uint32_t a5)
+SYSCALL(clock_gettime)
 {
-    int *out = (int *)status;
+    struct pimix_timespec *ts = (struct pimix_timespec *)a1;
+    uint64_t us;
 
-    (void)a3;
-    (void)a4;
-    (void)a5;
-    if (out && !user_writable(out, sizeof *out))
+    if (!user_writable(ts, sizeof *ts))
         return -EFAULT;
-    return process_wait((int)pid, out, (int)options);
+    if (a0 == PIMIX_CLOCK_REALTIME)
+        us = ktime_real_us();
+    else if (a0 == PIMIX_CLOCK_MONOTONIC)
+        us = ktime_monotonic_us();
+    else
+        return -EINVAL;
+    ts->sec = (int64_t)(us / 1000000);
+    ts->nsec = (int32_t)(us % 1000000) * 1000;
+    ts->unused = 0;
+    return 0;
 }
 
-// Until there are files, what a program writes to its standard output or error goes to the
-// kernel log.
-static long sys_write(uint32_t fd, uint32_t buf, uint32_t n, uint32_t a3, uint32_t a4, uint32_t a5)
+SYSCALL(clock_settime)
 {
-    const char *text = (const char *)buf;
+    const struct pimix_timespec *ts = (const struct pimix_timespec *)a1;
 
-    (void)a3;
-    (void)a4;
-    (void)a5;
-    if (fd != 1 && fd != 2)
-        return -EBADF;
-    if (!user_readable(text, n))
+    if (!user_readable(ts, sizeof *ts))
         return -EFAULT;
-    for (uint32_t done = 0; done < n; done += 200)
-        kprintf("%.*s", (int)(n - done < 200 ? n - done : 200), text + done);
-    return (long)n;
+    if (a0 != PIMIX_CLOCK_REALTIME || ts->sec < 0 || ts->nsec < 0 || ts->nsec >= 1000000000)
+        return -EINVAL;
+    ktime_set((uint64_t)ts->sec * 1000000 + (uint32_t)ts->nsec / 1000);
+    return 0;
+}
+
+SYSCALL(open)
+{
+    int err = path_ok(a0);
+
+    return err ? err : vfs_open((const char *)a0, a1, a2);
+}
+
+SYSCALL(close)
+{
+    return vfs_close((int)a0);
+}
+
+SYSCALL(read)
+{
+    int err = write_ok(a1, a2);
+
+    return err ? err : vfs_read((int)a0, (void *)a1, a2);
+}
+
+SYSCALL(write)
+{
+    int err = read_ok(a1, a2);
+
+    return err ? err : vfs_write((int)a0, (const void *)a1, a2);
+}
+
+// pread() and pwrite() take the offset as two words, low then high.
+SYSCALL(pread)
+{
+    int err = write_ok(a1, a2);
+
+    return err ? err : vfs_pread((int)a0, (void *)a1, a2, pair(a3, a4));
+}
+
+SYSCALL(pwrite)
+{
+    int err = read_ok(a1, a2);
+
+    return err ? err : vfs_pwrite((int)a0, (const void *)a1, a2, pair(a3, a4));
+}
+
+// The offset is passed by address, and the new position comes back the same way.
+SYSCALL(lseek)
+{
+    if (!user_writable((void *)a1, sizeof(int64_t)))
+        return -EFAULT;
+    return vfs_lseek((int)a0, (int64_t *)a1, (int)a2);
+}
+
+SYSCALL(fstat)
+{
+    if (!user_writable((void *)a1, sizeof(struct pimix_stat)))
+        return -EFAULT;
+    return vfs_fstat((int)a0, (struct pimix_stat *)a1);
+}
+
+SYSCALL(stat)
+{
+    int err = path_ok(a0);
+
+    if (!err && !user_writable((void *)a1, sizeof(struct pimix_stat)))
+        err = -EFAULT;
+    return err ? err : vfs_stat((const char *)a0, !(a2 & PIMIX_STAT_NOFOLLOW), (struct pimix_stat *)a1);
+}
+
+SYSCALL(dup)
+{
+    return vfs_dup((int)a0, 0, 0);
+}
+
+SYSCALL(dup2)
+{
+    return vfs_dup2((int)a0, (int)a1);
+}
+
+SYSCALL(pipe)
+{
+    if (!user_writable((void *)a0, 2 * sizeof(int)))
+        return -EFAULT;
+    return vfs_pipe((int *)a0);
+}
+
+SYSCALL(fcntl)
+{
+    return vfs_fcntl((int)a0, (int)a1, a2);
+}
+
+// What the third argument means depends on the device, which is what checks it.
+SYSCALL(ioctl)
+{
+    return vfs_ioctl((int)a0, a1, (void *)a2);
+}
+
+SYSCALL(getdents)
+{
+    int err = write_ok(a1, a2);
+
+    return err ? err : vfs_getdents((int)a0, (void *)a1, a2);
+}
+
+SYSCALL(chdir)
+{
+    int err = path_ok(a0);
+
+    return err ? err : vfs_chdir((const char *)a0);
+}
+
+SYSCALL(fchdir)
+{
+    return vfs_fchdir((int)a0);
+}
+
+SYSCALL(getcwd)
+{
+    int err = write_ok(a0, a1);
+
+    return err ? err : vfs_getcwd((char *)a0, a1);
+}
+
+SYSCALL(mkdir)
+{
+    int err = path_ok(a0);
+
+    return err ? err : vfs_mkdir((const char *)a0, a1);
+}
+
+SYSCALL(rmdir)
+{
+    int err = path_ok(a0);
+
+    return err ? err : vfs_rmdir((const char *)a0);
+}
+
+SYSCALL(unlink)
+{
+    int err = path_ok(a0);
+
+    return err ? err : vfs_unlink((const char *)a0);
+}
+
+SYSCALL(rename)
+{
+    int err = path_ok(a0);
+
+    if (!err)
+        err = path_ok(a1);
+    return err ? err : vfs_rename((const char *)a0, (const char *)a1);
+}
+
+SYSCALL(link)
+{
+    int err = path_ok(a0);
+
+    if (!err)
+        err = path_ok(a1);
+    return err ? err : vfs_link((const char *)a0, (const char *)a1);
+}
+
+SYSCALL(symlink)
+{
+    int err = path_ok(a0);
+
+    if (!err)
+        err = path_ok(a1);
+    return err ? err : vfs_symlink((const char *)a0, (const char *)a1);
+}
+
+SYSCALL(readlink)
+{
+    int err = path_ok(a0);
+
+    if (!err)
+        err = write_ok(a1, a2);
+    return err ? err : vfs_readlink((const char *)a0, (char *)a1, a2);
+}
+
+SYSCALL(chmod)
+{
+    int err = path_ok(a0);
+
+    return err ? err : vfs_chmod((const char *)a0, a1);
+}
+
+SYSCALL(chown)
+{
+    int err = path_ok(a0);
+
+    return err ? err : vfs_chown((const char *)a0, a1, a2);
+}
+
+SYSCALL(utimens)
+{
+    int err = path_ok(a0);
+
+    if (!err && a1)
+        err = read_ok(a1, 2 * sizeof(struct pimix_timespec));
+    return err ? err : vfs_utimens((const char *)a0, (const struct pimix_timespec *)a1);
+}
+
+// The length is two words, low then high.
+SYSCALL(truncate)
+{
+    int err = path_ok(a0);
+
+    return err ? err : vfs_truncate((const char *)a0, pair(a1, a2));
+}
+
+SYSCALL(ftruncate)
+{
+    return vfs_ftruncate((int)a0, pair(a1, a2));
+}
+
+SYSCALL(access)
+{
+    int err = path_ok(a0);
+
+    return err ? err : vfs_access((const char *)a0, (int)a1);
+}
+
+SYSCALL(umask)
+{
+    struct fs_context *c = fs_context();
+    uint32_t old = c->umask;
+
+    c->umask = a0 & 0777;
+    return (long)old;
+}
+
+SYSCALL(mknod)
+{
+    uint32_t type = a1 & S_IFMT;
+    int err = path_ok(a0);
+
+    if (!type)
+        type = S_IFREG;
+    if (!err && type != S_IFREG && type != S_IFCHR && type != S_IFBLK && type != S_IFIFO)
+        err = -EINVAL;
+    return err ? err : vfs_mknod((const char *)a0, type | (a1 & 07777 & ~fs_context()->umask), a2);
+}
+
+// Nothing is kept anywhere that a sync would have to write out yet.
+SYSCALL(sync)
+{
+    return 0;
+}
+
+// Every process runs as the superuser for now.
+SYSCALL(getid)
+{
+    return 0;
+}
+
+SYSCALL(setid)
+{
+    return a0 == 0 ? 0 : -EPERM;
 }
 
 #ifdef PIMIX_SELFTEST_SYSCALL
-static long sys_selftest(uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a4, uint32_t a5)
+SYSCALL(selftest)
 {
     return (long)(a0 + 2 * a1 + 3 * a2 + 4 * a3 + 5 * a4 + 6 * a5);
 }
@@ -116,13 +454,56 @@ static long sys_selftest(uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3, uin
 
 static const syscall_fn table[SYS_COUNT] = {
     [SYS_exit] = sys_exit,
+    [SYS_spawn] = sys_spawn,
+    [SYS_execve] = sys_execve,
     [SYS_waitpid] = sys_waitpid,
     [SYS_getpid] = sys_getpid,
     [SYS_getppid] = sys_getppid,
     [SYS_brk] = sys_brk,
     [SYS_sched_yield] = sys_sched_yield,
     [SYS_nanosleep] = sys_nanosleep,
+    [SYS_clock_gettime] = sys_clock_gettime,
+    [SYS_clock_settime] = sys_clock_settime,
+    [SYS_open] = sys_open,
+    [SYS_close] = sys_close,
+    [SYS_read] = sys_read,
     [SYS_write] = sys_write,
+    [SYS_lseek] = sys_lseek,
+    [SYS_fstat] = sys_fstat,
+    [SYS_stat] = sys_stat,
+    [SYS_dup] = sys_dup,
+    [SYS_dup2] = sys_dup2,
+    [SYS_pipe] = sys_pipe,
+    [SYS_fcntl] = sys_fcntl,
+    [SYS_ioctl] = sys_ioctl,
+    [SYS_getdents] = sys_getdents,
+    [SYS_chdir] = sys_chdir,
+    [SYS_fchdir] = sys_fchdir,
+    [SYS_getcwd] = sys_getcwd,
+    [SYS_mkdir] = sys_mkdir,
+    [SYS_rmdir] = sys_rmdir,
+    [SYS_unlink] = sys_unlink,
+    [SYS_rename] = sys_rename,
+    [SYS_link] = sys_link,
+    [SYS_symlink] = sys_symlink,
+    [SYS_readlink] = sys_readlink,
+    [SYS_chmod] = sys_chmod,
+    [SYS_chown] = sys_chown,
+    [SYS_utimens] = sys_utimens,
+    [SYS_truncate] = sys_truncate,
+    [SYS_ftruncate] = sys_ftruncate,
+    [SYS_access] = sys_access,
+    [SYS_umask] = sys_umask,
+    [SYS_mknod] = sys_mknod,
+    [SYS_sync] = sys_sync,
+    [SYS_pread] = sys_pread,
+    [SYS_pwrite] = sys_pwrite,
+    [SYS_getuid] = sys_getid,
+    [SYS_geteuid] = sys_getid,
+    [SYS_getgid] = sys_getid,
+    [SYS_getegid] = sys_getid,
+    [SYS_setuid] = sys_setid,
+    [SYS_setgid] = sys_setid,
 #ifdef PIMIX_SELFTEST_SYSCALL
     [SYS_selftest] = sys_selftest,
 #endif

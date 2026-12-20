@@ -3,6 +3,7 @@
 #include <errno.h>
 #include <signal.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 
 #include "core/arch.h"
@@ -18,11 +19,15 @@
 
 void user_return(void) __attribute__((noreturn));
 
+// What a file has to start with to be run by the program its first line gives.
+#define SCRIPT_LINE_MAX 128
+
 // A program loaded and ready for its first instruction.
 struct image {
     uint8_t *block;
     size_t block_size;
     void *text_copy;
+    void *file_copy;
     uint32_t brk;
     // where the exception frame that starts the program is
     uint32_t sp;
@@ -44,11 +49,18 @@ static int last_pid;
 void process_init(void)
 {
     list_add_tail(&all_processes, &process0.all);
+    process0.fs.umask = 022;
 }
 
 struct process *process_current(void)
 {
-    return current_task->proc ? current_task->proc : &process0;
+    // before the first task runs, whatever the kernel does is done by process 0
+    return current_task && current_task->proc ? current_task->proc : &process0;
+}
+
+struct fs_context *fs_context(void)
+{
+    return &process_current()->fs;
 }
 
 static struct process *process_find(int pid)
@@ -99,6 +111,7 @@ static void image_free(struct image *im)
 {
     pmem_free(im->block);
     pmem_free(im->text_copy);
+    pmem_free(im->file_copy);
 }
 
 static int image_build(const uint8_t *file, size_t size, const char *const argv[], const char *const envp[],
@@ -168,6 +181,7 @@ static void image_install(struct process *p, struct task *t, const struct image 
     p->block = im->block;
     p->block_size = im->block_size;
     p->text_copy = im->text_copy;
+    p->file_copy = im->file_copy;
     p->brk_min = p->brk = im->brk;
 
     memset(&t->uregs, 0, sizeof t->uregs);
@@ -178,10 +192,77 @@ static void image_install(struct process *p, struct task *t, const struct image 
     t->ustack_limit = p->brk;
 }
 
+// A copy in kernel memory of the actions spawn() was given, with the paths they refer to
+// after them, for the new process to carry out before its program starts.
+struct spawn_plan {
+    unsigned count;
+    struct pimix_spawn_action action[];
+};
+
 static void process_start(void *arg)
 {
-    (void)arg;
+    struct spawn_plan *plan = arg;
+    int err = 0;
+
+    preempt_disable();
+    for (unsigned i = 0; plan && i < plan->count && !err; i++) {
+        const struct pimix_spawn_action *a = &plan->action[i];
+
+        if (a->op == PIMIX_SPAWN_CLOSE) {
+            // closing a descriptor that is not open is not an error here
+            vfs_close(a->fd);
+        } else if (a->op == PIMIX_SPAWN_DUP2) {
+            err = vfs_dup2(a->fd, a->newfd);
+        } else {
+            int fd = vfs_open(a->path, a->oflag, a->mode);
+
+            if (fd >= 0 && fd != a->fd) {
+                err = vfs_dup2(fd, a->fd);
+                vfs_close(fd);
+            } else if (fd < 0) {
+                err = fd;
+            }
+        }
+    }
+    kfree(plan);
+    // only now, so that an action can make a copy of a file that is not otherwise passed on
+    fs_context_exec(fs_context());
+    preempt_enable();
+    if (err < 0)
+        process_exit(STATUS_EXITED(127));
     user_return();
+}
+
+// Makes the process that will run an image and its task, as a child of the caller.
+static int process_create(const char *name, struct image *im, struct spawn_plan *plan)
+{
+    struct process *p = kzalloc(sizeof *p);
+
+    if (!p)
+        return -ENOMEM;
+    strncpy(p->name, name, sizeof p->name - 1);
+    list_init(&p->children);
+    list_init(&p->child_wait.tasks);
+
+    // the new task must not run before it has been given its program
+    preempt_disable();
+    struct task *t = kthread_create(p->name, process_start, plan, PRIO_USER, KSTACK_SIZE);
+    if (!t) {
+        preempt_enable();
+        kfree(p);
+        return -ENOMEM;
+    }
+    image_install(p, t, im);
+    t->proc = p;
+    p->task = t;
+    p->parent = process_current();
+    p->pid = pid_alloc();
+    fs_context_copy(&p->fs, &p->parent->fs);
+    list_add_tail(&p->parent->children, &p->sibling);
+    list_add_tail(&all_processes, &p->all);
+    int pid = p->pid;
+    preempt_enable();
+    return pid;
 }
 
 int process_spawn_image(const char *name, const uint8_t *image, size_t size, const char *const argv[],
@@ -192,35 +273,164 @@ int process_spawn_image(const char *name, const uint8_t *image, size_t size, con
 
     if (err)
         return err;
-
-    struct process *p = kzalloc(sizeof *p);
-    if (!p) {
+    int pid = process_create(name, &im, NULL);
+    if (pid < 0)
         image_free(&im);
-        return -ENOMEM;
-    }
-    strncpy(p->name, name, sizeof p->name - 1);
-    list_init(&p->children);
-    list_init(&p->child_wait.tasks);
-
-    // the new task must not run before it has been given its program
-    preempt_disable();
-    struct task *t = kthread_create(p->name, process_start, NULL, PRIO_USER, KSTACK_SIZE);
-    if (!t) {
-        preempt_enable();
-        image_free(&im);
-        kfree(p);
-        return -ENOMEM;
-    }
-    image_install(p, t, &im);
-    t->proc = p;
-    p->task = t;
-    p->parent = process_current();
-    p->pid = pid_alloc();
-    list_add_tail(&p->parent->children, &p->sibling);
-    list_add_tail(&all_processes, &p->all);
-    int pid = p->pid;
-    preempt_enable();
     return pid;
+}
+
+static const char *base_name(const char *path)
+{
+    const char *slash = strrchr(path, '/');
+
+    return slash ? slash + 1 : path;
+}
+
+// Loads the program in the file at path. A file that starts with "#!" is a script, and what
+// is loaded is the program its first line gives, with the path of the script as an argument.
+static int image_load(const char *path, const char *const argv[], const char *const envp[], struct image *im,
+                      int depth)
+{
+    struct vnode *v;
+    size_t size = 0;
+    int err = vfs_lookup(path, 1, &v);
+
+    if (err)
+        return err;
+    if (!S_ISREG(v->mode) || !(v->mode & 0111)) {
+        err = S_ISDIR(v->mode) ? -EISDIR : -EACCES;
+        vnode_put(v);
+        return err;
+    }
+
+    // a file whose bytes are in flash is used where it lies; any other is read into PSRAM
+    const uint8_t *file = v->ops->map ? v->ops->map(v, &size) : NULL;
+    void *copy = NULL;
+    if (!file) {
+        size = (size_t)v->size;
+        copy = pmem_alloc(size ? size : 1);
+        long got = copy ? vfs_read_whole(v, copy, size) : -ENOMEM;
+
+        if (got != (long)size) {
+            pmem_free(copy);
+            vnode_put(v);
+            return got < 0 ? (int)got : -EIO;
+        }
+        file = copy;
+    }
+    vnode_put(v);
+
+    if (size >= 2 && file[0] == '#' && file[1] == '!') {
+        char line[SCRIPT_LINE_MAX];
+        size_t n = size - 2 < sizeof line - 1 ? size - 2 : sizeof line - 1;
+        unsigned argc = 0;
+
+        memcpy(line, file + 2, n);
+        line[n] = 0;
+        pmem_free(copy);
+        if (depth || !strchr(line, '\n'))
+            return -ENOEXEC;
+        *strchr(line, '\n') = 0;
+
+        // the line holds the interpreter and at most one argument for it
+        char *interp = line + strspn(line, " \t");
+        char *arg = interp + strcspn(interp, " \t");
+        if (*arg) {
+            *arg++ = 0;
+            arg += strspn(arg, " \t");
+            for (char *end = arg + strlen(arg); end > arg && (end[-1] == ' ' || end[-1] == '\t');)
+                *--end = 0;
+        }
+        if (!*interp)
+            return -ENOEXEC;
+
+        while (argv && argv[argc])
+            argc++;
+        const char **args = kmalloc((argc + 4) * sizeof *args);
+        unsigned at = 0;
+        if (!args)
+            return -ENOMEM;
+        args[at++] = interp;
+        if (*arg)
+            args[at++] = arg;
+        args[at++] = path;
+        for (unsigned i = 1; i < argc; i++)
+            args[at++] = argv[i];
+        args[at] = NULL;
+        err = image_load(interp, args, envp, im, depth + 1);
+        kfree(args);
+        return err;
+    }
+
+    err = image_build(file, size, argv, envp, im);
+    // the copy of the file is needed from here on only if the program's text runs inside it
+    if (err || im->text_copy)
+        pmem_free(copy);
+    else
+        im->file_copy = copy;
+    return err;
+}
+
+int process_spawn(const char *path, const char *const argv[], const char *const envp[],
+                  const struct pimix_spawn_action *actions, unsigned count)
+{
+    struct spawn_plan *plan = NULL;
+    struct image im;
+
+    if (count > PIMIX_SPAWN_ACTIONS_MAX)
+        return -EINVAL;
+    if (count) {
+        size_t paths = 0;
+
+        for (unsigned i = 0; i < count; i++)
+            if (actions[i].op == PIMIX_SPAWN_OPEN)
+                paths += strlen(actions[i].path) + 1;
+        plan = kmalloc(sizeof *plan + count * sizeof plan->action[0] + paths);
+        if (!plan)
+            return -ENOMEM;
+
+        char *at = (char *)&plan->action[count];
+        plan->count = count;
+        for (unsigned i = 0; i < count; i++) {
+            plan->action[i] = actions[i];
+            if (actions[i].op == PIMIX_SPAWN_OPEN) {
+                strcpy(at, actions[i].path);
+                plan->action[i].path = at;
+                at += strlen(at) + 1;
+            }
+        }
+    }
+
+    int err = image_load(path, argv, envp, &im, 0);
+    if (!err) {
+        err = process_create(base_name(path), &im, plan);
+        if (err < 0)
+            image_free(&im);
+    }
+    if (err < 0)
+        kfree(plan);
+    return err;
+}
+
+int process_exec(const char *path, const char *const argv[], const char *const envp[])
+{
+    struct task *t = current_task;
+    struct process *p = t->proc;
+    struct image im;
+    // the arguments are in the memory about to be given up, so the new image is complete
+    // before anything of the old one goes
+    int err = image_load(path, argv, envp, &im, 0);
+
+    if (err)
+        return err;
+    memset(p->name, 0, sizeof p->name);
+    strncpy(p->name, base_name(path), sizeof p->name - 1);
+    pmem_free(p->block);
+    pmem_free(p->text_copy);
+    pmem_free(p->file_copy);
+    image_install(p, t, &im);
+    fs_context_exec(&p->fs);
+    return 0;
 }
 
 int process_make_init(int pid)
@@ -247,10 +457,13 @@ void process_exit(int status)
         kpanic("init ended with status %#x", (unsigned)status);
 
     preempt_disable();
+    fs_context_release(&p->fs);
     pmem_free(p->block);
     pmem_free(p->text_copy);
+    pmem_free(p->file_copy);
     p->block = NULL;
     p->text_copy = NULL;
+    p->file_copy = NULL;
 
     // children that outlive their parent are waited for by init
     struct process *heir = init ? init : &process0;

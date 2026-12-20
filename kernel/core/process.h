@@ -6,6 +6,8 @@
 
 #include "core/list.h"
 #include "core/sched.h"
+#include "fs/vfs.h"
+#include "pimix/abi.h"
 
 #define PROC_NAME_MAX  16
 // what a program gets for its heap and stack when its file does not say
@@ -46,6 +48,9 @@ struct process {
     size_t block_size;
     // the text in PSRAM, for a file that could not be run from where it lay
     void *text_copy;
+    // the whole executable file in PSRAM, for one whose bytes are not in flash
+    void *file_copy;
+    struct fs_context fs;
     uint32_t brk_min;
     uint32_t brk;
     struct fault_note fault;
@@ -61,6 +66,13 @@ struct process *process_current(void);
 // value.
 int process_spawn_image(const char *name, const uint8_t *image, size_t size, const char *const argv[],
                         const char *const envp[]);
+// Starts the program in the file at path, as posix_spawn() does: the new process has the
+// caller's open files and directory, changed by the actions; returns its process id or a
+// negative errno value. An action that fails ends the new process with status 127.
+int process_spawn(const char *path, const char *const argv[], const char *const envp[],
+                  const struct pimix_spawn_action *actions, unsigned count);
+// Replaces the calling process's program, as execve() does; returns only on failure.
+int process_exec(const char *path, const char *const argv[], const char *const envp[]);
 // Makes a process the one that inherits the children of processes that end, and that must
 // never end itself.
 int process_make_init(int pid);

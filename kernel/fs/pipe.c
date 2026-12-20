@@ -1,0 +1,135 @@
+#include "fs/pipe.h"
+
+#include <errno.h>
+#include <string.h>
+
+#include "core/arch.h"
+#include "core/kmem.h"
+#include "core/pmem.h"
+#include "core/sched.h"
+
+#define PIPE_SIZE PMEM_PAGE_SIZE
+
+struct pipe {
+    uint8_t *buf;
+    uint32_t head;
+    uint32_t used;
+    uint32_t readers;
+    uint32_t writers;
+    struct waitq read_wait;
+    struct waitq write_wait;
+};
+
+static const struct file_ops read_ops, write_ops;
+
+// Sleeps until the other end does something. The kernel is not preempted by other tasks, so
+// nothing can change between the caller's test and the sleep.
+static void wait_on(struct waitq *q)
+{
+    uint32_t state = irq_save();
+
+    waitq_sleep(q, 0);
+    irq_restore(state);
+}
+
+static long pipe_read(struct file *f, void *buf, size_t n)
+{
+    struct pipe *p = f->data;
+    uint8_t *out = buf;
+
+    if (!n)
+        return 0;
+    while (!p->used) {
+        // with nobody left to write, the end of what was written is the end of the file
+        if (!p->writers)
+            return 0;
+        if (f->flags & PIMIX_O_NONBLOCK)
+            return -EAGAIN;
+        wait_on(&p->read_wait);
+    }
+
+    size_t got = n < p->used ? n : p->used;
+    size_t first = PIPE_SIZE - p->head < got ? PIPE_SIZE - p->head : got;
+
+    memcpy(out, p->buf + p->head, first);
+    memcpy(out + first, p->buf, got - first);
+    p->head = (p->head + (uint32_t)got) % PIPE_SIZE;
+    p->used -= (uint32_t)got;
+    waitq_wake_all(&p->write_wait);
+    return (long)got;
+}
+
+static long pipe_write(struct file *f, const void *buf, size_t n)
+{
+    struct pipe *p = f->data;
+    const uint8_t *in = buf;
+    size_t done = 0;
+
+    while (done < n) {
+        // a small write waits for room for all of it, so that it arrives in one piece
+        size_t need = n <= PIPE_ATOMIC ? n : 1;
+
+        if (!p->readers)
+            return done ? (long)done : -EPIPE;
+        if (PIPE_SIZE - p->used < need) {
+            if (f->flags & PIMIX_O_NONBLOCK)
+                return done ? (long)done : -EAGAIN;
+            wait_on(&p->write_wait);
+            continue;
+        }
+
+        size_t room = PIPE_SIZE - p->used, chunk = n - done < room ? n - done : room;
+        uint32_t tail = (p->head + p->used) % PIPE_SIZE;
+        size_t first = PIPE_SIZE - tail < chunk ? PIPE_SIZE - tail : chunk;
+
+        memcpy(p->buf + tail, in + done, first);
+        memcpy(p->buf, in + done + first, chunk - first);
+        p->used += (uint32_t)chunk;
+        done += chunk;
+        waitq_wake_all(&p->read_wait);
+    }
+    return (long)done;
+}
+
+static void pipe_close(struct file *f)
+{
+    struct pipe *p = f->data;
+
+    if (f->ops == &read_ops)
+        p->readers--;
+    else
+        p->writers--;
+    // whoever waits at the other end has to learn that nothing more will come
+    waitq_wake_all(&p->read_wait);
+    waitq_wake_all(&p->write_wait);
+    if (!p->readers && !p->writers) {
+        pmem_free(p->buf);
+        kfree(p);
+    }
+}
+
+static const struct file_ops read_ops = { .read = pipe_read, .close = pipe_close };
+static const struct file_ops write_ops = { .write = pipe_write, .close = pipe_close };
+
+int pipe_create(struct file *ends[2])
+{
+    struct pipe *p = kzalloc(sizeof *p);
+
+    ends[0] = file_alloc(&read_ops, NULL, PIMIX_O_RDONLY);
+    ends[1] = file_alloc(&write_ops, NULL, PIMIX_O_WRONLY);
+    if (p)
+        p->buf = pmem_alloc(PIPE_SIZE);
+    if (!p || !p->buf || !ends[0] || !ends[1]) {
+        if (p)
+            pmem_free(p->buf);
+        kfree(p);
+        kfree(ends[0]);
+        kfree(ends[1]);
+        return -ENFILE;
+    }
+    list_init(&p->read_wait.tasks);
+    list_init(&p->write_wait.tasks);
+    p->readers = p->writers = 1;
+    ends[0]->data = ends[1]->data = p;
+    return 0;
+}

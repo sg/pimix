@@ -20,6 +20,9 @@
 #include "core/process.h"
 #include "core/sched.h"
 #include "drivers/uart.h"
+#include "fs/dev.h"
+#include "fs/tmpfs.h"
+#include "fs/vfs.h"
 #include "hardware/psram.h"
 #include "hardware/uart.h"
 
@@ -154,11 +157,27 @@ static void board_only(int c)
     }
 }
 
+// The programs inherit their standard input, output and error from this task, which gives
+// them the kernel log for all three.
+static void files_init(void)
+{
+    vfs_init();
+    int err = vfs_mount(tmpfs_create(), "/");
+    if (!err)
+        err = dev_init();
+    for (int fd = 0; !err && fd < 3; fd++)
+        if (vfs_open("/dev/kmsg", PIMIX_O_RDWR, 0) != fd)
+            err = -EIO;
+    if (err)
+        kpanic("the file system could not be set up: %d", err);
+}
+
 static void tester(void *arg)
 {
     size_t pages = 0, heap = 0;
 
     (void)arg;
+    files_init();
     for (unsigned pass = 1;; pass++) {
         one_pass();
         // let the tasks of the programs that have ended be freed before memory is counted

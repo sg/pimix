@@ -1,0 +1,179 @@
+#ifndef PIMIX_FS_VFS_H
+#define PIMIX_FS_VFS_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "core/list.h"
+#include "pimix/abi.h"
+
+// The layer between the file system calls and the file systems: names are resolved here, and
+// every open file, directory, device and pipe is a struct file.
+//
+// Kernel code runs without being preempted by other tasks, so none of this takes locks; an
+// operation that sleeps (a read from an empty pipe) must not rely on anything staying the
+// same across the sleep except what it holds a reference to.
+
+#define FD_MAX            32
+#define VFS_SYMLINK_DEPTH 8
+
+struct vnode;
+struct file;
+struct mount;
+
+// What a file system implements for its files and directories; a member it leaves NULL makes
+// the operation fail with a fitting error.
+struct vnode_ops {
+    // Directories. Names are single components and never "." or "..", except for lookup,
+    // which must answer both.
+    int (*lookup)(struct vnode *dir, const char *name, struct vnode **out);
+    int (*create)(struct vnode *dir, const char *name, uint32_t mode, uint32_t rdev, struct vnode **out);
+    int (*mkdir)(struct vnode *dir, const char *name, uint32_t mode);
+    int (*unlink)(struct vnode *dir, const char *name);
+    int (*rmdir)(struct vnode *dir, const char *name);
+    int (*rename)(struct vnode *from, const char *old, struct vnode *to, const char *new);
+    int (*link)(struct vnode *dir, const char *name, struct vnode *target);
+    int (*symlink)(struct vnode *dir, const char *name, const char *target);
+    // Fills one entry and moves *pos past it; returns 1, or 0 at the end of the directory.
+    int (*readdir)(struct vnode *dir, uint64_t *pos, struct pimix_dirent *out, char *name);
+
+    // Files and symbolic links.
+    long (*read)(struct vnode *v, void *buf, size_t n, uint64_t offset);
+    long (*write)(struct vnode *v, const void *buf, size_t n, uint64_t offset);
+    int (*truncate)(struct vnode *v, uint64_t size);
+    long (*readlink)(struct vnode *v, char *buf, size_t n);
+    // The file's bytes if they lie in one piece in memory that will never move or change,
+    // which lets a program run from where it is stored.
+    const void *(*map)(struct vnode *v, size_t *size);
+
+    // Called after the mode, owner or times in the vnode have been changed, for a file system
+    // that keeps them somewhere else as well.
+    int (*attr_changed)(struct vnode *v);
+    // Called when the last reference goes.
+    void (*release)(struct vnode *v);
+};
+
+struct vnode {
+    const struct vnode_ops *ops;
+    struct mount *mount;
+    // the file system mounted on this directory, if there is one
+    struct mount *covered_by;
+    uint32_t refs;
+    uint32_t mode;
+    uint32_t uid;
+    uint32_t gid;
+    uint32_t nlink;
+    uint32_t ino;
+    uint32_t rdev;
+    uint64_t size;
+    int64_t atime;
+    int64_t mtime;
+    int64_t ctime;
+};
+
+struct mount {
+    struct list link;
+    struct vnode *root;
+    // the directory this file system hides, NULL for the root file system
+    struct vnode *covers;
+    uint32_t dev;
+};
+
+struct file_ops {
+    // Called for a device when it is opened, after the file has been pointed at it.
+    int (*open)(struct file *f);
+    long (*read)(struct file *f, void *buf, size_t n);
+    long (*write)(struct file *f, const void *buf, size_t n);
+    int (*ioctl)(struct file *f, unsigned long request, void *arg);
+    // Called when the last descriptor for the file is closed.
+    void (*close)(struct file *f);
+};
+
+struct file {
+    const struct file_ops *ops;
+    // NULL for a pipe
+    struct vnode *vnode;
+    void *data;
+    uint64_t offset;
+    uint32_t flags;
+    uint32_t refs;
+};
+
+// What a process carries of the file system.
+struct fs_context {
+    struct vnode *cwd;
+    struct file *fd[FD_MAX];
+    uint32_t cloexec;
+    uint32_t umask;
+};
+
+// The calling process's.
+struct fs_context *fs_context(void);
+
+void vfs_init(void);
+// Mounts a file system on the directory at path; the first one mounted, on "/", becomes the
+// root of the whole tree.
+int vfs_mount(struct mount *m, const char *path);
+
+struct vnode *vnode_ref(struct vnode *v);
+void vnode_put(struct vnode *v);
+// For a file system to set up a vnode it has just made.
+void vnode_init(struct vnode *v, const struct vnode_ops *ops, struct mount *m, uint32_t mode);
+
+// Path resolution. Each gives a reference that the caller must put.
+int vfs_lookup(const char *path, int follow, struct vnode **out);
+// Stops at the directory that holds, or would hold, the last component, which goes to name
+// (PIMIX_NAME_MAX + 1 bytes).
+int vfs_lookup_parent(const char *path, struct vnode **dir, char *name);
+
+// The system calls, taking and returning what they do, with kernel addresses.
+int vfs_open(const char *path, uint32_t flags, uint32_t mode);
+int vfs_close(int fd);
+long vfs_read(int fd, void *buf, size_t n);
+long vfs_write(int fd, const void *buf, size_t n);
+long vfs_pread(int fd, void *buf, size_t n, uint64_t offset);
+long vfs_pwrite(int fd, const void *buf, size_t n, uint64_t offset);
+int vfs_lseek(int fd, int64_t *offset, int whence);
+int vfs_fstat(int fd, struct pimix_stat *st);
+int vfs_stat(const char *path, int follow, struct pimix_stat *st);
+int vfs_dup(int fd, int least, int cloexec);
+int vfs_dup2(int from, int to);
+int vfs_pipe(int fds[2]);
+long vfs_fcntl(int fd, int cmd, unsigned long arg);
+int vfs_ioctl(int fd, unsigned long request, void *arg);
+long vfs_getdents(int fd, void *buf, size_t n);
+int vfs_chdir(const char *path);
+int vfs_fchdir(int fd);
+long vfs_getcwd(char *buf, size_t n);
+int vfs_mkdir(const char *path, uint32_t mode);
+int vfs_mknod(const char *path, uint32_t mode, uint32_t rdev);
+int vfs_rmdir(const char *path);
+int vfs_unlink(const char *path);
+int vfs_rename(const char *from, const char *to);
+int vfs_link(const char *target, const char *path);
+int vfs_symlink(const char *target, const char *path);
+long vfs_readlink(const char *path, char *buf, size_t n);
+int vfs_chmod(const char *path, uint32_t mode);
+int vfs_chown(const char *path, uint32_t uid, uint32_t gid);
+int vfs_utimens(const char *path, const struct pimix_timespec times[2]);
+int vfs_truncate(const char *path, uint64_t size);
+int vfs_ftruncate(int fd, uint64_t size);
+int vfs_access(const char *path, int mode);
+
+// For the rest of the kernel.
+struct file *file_alloc(const struct file_ops *ops, struct vnode *v, uint32_t flags);
+struct file *file_ref(struct file *f);
+void file_put(struct file *f);
+// Puts f in the lowest free descriptor at or above least; returns it or -EMFILE.
+int fd_install(struct file *f, int least, int cloexec);
+struct file *fd_file(int fd);
+// What a new process starts with: the same directory and the same open files.
+void fs_context_copy(struct fs_context *to, const struct fs_context *from);
+// Closes the files a program does not pass on to the one it becomes.
+void fs_context_exec(struct fs_context *c);
+void fs_context_release(struct fs_context *c);
+
+// Fills a buffer of size bytes with the whole of a file, for the program loader.
+long vfs_read_whole(struct vnode *v, void *buf, size_t size);
+
+#endif
