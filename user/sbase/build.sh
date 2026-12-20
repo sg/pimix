@@ -22,7 +22,6 @@ if [ ! -f "$SRC/libutil/eprintf.c" ]; then
 fi
 
 # Left out, and what each is waiting for:
-#   ed kill nohup setsid   signals and sessions
 #   nice renice            priorities that a program can set
 #   tftp                   the network
 #   chroot flock           system calls Pimix does not have
@@ -30,14 +29,14 @@ fi
 #   getconf                a header that sbase's own Makefile generates
 #   bc make                their own build steps; make belongs with the compiler
 TOOLS="basename cal cat chgrp chmod chown cksum cmp cols comm cp cut date dc dd dirname du echo
-    env expand expr false find fold grep head hostname join link ln logname ls md5sum mkdir
-    mkfifo mknod mktemp mv nl od paste pathchk printenv printf pwd readlink rev rm rmdir sed seq
-    sha1sum sha224sum sha256sum sha384sum sha512sum sha512-224sum sha512-256sum sleep sort split
-    sponge strings sync tail tar tee test time touch tr true tsort tty uname unexpand uniq unlink
-    uudecode uuencode wc which whoami xargs xinstall yes"
+    ed env expand expr false find fold grep head hostname join kill link ln logname ls md5sum
+    mkdir mkfifo mknod mktemp mv nl nohup od paste pathchk printenv printf pwd readlink rev rm
+    rmdir sed seq setsid sha1sum sha224sum sha256sum sha384sum sha512sum sha512-224sum
+    sha512-256sum sleep sort split sponge strings sync tail tar tee test time touch tr true tsort
+    tty uname unexpand uniq unlink uudecode uuencode wc which whoami xargs xinstall yes"
 # These start another program in a child that does nothing else first, which is all that a
 # child made by vfork() may do.
-VFORK="find tar time xargs"
+VFORK="find setsid tar time xargs"
 
 mkdir -p "$OUT/obj" "$OUT/elf" "$OUT/bin" "$OUT/log"
 export SRC OUT VFORK

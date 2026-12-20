@@ -131,6 +131,37 @@ class SystemTest(unittest.TestCase):
         self.assertEqual(self.command("kill %1; wait %1; echo $?"), "143\n")
         self.assertEqual(self.command("jobs"), "")
 
+    def test_programs_that_use_signals(self):
+        # kill as a program of its own has the numbers the shell's has
+        self.assertEqual(self.command("/bin/kill -l 148"), "TSTP\n")
+        self.assertRegex(self.command(f"{IDLE} &"), r"^\[1\] \d+\n$")
+        self.assertRegex(self.command("/bin/kill -STOP $!; sleep 1; jobs"), rf"^\[1\]\+  Stopped +{IDLE}\n$")
+        self.assertRegex(self.command("/bin/kill -18 $!; sleep 1; jobs"), rf"^\[1\]\+  Running +{IDLE}\n$")
+        self.assertEqual(self.command("/bin/kill -s USR2 $!; wait $!; echo $?"), "140\n")
+
+        # what nohup starts is not ended by a hangup, and what it would print to the terminal
+        # goes to a file
+        self.assertEqual(self.command("sh -c 'kill -HUP $$; echo survived' > /tmp/n; cat /tmp/n"), "Hangup\n")
+        self.assertEqual(self.command("nohup sh -c 'kill -HUP $$; echo survived' > /tmp/n; cat /tmp/n"), "survived\n")
+        self.assertEqual(self.command("cd /tmp; nohup echo to a file; cat nohup.out; cd"), "to a file\n")
+
+        # what setsid starts is in a session of its own, which has no terminal
+        self.assertEqual(self.command("sh -c ': < /dev/tty && echo has one'"), "has one\n")
+        self.assertEqual(self.command("setsid sh -c ': < /dev/tty || echo has none > /tmp/s' 2> /dev/null; "
+                                      "sleep 1; cat /tmp/s"), "has none\n")
+
+        # ed, with its commands from a pipe, which include one that starts a shell
+        self.assertEqual(self.command(r"printf 'a\nhello\nworld\n.\n1s/hello/goodbye/\nw /tmp/e\nq\n' | ed; "
+                                      "cat /tmp/e"), "14\ngoodbye\nworld\n")
+        self.assertEqual(self.command(r"printf '1d\nw\n!echo from a shell\nq\n' | ed /tmp/e; cat /tmp/e"),
+                         "14\n6\nfrom a shell\n!\nworld\n")
+        # and from the terminal, where the interrupt key ends what it is doing and not ed
+        self.typed("ed /tmp/e\r", r"\n6\n")
+        self.typed("a\r", r"a\n")
+        self.typed("\x03", r"\^C\?\n")
+        self.typed("p\r", r"p\nworld\n")
+        self.typed("q\r", "(?m)" + PROMPT)
+
     def test_job_control(self):
         stopped = r"\^Z\n\[1\]\+  Stopped +{}\n/\S* # $"
         # the stop key stops the program in the foreground, which fg takes up again
