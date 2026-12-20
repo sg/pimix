@@ -19,6 +19,19 @@
 
 extern const uint8_t bootfs_start[], bootfs_end[];
 
+#ifdef PIMIX_TEST_DEVICES
+// For the tests of the whole system: writing to /dev/panic stops the kernel as a fault in it
+// would, which is otherwise not to be had from a program.
+static long panic_write(struct file *f, const void *buf, size_t n)
+{
+    (void)f;
+    (void)buf;
+    kpanic("asked for with %u bytes written to /dev/panic", (unsigned)n);
+}
+
+static const struct file_ops panic_ops = { .write = panic_write };
+#endif
+
 // The first task: makes the files the system starts with and starts init.
 static void boot(void *arg)
 {
@@ -48,6 +61,9 @@ static void boot(void *arg)
     // the system runs from the serial port alone if the keyboard's controller does not answer
     if (kbc_init() == 0)
         keyboard_init();
+#ifdef PIMIX_TEST_DEVICES
+    dev_register("panic", &panic_ops, 0200, NULL);
+#endif
 
     // init inherits these as its standard input, output and error, and so does all it starts
     for (int fd = 0; fd < 3; fd++)

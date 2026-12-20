@@ -874,15 +874,23 @@ static int drain(struct vt *vt)
 // Shows what the kernel has logged on the first terminal.
 static int drain_log(void)
 {
+    // whether the last of the log that was shown ended in the middle of a line
+    static uint8_t within_line;
     char text[64];
     size_t n = klog_read(&log_pos, text, sizeof text);
 
     if (!n || prepare(&vts[0]) < 0)
         return 0;
     for (size_t i = 0; i < n; i++) {
+        // a message starts on a line of its own, whatever a program has left on this one
+        if (!within_line && vts[0].x != 0) {
+            output(&vts[0], '\r');
+            output(&vts[0], '\n');
+        }
         if (text[i] == '\n')
             output(&vts[0], '\r');
         output(&vts[0], (uint8_t)text[i]);
+        within_line = text[i] != '\n';
     }
     return 1;
 }

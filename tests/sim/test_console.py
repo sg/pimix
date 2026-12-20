@@ -284,6 +284,41 @@ class ConsoleTest(unittest.TestCase):
         self.sim.expect(r"\x1b\[H/root # $")
         self.assertEqual(self.command("sed -n 2p /tmp/t.c; stty size"), "X\treturn 42; // answerY end\n24 80\n")
 
+    def test_editor_keys_and_a_new_size(self):
+        self.assertEqual(self.command("echo one two three > /tmp/words"), "")
+        self.sim.type("kilo /tmp/words\n")
+        self.sim.expect_screen(r"F4 Mark$")
+        # Shift with an arrow moves by a word, and Ctrl with Tab takes a tab from the line's start
+        self.sim.key("shift+right")
+        self.sim.key("shift+right")
+        self.sim.type("X")
+        self.sim.key("home")
+        self.sim.key("tab")
+        self.sim.expect_screen(r"(?m)^  one twoX three$")
+        self.sim.key("ctrl+tab")
+        self.sim.expect_screen(r"(?m)^one twoX three$")
+        # a font of another size while the editor is running: it draws itself again to fit
+        font = read_fnt(os.path.join(FONTS, "HP8x8.fnt"))
+        self.assertEqual(self.command("setfont HP8x8"), "")
+        screen = self.sim.expect_screen(r"F4 Mark$", font=font)
+        self.assertEqual((screen.cols, len(screen.lines[38])), (40, 40))
+        self.assertEqual(screen.lines[0], "one twoX three")
+        self.assertEqual(screen.lines[39], "F1 Save F2 Quit F3 Find F4 Mark")
+
+    def test_a_panic_is_shown(self):
+        # the image the tests of the whole system use, which has a device that stops the kernel
+        sim = Simulator(os.path.join(REPO, "build", "tests", "system", "system_test.uf2"), terminal=True,
+                        keyboard=True, args=("--fast",))
+        self.addCleanup(sim.close)
+        sim.expect_screen(PROMPT)
+        # another terminal is on the screen when it happens
+        sim.key("alt+f2")
+        sim.expect_screen(r"^Welcome")
+        sim.send("\recho > /dev/panic\r")
+        sim.expect(r"panic: asked for with 1 bytes written to /dev/panic\n", panic_ok=True)
+        screen = sim.expect_screen(r"(?m)^panic: asked for with 1 bytes written to /dev/panic$")
+        self.assertIn("keyboard controller: firmware", screen.text)
+
     def test_restart_keys(self):
         self.sim.key("ctrl+alt+del")
         self.sim.expect(r"The system is going down\.\n(?s:.*)Restarting\.\n")
