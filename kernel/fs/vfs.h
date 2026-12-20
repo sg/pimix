@@ -20,6 +20,7 @@
 struct vnode;
 struct file;
 struct mount;
+struct blockdev;
 
 // What a file system implements for its files and directories; a member it leaves NULL makes
 // the operation fail with a fitting error.
@@ -71,12 +72,57 @@ struct vnode {
     int64_t ctime;
 };
 
+// What a file system does for the whole of itself. Any of these may be left NULL.
+struct mount_ops {
+    // Puts everything the file system holds in memory of its own into the block cache, which
+    // the caller then has written to the device.
+    int (*sync)(struct mount *m);
+    // Called when nothing of the file system is in use but its root, and that only by the
+    // mount: does what sync does and then frees everything, the mount included.
+    void (*unmount)(struct mount *m);
+    int (*statfs)(struct mount *m, struct pimix_statfs *st);
+    // Called before the file system changes between one that can be written and one that
+    // cannot, with the flags it is to have.
+    int (*remount)(struct mount *m, uint32_t flags);
+};
+
 struct mount {
     struct list link;
     struct vnode *root;
     // the directory this file system hides, NULL for the root file system
     struct vnode *covers;
+    // the mount through which that directory was reached
+    struct mount *parent;
+    const struct mount_ops *ops;
+    // NULL for a file system that is not on a device
+    struct blockdev *bdev;
+    // for a directory mounted a second time somewhere else (PIMIX_MS_BIND), the file system
+    // the directory belongs to; root is then that directory, and ops is NULL
+    struct mount *bound;
+    // PIMIX_MS_RDONLY and the like
+    uint32_t flags;
     uint32_t dev;
+    // how many of the file system's vnodes are referred to by anything
+    uint32_t active;
+    // how many current directories, open directories and mounts were reached through this
+    // mount, and calls that are at work on the whole of it
+    uint32_t users;
+    // what mount lists: where the file system is from, its kind, and where it is mounted
+    const char *type;
+    char source[PIMIX_NAME_MAX + 6];
+    char *target;
+};
+
+// A kind of file system that can be mounted by name.
+struct fs_type {
+    const char *name;
+    // Whether dev must be given: a file system kept in memory takes none.
+    int needs_device;
+    // Makes a mount, with its root, from what is on a device. -EINVAL says that what is on the
+    // device is not a file system of this kind. flags has PIMIX_MS_RDONLY if nothing may be
+    // written, and options is the text given with mount's -o that the file layer did not
+    // itself understand, or NULL.
+    int (*mount)(struct blockdev *dev, uint32_t flags, const char *options, struct mount **out);
 };
 
 struct file_ops {
@@ -96,6 +142,8 @@ struct file {
     const struct file_ops *ops;
     // NULL for a pipe
     struct vnode *vnode;
+    // for a directory, the mount it was reached through
+    struct mount *mount;
     void *data;
     uint64_t offset;
     uint32_t flags;
@@ -105,6 +153,8 @@ struct file {
 // What a process carries of the file system.
 struct fs_context {
     struct vnode *cwd;
+    // the mount the current directory was reached through
+    struct mount *cwd_mount;
     struct file *fd[FD_MAX];
     uint32_t cloexec;
     uint32_t umask;
@@ -117,6 +167,20 @@ void vfs_init(void);
 // Mounts a file system on the directory at path; the first one mounted, on "/", becomes the
 // root of the whole tree.
 int vfs_mount(struct mount *m, const char *path);
+int vfs_register_fs(const struct fs_type *type);
+// The mount() and umount() calls. source is a block device's path, or for PIMIX_MS_BIND a
+// directory's; a type of NULL tries each kind that needs a device in turn.
+int vfs_mount_at(const char *source, const char *target, const char *type, uint32_t flags, const char *options);
+int vfs_umount(const char *target);
+int vfs_statfs(const char *path, struct pimix_statfs *st);
+// Has every file system put what it holds into the block cache, and the cache written.
+int vfs_sync(void);
+int vfs_fsync(int fd);
+// For when the machine is about to stop: every file system is made one that cannot be
+// written, which leaves each on its device as unmounting it would, whatever still uses it.
+void vfs_shutdown(void);
+// Calls fn for each mount, from the root onwards.
+void vfs_each_mount(void (*fn)(const struct mount *m, void *arg), void *arg);
 
 struct vnode *vnode_ref(struct vnode *v);
 void vnode_put(struct vnode *v);

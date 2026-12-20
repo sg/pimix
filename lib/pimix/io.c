@@ -104,12 +104,10 @@ int ftruncate(int fd, off_t length)
     return (int)__result(__sys_ftruncate(fd, (uint32_t)length, (uint32_t)((uint64_t)length >> 32)));
 }
 
-// Nothing a program has written is held back anywhere that these would have to push out.
+// Returns once what has been written to the file is on the device it is kept on.
 int fsync(int fd)
 {
-    struct pimix_stat st;
-
-    return (int)__result(__sys_fstat(fd, &st));
+    return (int)__result(__sys_fsync(fd));
 }
 
 int fdatasync(int fd)

@@ -846,6 +846,115 @@ static void test_directory_descriptors(void)
     CHECK(vfs_unlink("/at/soft") == 0 && vfs_unlink("/at/file") == 0 && vfs_rmdir("/at") == 0);
 }
 
+struct mount_list {
+    char text[256];
+};
+
+static void list_mount(const struct mount *m, void *arg)
+{
+    struct mount_list *l = arg;
+
+    snprintf(l->text + strlen(l->text), sizeof l->text - strlen(l->text), "%s %s %s%s;", m->source, m->target,
+             m->type, (m->flags & PIMIX_MS_RDONLY) ? " ro" : "");
+}
+
+static void test_mounting(void)
+{
+    struct pimix_stat root_st, st;
+    struct pimix_statfs fs;
+    struct mount_list list = { "" };
+    int fd, dir;
+
+    CHECK(vfs_mkdir("/mnt", 0755) == 0 && vfs_mkdir("/mnt/a", 0755) == 0 && put("/mnt/a/under", "hidden") == 0);
+    CHECK(vfs_mount_at("none", "/mnt/a", "nosuch", 0, NULL) == -ENODEV);
+    CHECK(vfs_mount_at("none", "/mnt/a/under", "tmpfs", 0, NULL) == -ENOTDIR);
+    CHECK(vfs_mount_at("none", "/mnt/b", "tmpfs", 0, NULL) == -ENOENT);
+    // without a kind, a device is looked for, and a device is what the source must be
+    CHECK(vfs_mount_at("/mnt/a/under", "/mnt/a", NULL, 0, NULL) == -ENOTBLK);
+    CHECK(vfs_mount_at("/dev/null", "/mnt/a", "auto", 0, NULL) == -ENOTBLK);
+    CHECK(vfs_umount("/mnt/a") == -EINVAL && vfs_umount("/") == -EINVAL && vfs_umount("/nowhere") == -ENOENT);
+
+    long blocks_before = blocks_live;
+    CHECK(vfs_mount_at("none", "/mnt/a", "tmpfs", 0, NULL) == 0);
+    CHECK(vfs_stat("/mnt/a/under", 1, &st) == -ENOENT);
+    CHECK(put("/mnt/a/f", "on the new one") == 0 && vfs_mkdir("/mnt/a/d", 0755) == 0);
+    CHECK(vfs_stat("/", 1, &root_st) == 0 && vfs_stat("/mnt/a/f", 1, &st) == 0 && st.dev != root_st.dev);
+    CHECK(vfs_statfs("/mnt/a/d", &fs) == 0 && same(fs.type, "tmpfs") && fs.bsize == 4096 && fs.blocks == PAGES);
+    CHECK(fs.bfree == pmem_free_pages() && fs.flags == 0);
+    vfs_each_mount(list_mount, &list);
+    CHECK(same(list.text, "none / tmpfs;none /dev tmpfs;none /mnt/a tmpfs;"));
+    CHECK(vfs_rmdir("/mnt/a") == -EBUSY && vfs_rename("/mnt/a", "/mnt/b") == -EBUSY);
+    CHECK(vfs_rename("/mnt/a/f", "/mnt/f") == -EXDEV && vfs_link("/mnt/a/f", "/mnt/f") == -EXDEV);
+    CHECK(vfs_sync() == 0);
+
+    // in use by a current directory, by an open file, and by a file system mounted within it
+    CHECK(vfs_chdir("/mnt/a/d") == 0 && same(cwd(), "/mnt/a/d") && vfs_umount("/mnt/a") == -EBUSY);
+    CHECK(vfs_chdir("../..") == 0 && same(cwd(), "/mnt") && vfs_chdir("/") == 0);
+    fd = vfs_open("/mnt/a/f", PIMIX_O_RDONLY, 0);
+    CHECK(fd >= 0 && vfs_umount("/mnt/a") == -EBUSY && vfs_fsync(fd) == 0 && vfs_close(fd) == 0);
+    CHECK(vfs_mount_at("none", "/mnt/a/d", "tmpfs", 0, NULL) == 0 && put("/mnt/a/d/inner", "x") == 0);
+    CHECK(vfs_umount("/mnt/a") == -EBUSY);
+    CHECK(vfs_umount("/mnt/a/d") == 0 && vfs_stat("/mnt/a/d/inner", 1, &st) == -ENOENT);
+
+    // a second one on the same place hides the first until it is taken off again
+    CHECK(vfs_mount_at("none", "/mnt/a", "tmpfs", 0, NULL) == 0);
+    CHECK(vfs_stat("/mnt/a/f", 1, &st) == -ENOENT && put("/mnt/a/top", "t") == 0);
+    CHECK(vfs_umount("/mnt/a") == 0 && same(get("/mnt/a/f"), "on the new one"));
+    CHECK(vfs_stat("/mnt/a/top", 1, &st) == -ENOENT);
+
+    // one that cannot be written, which mount can change
+    CHECK(vfs_mount_at("none", "/mnt/a", NULL, PIMIX_MS_REMOUNT | PIMIX_MS_RDONLY, NULL) == 0);
+    CHECK(vfs_statfs("/mnt/a", &fs) == 0 && fs.flags == PIMIX_MS_RDONLY);
+    CHECK(put("/mnt/a/g", "x") == -EROFS && put("/mnt/a/f", "x") == -EROFS && same(get("/mnt/a/f"), "on the new one"));
+    CHECK(vfs_mkdir("/mnt/a/e", 0755) == -EROFS && vfs_unlink("/mnt/a/f") == -EROFS && vfs_rmdir("/mnt/a/d") == -EROFS);
+    CHECK(vfs_rename("/mnt/a/f", "/mnt/a/g") == -EROFS && vfs_link("/mnt/a/f", "/mnt/a/g") == -EROFS);
+    CHECK(vfs_symlink("f", "/mnt/a/g") == -EROFS && vfs_chmod("/mnt/a/f", 0600) == -EROFS);
+    CHECK(vfs_chown("/mnt/a/f", 1, 1) == -EROFS && vfs_utimens("/mnt/a/f", NULL) == -EROFS);
+    CHECK(vfs_truncate("/mnt/a/f", 0) == -EROFS && vfs_mknod("/mnt/a/n", S_IFIFO | 0600, 0) == -EROFS);
+    CHECK(vfs_mount_at("none", "/mnt/a/d", NULL, PIMIX_MS_REMOUNT, NULL) == -EINVAL);
+    CHECK(vfs_mount_at("none", "/mnt/a", NULL, PIMIX_MS_REMOUNT, NULL) == 0);
+    fd = vfs_open("/mnt/a/f", PIMIX_O_WRONLY | PIMIX_O_APPEND, 0);
+    CHECK(fd >= 0 && vfs_write(fd, ", twice", 7) == 7);
+    CHECK(vfs_mount_at("none", "/mnt/a", NULL, PIMIX_MS_REMOUNT | PIMIX_MS_RDONLY, NULL) == 0);
+    CHECK(vfs_write(fd, "!", 1) == -EROFS && vfs_ftruncate(fd, 0) == -EROFS && vfs_close(fd) == 0);
+    CHECK(same(get("/mnt/a/f"), "on the new one, twice"));
+    CHECK(vfs_mount_at("none", "/mnt/a", NULL, PIMIX_MS_REMOUNT, NULL) == 0);
+
+    // a directory mounted a second time at another place: one directory with two names
+    CHECK(vfs_mkdir("/bound", 0755) == 0);
+    CHECK(vfs_mount_at("/mnt/a/f", "/bound", NULL, PIMIX_MS_BIND, NULL) == -ENOTDIR);
+    CHECK(vfs_mount_at("/mnt/a/d", "/bound", NULL, PIMIX_MS_BIND, NULL) == 0);
+    CHECK(put("/bound/new", "through the second name") == 0 && same(get("/mnt/a/d/new"), "through the second name"));
+    CHECK(vfs_mkdir("/mnt/a/d/deep", 0755) == 0 && vfs_stat("/bound/deep", 1, &st) == 0 && S_ISDIR(st.mode));
+    // each name leads back up the way it came
+    CHECK(vfs_chdir("/bound/deep") == 0 && same(cwd(), "/bound/deep"));
+    CHECK(vfs_chdir("..") == 0 && same(cwd(), "/bound") && vfs_chdir("..") == 0 && same(cwd(), "/"));
+    CHECK(vfs_chdir("/mnt/a/d/deep") == 0 && same(cwd(), "/mnt/a/d/deep"));
+    CHECK(vfs_chdir("..") == 0 && same(cwd(), "/mnt/a/d") && vfs_chdir("..") == 0 && same(cwd(), "/mnt/a"));
+    CHECK(vfs_stat("/bound/../mnt/a/f", 1, &st) == 0 && vfs_stat("/mnt/a/d/../f", 1, &st) == 0);
+    CHECK(vfs_stat("/bound/../f", 1, &st) == -ENOENT);
+    // and so does a directory that was opened by one of them
+    dir = vfs_open("/bound", PIMIX_O_RDONLY | PIMIX_O_DIRECTORY, 0);
+    CHECK(dir >= 0 && vfs_chdir("/") == 0 && vfs_fchdir(dir) == 0 && same(cwd(), "/bound"));
+    fd = vfs_openat(dir, "../mnt/a/f", PIMIX_O_RDONLY, 0);
+    CHECK(fd >= 0 && vfs_close(fd) == 0);
+    list.text[0] = 0;
+    vfs_each_mount(list_mount, &list);
+    CHECK(same(list.text, "none / tmpfs;none /dev tmpfs;none /mnt/a tmpfs;/mnt/a/d /bound tmpfs;"));
+    // the file system is in use for as long as a part of it is mounted elsewhere, and that
+    // mount for as long as anything is in it
+    CHECK(vfs_umount("/mnt/a") == -EBUSY && vfs_umount("/bound") == -EBUSY);
+    CHECK(vfs_chdir("/") == 0 && vfs_umount("/bound") == -EBUSY);
+    CHECK(vfs_close(dir) == 0 && vfs_umount("/bound") == 0);
+    CHECK(vfs_stat("/bound/new", 1, &st) == -ENOENT && same(get("/mnt/a/d/new"), "through the second name"));
+    CHECK(vfs_rmdir("/bound") == 0);
+
+    CHECK(vfs_umount("/mnt/a") == 0);
+    CHECK(blocks_live == blocks_before);
+    CHECK(same(get("/mnt/a/under"), "hidden"));
+    CHECK(vfs_unlink("/mnt/a/under") == 0 && vfs_rmdir("/mnt/a") == 0 && vfs_rmdir("/mnt") == 0);
+}
+
 static void test_running_out_of_memory(void)
 {
     long blocks_before = blocks_live;
@@ -905,6 +1014,7 @@ int main(int argc, char **argv)
     CHECK(vfs_mount(root, "/dev") == -ENOENT);
     CHECK(vfs_mount(root, "/") == 0);
     CHECK(dev_init() == 0);
+    CHECK(vfs_register_fs(&tmpfs_type) == 0);
 
     long blocks_before = blocks_live;
     size_t pages_before = pmem_free_pages();
@@ -919,6 +1029,7 @@ int main(int argc, char **argv)
     test_descriptors();
     test_pipes();
     test_directory_descriptors();
+    test_mounting();
     if (argc > 1)
         test_boot_archive(argv[1]);
     else

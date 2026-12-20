@@ -39,7 +39,7 @@ done <<LIST
 test_heap core/heap.c
 test_pmem core/pmem.c
 test_timer core/timer.c
-test_vfs @fs_stubs.c core/pmem.c fs/vfs.c fs/tmpfs.c fs/dev.c fs/pipe.c fs/bootfs.c
+test_vfs @fs_stubs.c core/pmem.c fs/vfs.c fs/tmpfs.c fs/dev.c fs/pipe.c fs/bootfs.c block/block.c block/bcache.c
 test_block @fs_stubs.c core/pmem.c fs/vfs.c fs/tmpfs.c fs/dev.c fs/pipe.c block/block.c block/bcache.c
 test_tty tty/tty.c
 LIST

@@ -84,6 +84,11 @@ size_t pmem_free_pages(void)
     return free_count;
 }
 
+size_t pmem_total_pages(void)
+{
+    return page_count;
+}
+
 size_t pmem_largest_free(void)
 {
     size_t run = 0, longest = 0;

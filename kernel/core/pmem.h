@@ -16,6 +16,7 @@ void *pmem_alloc(size_t size);
 void pmem_free(void *p);
 
 size_t pmem_free_pages(void);
+size_t pmem_total_pages(void);
 // The longest run of free pages, which is the largest allocation that can succeed.
 size_t pmem_largest_free(void);
 

@@ -63,6 +63,10 @@ __sys_\name:
     syscall umask, SYS_umask
     syscall mknodat, SYS_mknodat
     syscall sync, SYS_sync
+    syscall fsync, SYS_fsync
+    syscall mount, SYS_mount
+    syscall umount, SYS_umount
+    syscall statfs, SYS_statfs
     syscall pread, SYS_pread
     syscall pwrite, SYS_pwrite
     syscall getuid, SYS_getuid

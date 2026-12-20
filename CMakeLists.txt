@@ -69,6 +69,7 @@ set(PIMIX_PROCESS_SOURCES
     ${CMAKE_SOURCE_DIR}/kernel/fs/bootfs.c
     ${CMAKE_SOURCE_DIR}/kernel/fs/dev.c
     ${CMAKE_SOURCE_DIR}/kernel/fs/pipe.c
+    ${CMAKE_SOURCE_DIR}/kernel/fs/procfs.c
     ${CMAKE_SOURCE_DIR}/kernel/fs/tmpfs.c
     ${CMAKE_SOURCE_DIR}/kernel/fs/vfs.c
     ${CMAKE_SOURCE_DIR}/kernel/tty/job.c

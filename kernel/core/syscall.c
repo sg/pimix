@@ -5,7 +5,6 @@
 #include <sys/stat.h>
 
 #include "core/arch.h"
-#include "block/bcache.h"
 #include "core/kprintf.h"
 #include "core/ktime.h"
 #include "core/process.h"
@@ -487,8 +486,43 @@ SYSCALL(mknodat)
 
 SYSCALL(sync)
 {
-    bcache_sync(NULL);
+    vfs_sync();
     return 0;
+}
+
+SYSCALL(fsync)
+{
+    return vfs_fsync((int)a0);
+}
+
+// The source, the kind of file system and the options may each be left out.
+SYSCALL(mount)
+{
+    int err = path_ok(a1);
+
+    if (!err && a0)
+        err = path_ok(a0);
+    if (!err && a2)
+        err = path_ok(a2);
+    if (!err && a4)
+        err = path_ok(a4);
+    return err ? err : vfs_mount_at((const char *)a0, (const char *)a1, (const char *)a2, a3, (const char *)a4);
+}
+
+SYSCALL(umount)
+{
+    int err = path_ok(a0);
+
+    return err ? err : vfs_umount((const char *)a0);
+}
+
+SYSCALL(statfs)
+{
+    int err = path_ok(a0);
+
+    if (!err)
+        err = write_ok(a1, sizeof(struct pimix_statfs));
+    return err ? err : vfs_statfs((const char *)a0, (struct pimix_statfs *)a1);
 }
 
 // Every process runs as the superuser for now.
@@ -594,6 +628,7 @@ SYSCALL(reboot)
 {
     if (a0 > PIMIX_REBOOT_BOOTSEL)
         return -EINVAL;
+    vfs_shutdown();
     power_stop((int)a0);
 }
 
@@ -660,6 +695,10 @@ static const syscall_fn table[SYS_COUNT] = {
     [SYS_umask] = sys_umask,
     [SYS_mknodat] = sys_mknodat,
     [SYS_sync] = sys_sync,
+    [SYS_fsync] = sys_fsync,
+    [SYS_mount] = sys_mount,
+    [SYS_umount] = sys_umount,
+    [SYS_statfs] = sys_statfs,
     [SYS_pread] = sys_pread,
     [SYS_pwrite] = sys_pwrite,
     [SYS_getuid] = sys_getid,

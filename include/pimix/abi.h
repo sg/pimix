@@ -28,6 +28,27 @@ struct pimix_stat {
     struct pimix_timespec ctime;
 };
 
+// What statfs() says of the file system a file is on.
+struct pimix_statfs {
+    // the size of a block, which the three counts after it are in
+    uint32_t bsize;
+    uint32_t flags;
+    uint64_t blocks;
+    uint64_t bfree;
+    // free to a user who is not the superuser
+    uint64_t bavail;
+    // files there can be in all, and how many more
+    uint64_t files;
+    uint64_t ffree;
+    uint32_t namemax;
+    char type[12];
+};
+
+// Flags for mount(), with the values Linux gives them.
+#define PIMIX_MS_RDONLY  0x0001
+#define PIMIX_MS_REMOUNT 0x0020
+#define PIMIX_MS_BIND    0x1000
+
 // getdents() fills its buffer with these, each reclen bytes long and a multiple of 4.
 struct pimix_dirent {
     uint32_t ino;

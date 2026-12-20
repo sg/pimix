@@ -78,6 +78,10 @@
 #define SYS_reboot        81
 #define SYS_sethostname   82
 #define SYS_getsid        83
+#define SYS_mount         84
+#define SYS_umount        85
+#define SYS_statfs        86
+#define SYS_fsync         87
 
 // Returns a sum of its six arguments that shows each arrived in its place. Only kernels built
 // for testing have it.

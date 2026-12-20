@@ -14,6 +14,7 @@
 #include "drivers/uart.h"
 #include "fs/bootfs.h"
 #include "fs/dev.h"
+#include "fs/procfs.h"
 #include "fs/tmpfs.h"
 #include "fs/vfs.h"
 #include "tty/tty.h"
@@ -47,6 +48,10 @@ static void boot(void *arg)
         err = bootfs_unpack(bootfs_start, (size_t)(bootfs_end - bootfs_start));
     if (!err)
         err = dev_init();
+    if (!err)
+        err = proc_init();
+    if (!err)
+        err = vfs_register_fs(&tmpfs_type);
     if (err)
         kpanic("the file system could not be set up: %d", err);
 

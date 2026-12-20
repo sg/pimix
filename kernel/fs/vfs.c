@@ -4,6 +4,8 @@
 #include <string.h>
 #include <sys/stat.h>
 
+#include "block/bcache.h"
+#include "block/block.h"
 #include "core/kmem.h"
 #include "core/ktime.h"
 #include "fs/dev.h"
@@ -12,9 +14,20 @@
 #define WALK_FOLLOW 1
 #define WALK_PARENT 2
 
+#define FS_TYPES_MAX 8
+
+// the C library the kernel is built with keeps this one for programs that ask for Linux's
+#ifndef ENOTBLK
+#define ENOTBLK 15
+#endif
+
 static struct vnode *root_vnode;
+static struct mount *root_mount;
 static struct list mounts = { &mounts, &mounts };
 static uint32_t next_dev = 1;
+// counts the mounts made and unmounted, for a loop over them that sleeps on the way
+static uint32_t mounts_changed;
+static const struct fs_type *fs_types[FS_TYPES_MAX];
 
 static const struct file_ops vnode_file_ops;
 
@@ -25,14 +38,30 @@ void vfs_init(void)
 
 struct vnode *vnode_ref(struct vnode *v)
 {
-    v->refs++;
+    if (v->refs++ == 0)
+        v->mount->active++;
     return v;
 }
 
 void vnode_put(struct vnode *v)
 {
-    if (v && --v->refs == 0 && v->ops->release)
+    if (!v || --v->refs)
+        return;
+    v->mount->active--;
+    if (v->ops->release)
         v->ops->release(v);
+}
+
+static void mount_use(struct mount *m)
+{
+    if (m)
+        m->users++;
+}
+
+static void mount_unuse(struct mount *m)
+{
+    if (m)
+        m->users--;
 }
 
 void vnode_init(struct vnode *v, const struct vnode_ops *ops, struct mount *m, uint32_t mode)
@@ -48,39 +77,48 @@ static int is_dot(const char *name)
     return name[0] == '.' && (!name[1] || (name[1] == '.' && !name[2]));
 }
 
-// Replaces a directory that has a file system mounted on it by the root of that file system.
-static struct vnode *cross_mounts(struct vnode *v)
+// A directory is known by its vnode and the mount it was reached through, which for a
+// directory mounted a second time somewhere else says which of its places is meant.
+
+// Replaces a directory that has something mounted on it by the root of what is mounted.
+static struct vnode *cross_mounts(struct vnode *v, struct mount **via)
 {
     while (v->covered_by) {
-        struct vnode *root = vnode_ref(v->covered_by->root);
+        struct mount *m = v->covered_by;
+        struct vnode *root = vnode_ref(m->root);
 
         vnode_put(v);
         v = root;
+        *via = m;
     }
     return v;
 }
 
-// Looks up ".." in v, which from the root of a mounted file system is the parent of the
-// directory it is mounted on.
-static int parent_of(struct vnode *v, struct vnode **out)
+// Looks up ".." in v, which from the root of a mount is the parent of the directory it is
+// mounted on.
+static int parent_of(struct vnode *v, struct mount **via, struct vnode **out)
 {
     struct vnode *at = vnode_ref(v);
+    struct mount *m = *via;
 
-    while (at == at->mount->root && at->mount->covers) {
-        struct vnode *below = vnode_ref(at->mount->covers);
+    while (at == m->root && m->covers) {
+        struct vnode *below = vnode_ref(m->covers);
 
         vnode_put(at);
         at = below;
+        m = m->parent;
     }
     int err = at->ops->lookup(at, "..", out);
 
     vnode_put(at);
+    if (!err)
+        *via = m;
     return err;
 }
 
 // Where a path starts from: the root if it is absolute, else the directory open as dirfd or
 // the current one. With any_file, what dirfd has open need not be a directory.
-static int start_of(int dirfd, int absolute, int any_file, struct vnode **out)
+static int start_of(int dirfd, int absolute, int any_file, struct vnode **out, struct mount **via)
 {
     struct fs_context *c = fs_context();
 
@@ -88,8 +126,10 @@ static int start_of(int dirfd, int absolute, int any_file, struct vnode **out)
         return -ENOENT;
     if (absolute || (dirfd == PIMIX_AT_FDCWD && !c->cwd)) {
         *out = vnode_ref(root_vnode);
+        *via = root_mount;
     } else if (dirfd == PIMIX_AT_FDCWD) {
         *out = vnode_ref(c->cwd);
+        *via = c->cwd_mount;
     } else {
         struct file *f = fd_file(dirfd);
 
@@ -98,6 +138,7 @@ static int start_of(int dirfd, int absolute, int any_file, struct vnode **out)
         if (!any_file && !S_ISDIR(f->vnode->mode))
             return -ENOTDIR;
         *out = vnode_ref(f->vnode);
+        *via = f->mount ? f->mount : f->vnode->mount;
     }
     return 0;
 }
@@ -105,18 +146,21 @@ static int start_of(int dirfd, int absolute, int any_file, struct vnode **out)
 // Resolves a path. With WALK_PARENT it stops at the directory of the last component, copies
 // that component to last, and sets *slash if the path went on with a slash after it; with
 // WALK_FOLLOW as well, a last component that is a symbolic link is followed first, so that
-// what comes back is where the file the link leads to is, or would be.
-static int walk(int dirfd, const char *path, unsigned flags, struct vnode **out, char *last, int *slash)
+// what comes back is where the file the link leads to is, or would be. *via, if asked for, is
+// the mount that what comes back was reached through.
+static int walk_via(int dirfd, const char *path, unsigned flags, struct vnode **out, char *last, int *slash,
+                    struct mount **via)
 {
     size_t len = strnlen(path, PIMIX_PATH_MAX);
     struct vnode *cur;
+    struct mount *m;
     int err, must_be_dir = 0;
 
     if (len == 0 || !root_vnode)
         return -ENOENT;
     if (len >= PIMIX_PATH_MAX)
         return -ENAMETOOLONG;
-    err = start_of(dirfd, path[0] == '/', 0, &cur);
+    err = start_of(dirfd, path[0] == '/', 0, &cur, &m);
     if (err)
         return err;
 
@@ -162,10 +206,11 @@ static int walk(int dirfd, const char *path, unsigned flags, struct vnode **out,
 
         int stop = is_last && (flags & WALK_PARENT);
         struct vnode *next = NULL;
+        struct mount *next_via = m;
 
         if (!stop || (flags & WALK_FOLLOW)) {
             if (strcmp(name, "..") == 0)
-                err = parent_of(cur, &next);
+                err = parent_of(cur, &next_via, &next);
             else
                 err = cur->ops->lookup(cur, name, &next);
         }
@@ -176,11 +221,13 @@ static int walk(int dirfd, const char *path, unsigned flags, struct vnode **out,
                 *slash = slash_after;
             kfree(buf);
             *out = cur;
+            if (via)
+                *via = m;
             return 0;
         }
         if (err)
             break;
-        next = cross_mounts(next);
+        next = cross_mounts(next, &next_via);
 
         if (S_ISLNK(next->mode) && (!is_last || (flags & WALK_FOLLOW) || slash_after)) {
             char *target = kmalloc(PIMIX_PATH_MAX);
@@ -205,12 +252,14 @@ static int walk(int dirfd, const char *path, unsigned flags, struct vnode **out,
             if (target[0] == '/') {
                 vnode_put(cur);
                 cur = vnode_ref(root_vnode);
+                m = root_mount;
             }
             kfree(target);
             continue;
         }
         vnode_put(cur);
         cur = next;
+        m = next_via;
     }
     kfree(buf);
 
@@ -224,7 +273,14 @@ static int walk(int dirfd, const char *path, unsigned flags, struct vnode **out,
         return err;
     }
     *out = cur;
+    if (via)
+        *via = m;
     return 0;
+}
+
+static int walk(int dirfd, const char *path, unsigned flags, struct vnode **out, char *last, int *slash)
+{
+    return walk_via(dirfd, path, flags, out, last, slash, NULL);
 }
 
 int vfs_lookup_at(int dirfd, const char *path, int follow, struct vnode **out)
@@ -240,20 +296,52 @@ int vfs_lookup_parent(const char *path, struct vnode **dir, char *name)
 // The file that one of the calls with a directory and flags is about.
 static int target_at(int dirfd, const char *path, uint32_t at_flags, struct vnode **out)
 {
+    struct mount *via;
+
     if (!*path && (at_flags & PIMIX_AT_EMPTY_PATH))
-        return start_of(dirfd, 0, 1, out);
+        return start_of(dirfd, 0, 1, out, &via);
     return walk(dirfd, path, (at_flags & PIMIX_AT_SYMLINK_NOFOLLOW) ? 0 : WALK_FOLLOW, out, NULL, NULL);
+}
+
+static int read_only(const struct vnode *v)
+{
+    return (v->mount->flags & PIMIX_MS_RDONLY) != 0;
+}
+
+// Puts a mount over a directory, whose reference the mount keeps for as long as it is there.
+static void attach(struct mount *m, struct vnode *dir, struct mount *via)
+{
+    if (dir)
+        dir->covered_by = m;
+    m->covers = dir;
+    m->parent = via;
+    mount_use(via);
+    if (!m->bound)
+        m->dev = next_dev++;
+    list_add_tail(&mounts, &m->link);
+    mounts_changed++;
+}
+
+static char *copy_of(const char *text)
+{
+    size_t n = strlen(text) + 1;
+    char *copy = kmalloc(n);
+
+    if (copy)
+        memcpy(copy, text, n);
+    return copy;
 }
 
 int vfs_mount(struct mount *m, const char *path)
 {
     struct vnode *dir = NULL;
+    struct mount *via = NULL;
 
     if (!root_vnode) {
         if (strcmp(path, "/") != 0)
             return -ENOENT;
     } else {
-        int err = vfs_lookup(path, 1, &dir);
+        int err = walk_via(PIMIX_AT_FDCWD, path, WALK_FOLLOW, &dir, NULL, NULL, &via);
 
         if (err)
             return err;
@@ -261,15 +349,312 @@ int vfs_mount(struct mount *m, const char *path)
             vnode_put(dir);
             return -ENOTDIR;
         }
-        // the reference to the directory is kept for as long as it is mounted on
-        dir->covered_by = m;
     }
-    m->covers = dir;
-    m->dev = next_dev++;
-    list_add_tail(&mounts, &m->link);
-    if (!root_vnode)
+    m->target = copy_of(path);
+    attach(m, dir, via);
+    if (!root_vnode) {
         root_vnode = vnode_ref(m->root);
+        root_mount = m;
+    }
     return 0;
+}
+
+int vfs_register_fs(const struct fs_type *type)
+{
+    for (unsigned i = 0; i < FS_TYPES_MAX; i++) {
+        if (!fs_types[i]) {
+            fs_types[i] = type;
+            return 0;
+        }
+    }
+    return -ENOSPC;
+}
+
+static long path_of(struct vnode *start, struct mount *m, char *buf, size_t n);
+
+static int device_in_use(const struct blockdev *dev)
+{
+    if (dev->mounted || (dev->whole && dev->whole->mounted))
+        return 1;
+    for (unsigned i = 0; dev->parts && i < BLOCK_PARTS_MAX; i++) {
+        if (dev->parts[i].mounted)
+            return 1;
+    }
+    return 0;
+}
+
+static int remount(struct mount *m, uint32_t flags)
+{
+    uint32_t ro = flags & PIMIX_MS_RDONLY;
+    int err = 0;
+
+    if (ro == (m->flags & PIMIX_MS_RDONLY))
+        return 0;
+    if (!ro && m->bdev && m->bdev->readonly)
+        return -EROFS;
+    m->users++;
+    if (m->ops && m->ops->remount)
+        err = m->ops->remount(m, flags);
+    if (!err) {
+        m->flags = (m->flags & ~(uint32_t)PIMIX_MS_RDONLY) | ro;
+        if (m->bdev)
+            err = bcache_sync(m->bdev);
+    }
+    m->users--;
+    return err;
+}
+
+// Makes the mount for a file system of a given kind, or of whichever kind finds its own on
+// the device if type is NULL.
+static int mount_fs(const char *source, const char *type, uint32_t flags, const char *options, struct mount **out)
+{
+    const struct fs_type *t = NULL;
+    struct blockdev *dev = NULL;
+    struct vnode *src;
+    int err = 0;
+
+    if (type && strcmp(type, "auto") == 0)
+        type = NULL;
+    for (unsigned i = 0; type && !t && i < FS_TYPES_MAX; i++) {
+        if (fs_types[i] && strcmp(fs_types[i]->name, type) == 0)
+            t = fs_types[i];
+    }
+    if (type && !t)
+        return -ENODEV;
+    if (!t || t->needs_device) {
+        err = walk(PIMIX_AT_FDCWD, source, WALK_FOLLOW, &src, NULL, NULL);
+        if (err)
+            return err;
+        dev = blockdev_of(src);
+        vnode_put(src);
+        if (!dev)
+            return -ENOTBLK;
+        if (!dev->sectors)
+            return -ENXIO;
+        if (device_in_use(dev))
+            return -EBUSY;
+        if (dev->readonly)
+            flags |= PIMIX_MS_RDONLY;
+        // claimed before the file system reads it, which is a sleep in which another mount of
+        // the same device could otherwise begin
+        dev->mounted = 1;
+        bcache_forget(dev);
+    }
+    if (t) {
+        err = t->mount(dev, flags, options, out);
+    } else {
+        err = -EINVAL;
+        for (unsigned i = 0; err == -EINVAL && i < FS_TYPES_MAX; i++) {
+            t = fs_types[i];
+            if (t && t->needs_device)
+                err = t->mount(dev, flags, options, out);
+        }
+    }
+    if (err) {
+        if (dev)
+            dev->mounted = 0;
+        return err;
+    }
+    (*out)->bdev = dev;
+    (*out)->flags = flags & PIMIX_MS_RDONLY;
+    (*out)->type = t->name;
+    return 0;
+}
+
+int vfs_mount_at(const char *source, const char *target, const char *type, uint32_t flags, const char *options)
+{
+    struct vnode *dir, *src;
+    struct mount *via, *m = NULL;
+    char *path = NULL;
+    int err = walk_via(PIMIX_AT_FDCWD, target, WALK_FOLLOW, &dir, NULL, NULL, &via);
+
+    if (err)
+        return err;
+    if (!S_ISDIR(dir->mode)) {
+        err = -ENOTDIR;
+    } else if (flags & PIMIX_MS_REMOUNT) {
+        // only a file system itself can be changed, at the place it is mounted
+        err = dir != via->root || via->bound ? -EINVAL : remount(via, flags);
+        vnode_put(dir);
+        return err;
+    } else if (flags & PIMIX_MS_BIND) {
+        err = walk(PIMIX_AT_FDCWD, source, WALK_FOLLOW, &src, NULL, NULL);
+        if (!err && !S_ISDIR(src->mode)) {
+            vnode_put(src);
+            err = -ENOTDIR;
+        }
+        if (!err) {
+            m = kzalloc(sizeof *m);
+            if (m) {
+                m->root = src;
+                m->bound = src->mount;
+                m->type = src->mount->type;
+            } else {
+                vnode_put(src);
+                err = -ENOMEM;
+            }
+        }
+    } else {
+        err = mount_fs(source, type, flags, options, &m);
+    }
+    if (!err) {
+        long n;
+
+        path = kmalloc(PIMIX_PATH_MAX);
+        n = path ? path_of(dir, via, path, PIMIX_PATH_MAX) : -ENOMEM;
+        if (n > 0)
+            m->target = copy_of(path);
+        kfree(path);
+        strncpy(m->source, source ? source : "none", sizeof m->source - 1);
+        attach(m, dir, via);
+        return 0;
+    }
+    vnode_put(dir);
+    return err;
+}
+
+int vfs_umount(const char *target)
+{
+    struct vnode *v, *covers;
+    struct mount *m, *parent;
+    struct blockdev *dev;
+    char *path;
+    int err = walk_via(PIMIX_AT_FDCWD, target, WALK_FOLLOW, &v, NULL, NULL, &m);
+
+    if (err)
+        return err;
+    // only the top of what is mounted at a place can be taken off it, and the root never
+    err = v != m->root || !m->covers ? -EINVAL : 0;
+    vnode_put(v);
+    if (err)
+        return err;
+    // in use: as a place something was reached through, or for its own files and directories
+    if (m->users || (!m->bound && (m->active != 1 || m->root->refs != 1)))
+        return -EBUSY;
+
+    // Taken out of the tree before the file system is written out, which sleeps: from here
+    // on nothing can find its way in.
+    covers = m->covers;
+    parent = m->parent;
+    dev = m->bdev;
+    path = m->target;
+    covers->covered_by = NULL;
+    list_del(&m->link);
+    mounts_changed++;
+    if (m->bound) {
+        vnode_put(m->root);
+        kfree(m);
+    } else if (m->ops && m->ops->unmount) {
+        m->ops->unmount(m);
+    }
+    if (dev) {
+        err = bcache_sync(dev);
+        dev->mounted = 0;
+    }
+    vnode_put(covers);
+    mount_unuse(parent);
+    kfree(path);
+    return err;
+}
+
+int vfs_statfs(const char *path, struct pimix_statfs *st)
+{
+    struct vnode *v;
+    struct mount *m;
+    int err = vfs_lookup(path, 1, &v);
+
+    if (err)
+        return err;
+    m = v->mount;
+    memset(st, 0, sizeof *st);
+    st->bsize = 4096;
+    st->namemax = PIMIX_NAME_MAX;
+    if (m->ops && m->ops->statfs)
+        err = m->ops->statfs(m, st);
+    st->flags = m->flags;
+    strncpy(st->type, m->type ? m->type : "", sizeof st->type - 1);
+    vnode_put(v);
+    return err;
+}
+
+int vfs_sync(void)
+{
+    int first = 0, err;
+    uint32_t changed;
+    struct list *at;
+
+    // a file system's own sync sleeps, and the list may be another one when it comes back, in
+    // which case the loop starts again; nothing is lost by a file system being done twice
+    for (int tries = 0; tries < 8; tries++) {
+        changed = mounts_changed;
+        for (at = mounts.next; at != &mounts && changed == mounts_changed; at = at->next) {
+            struct mount *m = list_entry(at, struct mount, link);
+
+            if (m->bound || !m->ops || !m->ops->sync || (m->flags & PIMIX_MS_RDONLY))
+                continue;
+            m->users++;
+            err = m->ops->sync(m);
+            m->users--;
+            if (err && !first)
+                first = err;
+        }
+        if (changed == mounts_changed)
+            break;
+    }
+    err = bcache_sync(NULL);
+    return first ? first : err;
+}
+
+void vfs_shutdown(void)
+{
+    struct list *at;
+    uint32_t changed;
+
+    for (int tries = 0; tries < 8; tries++) {
+        changed = mounts_changed;
+        for (at = mounts.next; at != &mounts && changed == mounts_changed; at = at->next) {
+            struct mount *m = list_entry(at, struct mount, link);
+
+            if (!m->bound)
+                remount(m, PIMIX_MS_RDONLY);
+        }
+        if (changed == mounts_changed)
+            break;
+    }
+    bcache_sync(NULL);
+}
+
+int vfs_fsync(int fd)
+{
+    struct file *f = fd_file(fd);
+    struct mount *m;
+    int err = 0, err2 = 0;
+
+    if (!f)
+        return -EBADF;
+    if (!f->vnode)
+        return -EINVAL;
+    if (S_ISBLK(f->vnode->mode)) {
+        struct blockdev *dev = blockdev_of(f->vnode);
+
+        return dev ? bcache_sync(dev) : -EINVAL;
+    }
+    m = f->vnode->mount;
+    m->users++;
+    if (m->ops && m->ops->sync && !(m->flags & PIMIX_MS_RDONLY))
+        err = m->ops->sync(m);
+    if (m->bdev)
+        err2 = bcache_sync(m->bdev);
+    m->users--;
+    return err ? err : err2;
+}
+
+void vfs_each_mount(void (*fn)(const struct mount *m, void *arg), void *arg)
+{
+    struct list *at;
+
+    for (at = mounts.next; at != &mounts; at = at->next)
+        fn(list_entry(at, struct mount, link), arg);
 }
 
 // Files.
@@ -299,6 +684,7 @@ void file_put(struct file *f)
         return;
     if (f->ops->close)
         f->ops->close(f);
+    mount_unuse(f->mount);
     vnode_put(f->vnode);
     kfree(f);
 }
@@ -330,6 +716,7 @@ void fs_context_copy(struct fs_context *to, const struct fs_context *from)
     *to = *from;
     if (to->cwd)
         vnode_ref(to->cwd);
+    mount_use(to->cwd_mount);
     for (int fd = 0; fd < FD_MAX; fd++)
         if (to->fd[fd])
             file_ref(to->fd[fd]);
@@ -353,7 +740,9 @@ void fs_context_release(struct fs_context *c)
         c->fd[fd] = NULL;
     }
     vnode_put(c->cwd);
+    mount_unuse(c->cwd_mount);
     c->cwd = NULL;
+    c->cwd_mount = NULL;
     c->cloexec = 0;
 }
 
@@ -388,6 +777,9 @@ static long vnode_file_write(struct file *f, const void *buf, size_t n)
 
     if (!v->ops->write)
         return -EINVAL;
+    // a file opened for writing before its file system was made read-only
+    if (read_only(v))
+        return -EROFS;
     if (f->flags & PIMIX_O_APPEND)
         f->offset = v->size;
 
@@ -406,7 +798,8 @@ int vfs_openat(int dirfd, const char *path, uint32_t flags, uint32_t mode)
 {
     struct fs_context *c = fs_context();
     struct vnode *v = NULL;
-    int err, created = 0;
+    struct mount *via = NULL;
+    int err = 0, created = 0;
 
     if (flags & PIMIX_O_CREAT) {
         char name[PIMIX_NAME_MAX + 1];
@@ -416,7 +809,7 @@ int vfs_openat(int dirfd, const char *path, uint32_t flags, uint32_t mode)
         // sure of making the file itself
         unsigned follow = (flags & (PIMIX_O_EXCL | PIMIX_O_NOFOLLOW)) ? 0 : WALK_FOLLOW;
 
-        err = walk(dirfd, path, WALK_PARENT | follow, &dir, name, &slash);
+        err = walk_via(dirfd, path, WALK_PARENT | follow, &dir, name, &slash, &via);
         if (err == -EEXIST) {
             // a path with no last component, such as "/", is a directory that exists
             if (flags & PIMIX_O_EXCL)
@@ -429,13 +822,13 @@ int vfs_openat(int dirfd, const char *path, uint32_t flags, uint32_t mode)
             } else if ((err = dir->ops->lookup(dir, name, &v)) == -ENOENT) {
                 if (slash)
                     err = -EISDIR;
-                else if (!dir->ops->create)
+                else if (!dir->ops->create || read_only(dir))
                     err = -EROFS;
                 else
                     err = dir->ops->create(dir, name, S_IFREG | (mode & 07777 & ~c->umask), 0, &v);
                 created = !err;
             } else if (!err) {
-                v = cross_mounts(v);
+                v = cross_mounts(v, &via);
                 if (flags & PIMIX_O_EXCL)
                     err = -EEXIST;
                 else if (slash && !S_ISDIR(v->mode))
@@ -451,7 +844,7 @@ int vfs_openat(int dirfd, const char *path, uint32_t flags, uint32_t mode)
         }
     }
     if (!v) {
-        err = walk(dirfd, path, (flags & PIMIX_O_NOFOLLOW) ? 0 : WALK_FOLLOW, &v, NULL, NULL);
+        err = walk_via(dirfd, path, (flags & PIMIX_O_NOFOLLOW) ? 0 : WALK_FOLLOW, &v, NULL, NULL, &via);
         if (err)
             return err;
     }
@@ -465,6 +858,8 @@ int vfs_openat(int dirfd, const char *path, uint32_t flags, uint32_t mode)
         err = -ENXIO;
     else if ((flags & PIMIX_O_DIRECTORY) && !S_ISDIR(v->mode))
         err = -ENOTDIR;
+    else if (S_ISREG(v->mode) && access != PIMIX_O_RDONLY && read_only(v))
+        err = -EROFS;
     else if ((flags & PIMIX_O_TRUNC) && S_ISREG(v->mode) && access != PIMIX_O_RDONLY && !created)
         err = v->ops->truncate ? v->ops->truncate(v, 0) : -EROFS;
     if (err) {
@@ -485,6 +880,10 @@ int vfs_openat(int dirfd, const char *path, uint32_t flags, uint32_t mode)
             file_put(f);
             return err;
         }
+    }
+    if (S_ISDIR(v->mode)) {
+        f->mount = via;
+        mount_use(via);
     }
     int fd = fd_install(f, 0, flags & PIMIX_O_CLOEXEC);
     if (fd < 0)
@@ -775,7 +1174,8 @@ int vfs_chdir(const char *path)
 {
     struct fs_context *c = fs_context();
     struct vnode *v;
-    int err = vfs_lookup(path, 1, &v);
+    struct mount *via;
+    int err = walk_via(PIMIX_AT_FDCWD, path, WALK_FOLLOW, &v, NULL, NULL, &via);
 
     if (err)
         return err;
@@ -783,8 +1183,11 @@ int vfs_chdir(const char *path)
         vnode_put(v);
         return -ENOTDIR;
     }
+    mount_use(via);
+    mount_unuse(c->cwd_mount);
     vnode_put(c->cwd);
     c->cwd = v;
+    c->cwd_mount = via;
     return 0;
 }
 
@@ -797,9 +1200,14 @@ int vfs_fchdir(int fd)
         return -EBADF;
     if (!f->vnode || !S_ISDIR(f->vnode->mode))
         return -ENOTDIR;
+    struct mount *via = f->mount ? f->mount : f->vnode->mount;
+
     vnode_ref(f->vnode);
+    mount_use(via);
+    mount_unuse(c->cwd_mount);
     vnode_put(c->cwd);
     c->cwd = f->vnode;
+    c->cwd_mount = via;
     return 0;
 }
 
@@ -821,14 +1229,12 @@ static int name_in(struct vnode *dir, const struct vnode *child, char *name)
     }
 }
 
-long vfs_getcwd(char *buf, size_t n)
+// The path from the root to a directory, given with the mount it was reached through.
+static long path_of(struct vnode *start, struct mount *m, char *buf, size_t n)
 {
-    struct fs_context *c = fs_context();
     char name[PIMIX_NAME_MAX + 1];
     int err = 0;
 
-    if (!root_vnode)
-        return -ENOENT;
     // the path is put together from its end, a component for each step up the tree
     char *path = kmalloc(PIMIX_PATH_MAX), *at;
     if (!path)
@@ -836,14 +1242,15 @@ long vfs_getcwd(char *buf, size_t n)
     at = path + PIMIX_PATH_MAX - 1;
     *at = 0;
 
-    struct vnode *v = vnode_ref(c->cwd ? c->cwd : root_vnode);
+    struct vnode *v = vnode_ref(start);
     for (;;) {
-        // the name of the root of a mounted file system is that of the directory under it
-        while (v == v->mount->root && v->mount->covers) {
-            struct vnode *below = vnode_ref(v->mount->covers);
+        // the name of the root of a mount is that of the directory under it
+        while (v == m->root && m->covers) {
+            struct vnode *below = vnode_ref(m->covers);
 
             vnode_put(v);
             v = below;
+            m = m->parent;
         }
         if (v == root_vnode)
             break;
@@ -880,6 +1287,15 @@ long vfs_getcwd(char *buf, size_t n)
     return err ? err : (long)len;
 }
 
+long vfs_getcwd(char *buf, size_t n)
+{
+    struct fs_context *c = fs_context();
+
+    if (!root_vnode)
+        return -ENOENT;
+    return c->cwd ? path_of(c->cwd, c->cwd_mount, buf, n) : path_of(root_vnode, root_mount, buf, n);
+}
+
 int vfs_mknodat(int dirfd, const char *path, uint32_t mode, uint32_t rdev)
 {
     char name[PIMIX_NAME_MAX + 1];
@@ -893,7 +1309,7 @@ int vfs_mknodat(int dirfd, const char *path, uint32_t mode, uint32_t rdev)
         err = -EEXIST;
     else if (slash)
         err = -ENOENT;
-    else if (!dir->ops->create)
+    else if (!dir->ops->create || read_only(dir))
         err = -EROFS;
     else
         err = dir->ops->create(dir, name, mode, rdev, &v);
@@ -913,7 +1329,7 @@ int vfs_mkdirat(int dirfd, const char *path, uint32_t mode)
         return err;
     if (is_dot(name))
         err = -EEXIST;
-    else if (!dir->ops->mkdir)
+    else if (!dir->ops->mkdir || read_only(dir))
         err = -EROFS;
     else
         err = dir->ops->mkdir(dir, name, mode & 07777 & ~fs_context()->umask);
@@ -944,6 +1360,8 @@ int vfs_unlinkat(int dirfd, const char *path, uint32_t at_flags)
             err = -ENOTDIR;
         vnode_put(v);
     }
+    if (!err && read_only(dir))
+        err = -EROFS;
     if (!err) {
         if (is_dir)
             err = dir->ops->rmdir ? dir->ops->rmdir(dir, name) : -EROFS;
@@ -981,6 +1399,8 @@ int vfs_renameat(int from_fd, const char *from, int to_fd, const char *to)
             err = -EBUSY;
         vnode_put(v);
     }
+    if (!err && read_only(from_dir))
+        err = -EROFS;
     if (!err)
         err = from_dir->ops->rename ? from_dir->ops->rename(from_dir, old, to_dir, new) : -EROFS;
     vnode_put(from_dir);
@@ -1007,6 +1427,8 @@ int vfs_linkat(int target_fd, const char *target, int dirfd, const char *path, u
         err = -EEXIST;
     else if (dir->mount != v->mount)
         err = -EXDEV;
+    else if (read_only(dir))
+        err = -EROFS;
     else
         err = dir->ops->link ? dir->ops->link(dir, name, v) : -EPERM;
     vnode_put(dir);
@@ -1026,6 +1448,8 @@ int vfs_symlinkat(const char *target, int dirfd, const char *path)
         err = -EEXIST;
     else if (!*target)
         err = -ENOENT;
+    else if (read_only(dir))
+        err = -EROFS;
     else
         err = dir->ops->symlink ? dir->ops->symlink(dir, name, target) : -EPERM;
     vnode_put(dir);
@@ -1057,6 +1481,10 @@ int vfs_chmodat(int dirfd, const char *path, uint32_t mode, uint32_t at_flags)
 
     if (err)
         return err;
+    if (read_only(v)) {
+        vnode_put(v);
+        return -EROFS;
+    }
     v->mode = (v->mode & S_IFMT) | (mode & 07777);
     err = attr_changed(v);
     vnode_put(v);
@@ -1070,6 +1498,10 @@ int vfs_chownat(int dirfd, const char *path, uint32_t uid, uint32_t gid, uint32_
 
     if (err)
         return err;
+    if (read_only(v)) {
+        vnode_put(v);
+        return -EROFS;
+    }
     // all ones leaves that one as it is
     if (uid != UINT32_MAX)
         v->uid = uid;
@@ -1087,6 +1519,10 @@ int vfs_utimensat(int dirfd, const char *path, const struct pimix_timespec times
 
     if (err)
         return err;
+    if (read_only(v)) {
+        vnode_put(v);
+        return -EROFS;
+    }
     if (!times || times[0].nsec == PIMIX_UTIME_NOW)
         v->atime = ktime_seconds();
     else if (times[0].nsec != PIMIX_UTIME_OMIT)
@@ -1106,7 +1542,7 @@ static int truncate_vnode(struct vnode *v, uint64_t size)
         return -EISDIR;
     if (!S_ISREG(v->mode))
         return -EINVAL;
-    return v->ops->truncate ? v->ops->truncate(v, size) : -EROFS;
+    return v->ops->truncate && !read_only(v) ? v->ops->truncate(v, size) : -EROFS;
 }
 
 int vfs_truncate(const char *path, uint64_t size)

@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mount.h>
 #include <sys/reboot.h>
 #include <sys/stat.h>
 #include <sys/utsname.h>
@@ -38,6 +39,35 @@ int sethostname(const char *name, size_t len)
 int reboot(int how)
 {
     return (int)__result(__sys_reboot(how));
+}
+
+int mount(const char *source, const char *target, const char *type, unsigned long flags, const void *data)
+{
+    return (int)__result(__sys_mount(source, target, type, flags, data));
+}
+
+int umount(const char *target)
+{
+    return (int)__result(__sys_umount(target));
+}
+
+int statfs(const char *path, struct statfs *st)
+{
+    struct pimix_statfs s;
+
+    if (__result(__sys_statfs(path, &s)) < 0)
+        return -1;
+    memset(st, 0, sizeof *st);
+    st->f_bsize = s.bsize;
+    st->f_flags = s.flags;
+    st->f_blocks = s.blocks;
+    st->f_bfree = s.bfree;
+    st->f_bavail = s.bavail;
+    st->f_files = s.files;
+    st->f_ffree = s.ffree;
+    st->f_namelen = s.namemax;
+    memcpy(st->f_fstypename, s.type, sizeof s.type);
+    return 0;
 }
 
 // Tries names until one is free; the kernel's refusal to make a directory that exists is what

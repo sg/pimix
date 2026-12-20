@@ -520,6 +520,69 @@ static const struct vnode_ops tmpfs_ops = {
     .release = tmpfs_release,
 };
 
+static void node_free(struct tmpfs_node *n)
+{
+    pages_free(n, 0);
+    kfree(n->target);
+    kfree(n);
+}
+
+// Frees every name and every node, working down to a directory with nothing in it and back
+// up by way of each directory's parent, so that no stack grows with the depth of the tree.
+static void tmpfs_unmount(struct mount *m)
+{
+    struct tmpfs *fs = (struct tmpfs *)m;
+    struct tmpfs_node *root = node_of(m->root), *n = root;
+
+    for (;;) {
+        if (!list_empty(&n->entries)) {
+            struct tmpfs_entry *e = list_entry(n->entries.next, struct tmpfs_entry, link);
+            struct tmpfs_node *child = e->node;
+
+            list_del(&e->link);
+            kfree(e);
+            if (S_ISDIR(child->v.mode))
+                n = child;
+            else if (--child->v.nlink == 0)
+                node_free(child);
+            continue;
+        }
+        struct tmpfs_node *up = n->parent;
+        int done = n == root;
+
+        node_free(n);
+        if (done)
+            break;
+        n = up;
+    }
+    kfree(fs);
+}
+
+// All of them share the PSRAM that is free, which is what any one of them could still take.
+static int tmpfs_statfs(struct mount *m, struct pimix_statfs *st)
+{
+    struct tmpfs *fs = (struct tmpfs *)m;
+
+    st->bsize = PAGE;
+    st->blocks = pmem_total_pages();
+    st->bfree = st->bavail = pmem_free_pages();
+    st->files = fs->next_ino - 1;
+    return 0;
+}
+
+static const struct mount_ops tmpfs_mount_ops = { .unmount = tmpfs_unmount, .statfs = tmpfs_statfs };
+
+static int tmpfs_mount(struct blockdev *dev, uint32_t flags, const char *options, struct mount **out)
+{
+    (void)dev;
+    (void)flags;
+    (void)options;
+    *out = tmpfs_create();
+    return *out ? 0 : -ENOMEM;
+}
+
+const struct fs_type tmpfs_type = { .name = "tmpfs", .mount = tmpfs_mount };
+
 struct mount *tmpfs_create(void)
 {
     struct tmpfs *fs = kzalloc(sizeof *fs);
@@ -527,6 +590,9 @@ struct mount *tmpfs_create(void)
     if (!fs)
         return NULL;
     fs->next_ino = 1;
+    fs->mount.ops = &tmpfs_mount_ops;
+    fs->mount.type = tmpfs_type.name;
+    strcpy(fs->mount.source, "none");
     list_init(&fs->mount.link);
 
     struct tmpfs_node *root = node_new(fs, S_IFDIR | 0755, 0);

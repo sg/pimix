@@ -8,6 +8,8 @@
 
 // Makes an empty one, ready for vfs_mount().
 struct mount *tmpfs_create(void);
+// For mounting one by its name, "tmpfs".
+extern const struct fs_type tmpfs_type;
 
 // Gives an empty file in a tmpfs contents that stay where they are (in flash) for as long as
 // nothing writes to the file; the first write copies them to PSRAM.
