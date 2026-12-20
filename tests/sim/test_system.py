@@ -71,7 +71,8 @@ class SystemTest(unittest.TestCase):
         self.assertEqual(self.command("seq 1 2000 | sort -rn | sed -n 3p > f; cat f; rm f"), "1998\n")
 
     def test_library_calls_that_start_a_shell(self):
-        self.assertEqual(self.command("calls"), "WRITTEN TO A COMMAND\ncalls: 0 failures\n")
+        self.assertEqual(self.command("calls"),
+                         "WRITTEN TO A COMMAND\ncalls: 0 failures\nleft second\nleft first\n")
 
     def test_files_at_start(self):
         expected = {"/": "drwxr-xr-x", "/tmp": "drwxrwxrwt", "/root": "drwx------", "/bin/sh": "-rwxr-xr-x",

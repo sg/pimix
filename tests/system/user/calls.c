@@ -1,5 +1,6 @@
 // The parts of the C library that start a shell, which the tests of single programs have no
-// shell to try with: system(), popen() and pclose().
+// shell to try with: system(), popen() and pclose(). And what the library runs before main()
+// and after it, which shows in what this prints last.
 
 #include <errno.h>
 #include <stdio.h>
@@ -8,6 +9,22 @@
 #include <sys/wait.h>
 
 static int failures;
+static int constructed;
+
+__attribute__((constructor)) static void construct(void)
+{
+    constructed = 1;
+}
+
+static void leave_first(void)
+{
+    printf("left first\n");
+}
+
+static void leave_second(void)
+{
+    printf("left second\n");
+}
 
 #define CHECK(cond)                                                                   \
     do {                                                                              \
@@ -21,6 +38,10 @@ int main(void)
 {
     char line[64] = "";
     int status;
+
+    CHECK(constructed);
+    // what is given to atexit() is called at the end, the last given first
+    CHECK(atexit(leave_first) == 0 && atexit(leave_second) == 0);
 
     CHECK(system(NULL) != 0);
     status = system("exit 5");
