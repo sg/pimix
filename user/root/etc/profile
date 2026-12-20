@@ -1,0 +1,6 @@
+# Read by a shell when someone logs in.
+
+export PATH=/bin
+umask 022
+PS1='$PWD # '
+[ -f /etc/motd ] && cat /etc/motd

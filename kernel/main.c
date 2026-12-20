@@ -3,9 +3,53 @@
 #include "core/kmem.h"
 #include "core/kprintf.h"
 #include "core/memmap.h"
+#include "core/mpu.h"
 #include "core/pmem.h"
+#include "core/process.h"
 #include "core/sched.h"
 #include "drivers/uart.h"
+#include "fs/bootfs.h"
+#include "fs/dev.h"
+#include "fs/tmpfs.h"
+#include "fs/vfs.h"
+#include "tty/tty.h"
+
+extern const uint8_t bootfs_start[], bootfs_end[];
+
+// The first task: makes the files the system starts with and starts init.
+static void boot(void *arg)
+{
+    static const char *const argv[] = { "init", NULL };
+    static const char *const envp[] = { NULL };
+
+    (void)arg;
+    vfs_init();
+    int err = vfs_mount(tmpfs_create(), "/");
+    if (!err)
+        err = bootfs_unpack(bootfs_start, (size_t)(bootfs_end - bootfs_start));
+    if (!err)
+        err = dev_init();
+    if (err)
+        kpanic("the file system could not be set up: %d", err);
+
+    struct tty *console = uart_tty_init();
+    err = tty_register(console, "ttyS0");
+    if (!err)
+        err = tty_register(console, "console");
+    if (err)
+        kpanic("the console could not be made a device: %d", err);
+
+    // init inherits these as its standard input, output and error, and so does all it starts
+    for (int fd = 0; fd < 3; fd++)
+        if (vfs_open("/dev/console", PIMIX_O_RDWR, 0) != fd)
+            kpanic("the console could not be opened");
+    int pid = process_spawn("/bin/init", argv, envp, NULL, 0);
+    if (pid < 0)
+        kpanic("/bin/init could not be started: %d", pid);
+    process_make_init(pid);
+    for (int fd = 0; fd < 3; fd++)
+        vfs_close(fd);
+}
 
 int main(void)
 {
@@ -19,5 +63,8 @@ int main(void)
     kprintf("sram: %u KB for the kernel heap\n", (unsigned)(kmem_total() / 1024));
 
     sched_init();
+    process_init();
+    mpu_init();
+    kthread_create("boot", boot, NULL, PRIO_KERNEL, KSTACK_SIZE);
     sched_start();
 }

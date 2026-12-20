@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Packs a directory into the archive of files that a Pimix kernel image starts with.
 
-    mkbootfs -o OUTPUT [--add PATH=FILE]... [--mtime SECONDS] [DIRECTORY]
+    mkbootfs -o OUTPUT [--add PATH=FILE]... [--dir PATH[=MODE]]... [--mtime SECONDS] [DIRECTORY]
     mkbootfs --list ARCHIVE
 
 Every file, directory and symbolic link under DIRECTORY goes in. --add puts one more file in
-at PATH, which is relative to the root of the archive, making the directories above it.
+at PATH, which is relative to the root of the archive, making the directories above it. --dir
+makes a directory, empty unless something else is put in it, with MODE in octal or 755.
 Everything is owned by root. A file that anyone may execute gets mode 755 and any other 644,
 whatever else its mode says, so that the archive does not depend on the umask it was built
 under. The layout is described in kernel/fs/bootfs.h.
@@ -31,7 +32,7 @@ def file_mode(path):
     return stat.S_IFREG | (0o755 if os.stat(path).st_mode & 0o111 else 0o644)
 
 
-def collect(directory, added):
+def collect(directory, added, made):
     """Returns {path in archive: (mode, contents)}."""
     entries = {}
     if directory:
@@ -65,6 +66,21 @@ def collect(directory, added):
                 entries[path] = (file_mode(source), f.read())
         except OSError as e:
             fail(f"{source}: {e.strerror}")
+        parts = path.split("/")
+        for depth in range(1, len(parts)):
+            entries.setdefault("/".join(parts[:depth]), (stat.S_IFDIR | 0o755, b""))
+    for item in made:
+        path, sep, mode = item.partition("=")
+        path = path.strip("/")
+        try:
+            mode = int(mode, 8) if sep else 0o755
+        except ValueError:
+            fail(f"--dir {item}: the mode is not an octal number")
+        if not path or mode > 0o7777:
+            fail(f"--dir {item}: expected PATH or PATH=MODE")
+        if path in entries and not stat.S_ISDIR(entries[path][0]):
+            fail(f"--dir {item}: {path} is not a directory")
+        entries[path] = (stat.S_IFDIR | mode, b"")
         parts = path.split("/")
         for depth in range(1, len(parts)):
             entries.setdefault("/".join(parts[:depth]), (stat.S_IFDIR | 0o755, b""))
@@ -121,6 +137,7 @@ def main():
     parser.add_argument("directory", nargs="?")
     parser.add_argument("-o", "--output")
     parser.add_argument("--add", action="append", default=[], metavar="PATH=FILE")
+    parser.add_argument("--dir", action="append", default=[], metavar="PATH[=MODE]")
     parser.add_argument("--mtime", type=int, default=DEFAULT_MTIME, metavar="SECONDS")
     parser.add_argument("--list", metavar="ARCHIVE")
     args = parser.parse_args()
@@ -133,7 +150,7 @@ def main():
         fail("no output file given (-o)")
     if args.directory and not os.path.isdir(args.directory):
         fail(f"{args.directory}: not a directory")
-    archive = pack(collect(args.directory, args.add), args.mtime)
+    archive = pack(collect(args.directory, args.add, args.dir), args.mtime)
     with open(args.output, "wb") as f:
         f.write(archive)
 

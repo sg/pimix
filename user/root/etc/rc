@@ -1,0 +1,6 @@
+#!/bin/sh
+# Run once by init when the system starts, before the first shell.
+
+if [ -f /etc/hostname ] && read name < /etc/hostname; then
+    hostname "$name"
+fi

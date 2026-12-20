@@ -105,7 +105,7 @@ function(pimix_kernel_processes target)
     target_sources(${target} PRIVATE ${PIMIX_PROCESS_SOURCES})
 endfunction()
 
-add_executable(pimix kernel/main.c)
+add_executable(pimix kernel/main.c kernel/bootfs_image.S)
 pimix_kernel_image(pimix)
 pimix_kernel_processes(pimix)
 add_custom_command(TARGET pimix POST_BUILD
@@ -139,23 +139,33 @@ add_custom_command(OUTPUT ${PIMIX_SYSROOT}/lib/libpimix.a
     COMMENT "Building the Pimix C library layer")
 add_custom_target(pimix_lib DEPENDS ${PIMIX_SYSROOT}/lib/libpimix.a)
 
-# pimix_program(<variable> <name> <source>...) builds a Pimix program from C and assembly
-# sources with tools/pimix-cc and puts the path of the executable in <variable>. The file
-# that goes into an image has no symbols; <name>.elf beside it keeps them for a debugger.
+# pimix_program(<variable> <name> <source>... [HEADERS <header>...]) builds a Pimix program
+# from C and assembly sources with tools/pimix-cc and puts the path of the executable in
+# <variable>. A change to one of the headers builds it again. The file that goes into an image
+# has no symbols; <name>.elf beside it keeps them for a debugger.
 function(pimix_program variable name)
+    cmake_parse_arguments(PARSE_ARGV 2 arg "" "" "HEADERS")
+    set(sources ${arg_UNPARSED_ARGUMENTS})
     set(output ${CMAKE_CURRENT_BINARY_DIR}/programs/${name})
     add_custom_command(OUTPUT ${output}
         COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/programs
         COMMAND ${CMAKE_COMMAND} -E env PIMIX_SYSROOT=${PIMIX_SYSROOT}
-                ${CMAKE_SOURCE_DIR}/tools/pimix-cc -Os -Wall -Wextra -o ${output}.elf ${ARGN}
+                ${CMAKE_SOURCE_DIR}/tools/pimix-cc -Os -Wall -Wextra -o ${output}.elf ${sources}
         COMMAND arm-none-eabi-strip -o ${output} ${output}.elf
         # the targets as well as their files, because a rule for a file reaches only as far as
         # the directory it was written in, and programs are built from other directories
-        DEPENDS ${ARGN} pimix_lib pimix_libc ${PIMIX_SYSROOT}/lib/libpimix.a ${PIMIX_SYSROOT}/lib/libc.a
-                ${CMAKE_SOURCE_DIR}/tools/pimix-cc
+        DEPENDS ${sources} ${arg_HEADERS} pimix_lib pimix_libc ${PIMIX_SYSROOT}/lib/libpimix.a
+                ${PIMIX_SYSROOT}/lib/libc.a ${CMAKE_SOURCE_DIR}/tools/pimix-cc
         VERBATIM)
     set(${variable} ${output} PARENT_SCOPE)
 endfunction()
+
+# The files the system starts with, which the kernel image carries.
+add_subdirectory(user)
+set_source_files_properties(kernel/bootfs_image.S PROPERTIES
+    OBJECT_DEPENDS "${PIMIX_BOOTFS}"
+    COMPILE_OPTIONS "-Wa,-I${CMAKE_BINARY_DIR}/user")
+add_dependencies(pimix pimix_bootfs)
 
 add_subdirectory(tests/kernel)
 add_subdirectory(tests/proc)
