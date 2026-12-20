@@ -863,6 +863,59 @@ static void test_boot_archive(const char *file)
 
 // Runs a mix of operations with the nth allocation failing, for every n until the whole mix
 // succeeds; whatever fails must fail cleanly and leave nothing behind.
+// Paths looked up from a directory that is open.
+static void test_directory_descriptors(void)
+{
+    struct pimix_timespec times[2] = { { 500, PIMIX_UTIME_OMIT, 0 }, { 600, 0, 0 } };
+    struct pimix_stat st, st2;
+    char buf[32];
+
+    CHECK(vfs_mkdir("/at", 0755) == 0 && vfs_mkdir("/at/inner", 0755) == 0 && put("/at/file", "abc") == 0);
+    int dir = vfs_open("/at", PIMIX_O_RDONLY, 0), inner = vfs_open("/at/inner", PIMIX_O_RDONLY, 0);
+    int file = vfs_open("/at/file", PIMIX_O_RDONLY, 0);
+    CHECK(dir >= 0 && inner >= 0 && file >= 0);
+
+    CHECK(vfs_statat(dir, "file", 0, &st) == 0 && st.size == 3);
+    CHECK(vfs_statat(inner, "../file", 0, &st2) == 0 && st2.ino == st.ino);
+    CHECK(vfs_statat(inner, "/at/file", 0, &st2) == 0 && st2.ino == st.ino);
+    CHECK(vfs_statat(77, "/at/file", 0, &st2) == 0 && vfs_statat(77, "file", 0, &st2) == -EBADF);
+    CHECK(vfs_statat(file, "file", 0, &st2) == -ENOTDIR && vfs_statat(dir, "", 0, &st2) == -ENOENT);
+    // with an empty path and the flag for it, the open file itself, whatever kind it is
+    CHECK(vfs_statat(file, "", PIMIX_AT_EMPTY_PATH, &st2) == 0 && st2.ino == st.ino);
+    CHECK(vfs_statat(dir, "", PIMIX_AT_EMPTY_PATH, &st2) == 0 && S_ISDIR(st2.mode));
+    CHECK(vfs_statat(77, "", PIMIX_AT_EMPTY_PATH, &st2) == -EBADF);
+    CHECK(vfs_chmodat(file, "", 0600, PIMIX_AT_EMPTY_PATH) == 0 && mode_of("/at/file") == (S_IFREG | 0600));
+    CHECK(vfs_chownat(dir, "file", 3, UINT32_MAX, 0) == 0 && vfs_statat(dir, "file", 0, &st) == 0 && st.uid == 3);
+
+    CHECK(vfs_utimensat(file, "", times, PIMIX_AT_EMPTY_PATH) == 0 && vfs_statat(dir, "file", 0, &st2) == 0);
+    CHECK(st2.atime.sec == st.atime.sec && st2.mtime.sec == 600);
+    times[0].nsec = 0;
+    times[1].nsec = PIMIX_UTIME_OMIT;
+    CHECK(vfs_utimensat(dir, "file", times, 0) == 0 && vfs_statat(dir, "file", 0, &st2) == 0);
+    CHECK(st2.atime.sec == 500 && st2.mtime.sec == 600);
+
+    int made = vfs_openat(inner, "new", PIMIX_O_WRONLY | PIMIX_O_CREAT, 0644);
+    CHECK(made >= 0 && vfs_close(made) == 0 && same(names("/at/inner", 64), "new"));
+    CHECK(vfs_symlinkat("../file", inner, "link") == 0 && vfs_readlinkat(inner, "link", buf, sizeof buf) == 7);
+    CHECK(vfs_statat(inner, "link", PIMIX_AT_SYMLINK_NOFOLLOW, &st2) == 0 && S_ISLNK(st2.mode));
+    CHECK(vfs_statat(inner, "link", 0, &st2) == 0 && st2.ino == st.ino);
+    CHECK(vfs_linkat(inner, "link", dir, "hard", PIMIX_AT_SYMLINK_FOLLOW) == 0 && mode_of("/at/hard") == (S_IFREG | 0600));
+    CHECK(vfs_linkat(inner, "link", dir, "soft", 0) == 0 && vfs_readlinkat(dir, "soft", buf, sizeof buf) == 7);
+    CHECK(vfs_renameat(dir, "hard", inner, "moved") == 0 && same(names("/at/inner", 64), "link moved new"));
+    CHECK(vfs_mkdirat(inner, "deeper", 0755) == 0 && vfs_mknodat(inner, "fifo", S_IFIFO | 0600, 0) == 0);
+    CHECK(vfs_accessat(inner, "deeper", 1, 0) == 0 && vfs_accessat(inner, "none", 0, 0) == -ENOENT);
+    CHECK(vfs_unlinkat(inner, "deeper", 0) == -EISDIR && vfs_unlinkat(inner, "moved", PIMIX_AT_REMOVEDIR) == -ENOTDIR);
+    CHECK(vfs_unlinkat(inner, "deeper", PIMIX_AT_REMOVEDIR) == 0 && vfs_unlinkat(inner, "fifo", 0) == 0);
+    CHECK(vfs_unlinkat(inner, "moved", 0) == 0 && vfs_unlinkat(inner, "link", 0) == 0 && vfs_unlinkat(inner, "new", 0) == 0);
+
+    // a directory that has been removed stays open, with nothing in it and nowhere to go
+    CHECK(vfs_rmdir("/at/inner") == 0 && vfs_statat(inner, "x", 0, &st2) == -ENOENT);
+    CHECK(vfs_openat(inner, "x", PIMIX_O_WRONLY | PIMIX_O_CREAT, 0644) == -ENOENT);
+
+    CHECK(vfs_close(file) == 0 && vfs_close(inner) == 0 && vfs_close(dir) == 0);
+    CHECK(vfs_unlink("/at/soft") == 0 && vfs_unlink("/at/file") == 0 && vfs_rmdir("/at") == 0);
+}
+
 static void test_running_out_of_memory(void)
 {
     long blocks_before = blocks_live;
@@ -887,11 +940,16 @@ static void test_running_out_of_memory(void)
         } else {
             ok = 0;
         }
+        int dir = vfs_open("/m/sub", PIMIX_O_RDONLY, 0);
+        ok &= dir >= 0 && vfs_statat(dir, "moved", 0, &(struct pimix_stat){ 0 }) == 0;
+        ok &= dir >= 0 && vfs_symlinkat("moved", dir, "second") == 0;
+        vfs_close(dir);
         ok &= vfs_chdir("/m/sub") == 0 && vfs_getcwd((char[32]){ 0 }, 32) > 0;
         completed = ok && fail_at > 0;
         fail_at = 0;
 
         CHECK(vfs_chdir("/") == 0);
+        vfs_unlink("/m/sub/second");
         vfs_unlink("/m/sub/moved");
         vfs_unlink("/m/file");
         vfs_unlink("/m/hard");
@@ -930,6 +988,7 @@ int main(int argc, char **argv)
     test_devices();
     test_descriptors();
     test_pipes();
+    test_directory_descriptors();
     if (argc > 1)
         test_boot_archive(argv[1]);
     else

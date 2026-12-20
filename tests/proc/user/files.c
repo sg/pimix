@@ -11,6 +11,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/time.h>
+#include <sys/utsname.h>
 #include <time.h>
 #include <unistd.h>
 #include <utime.h>
@@ -19,12 +20,13 @@
 
 long __sys_read(int fd, void *buf, size_t n);
 long __sys_write(int fd, const void *buf, size_t n);
-long __sys_open(const char *path, int flags, unsigned mode);
+long __sys_openat(int dirfd, const char *path, int flags, unsigned mode);
 long __sys_fstat(int fd, void *st);
-long __sys_stat(const char *path, void *st, int flags);
+long __sys_fstatat(int dirfd, const char *path, void *st, int flags);
 long __sys_pipe(int *fds);
 long __sys_getcwd(char *buf, size_t n);
-long __sys_readlink(const char *path, char *buf, size_t n);
+long __sys_readlinkat(int dirfd, const char *path, char *buf, size_t n);
+long __sys_uname(void *name);
 long __sys_lseek(int fd, int64_t *offset, int whence);
 long __sys_clock_gettime(int clock, void *ts);
 long __sys_waitpid(int pid, int *status, int options);
@@ -211,6 +213,81 @@ static void test_names(void)
     CHECK(getcwd(buf, sizeof buf) && strcmp(buf, here) == 0);
 }
 
+// Paths looked up from a directory that is open, not from the current one.
+static void test_directory_descriptors(void)
+{
+    struct timespec times[2] = { { 1000, UTIME_OMIT }, { 86400, 0 } };
+    struct stat st, st2;
+    char buf[32];
+
+    CHECK(mkdir("at", 0755) == 0 && mkdir("at/inner", 0755) == 0);
+    int dir = open("at", O_RDONLY | O_DIRECTORY), inner = open("at/inner", O_RDONLY | O_DIRECTORY);
+    CHECK(dir >= 0 && inner >= 0);
+
+    int fd = openat(dir, "file", O_WRONLY | O_CREAT | O_EXCL, 0640);
+    CHECK(fd >= 0 && write(fd, "abc", 3) == 3);
+    CHECK(stat("at/file", &st) == 0 && st.st_size == 3 && FAILS(stat("file", &st), ENOENT));
+    CHECK(fstatat(dir, "file", &st2, 0) == 0 && st2.st_ino == st.st_ino);
+    CHECK(fstatat(inner, "../file", &st2, 0) == 0 && st2.st_ino == st.st_ino);
+    CHECK(fstatat(AT_FDCWD, "at/file", &st2, 0) == 0 && st2.st_ino == st.st_ino);
+    // an absolute path ignores the directory, which need not even be open
+    CHECK(fstatat(-1, "/dev/null", &st2, 0) == 0 && S_ISCHR(st2.st_mode));
+    CHECK(FAILS(fstatat(-1, "file", &st2, 0), EBADF) && FAILS(fstatat(fd, "file", &st2, 0), ENOTDIR));
+    CHECK(FAILS(openat(99, "file", O_RDONLY), EBADF));
+
+    CHECK(faccessat(dir, "file", R_OK, 0) == 0 && FAILS(faccessat(dir, "file", X_OK, 0), EACCES));
+    CHECK(fchmodat(dir, "file", 0755, 0) == 0 && faccessat(dir, "file", X_OK, 0) == 0);
+    CHECK(fchmod(fd, 0600) == 0 && fstat(fd, &st) == 0 && (st.st_mode & 07777) == 0600);
+    CHECK(fchownat(dir, "file", 5, 6, 0) == 0 && fchown(fd, (uid_t)-1, 7) == 0);
+    CHECK(fstatat(dir, "file", &st, 0) == 0 && st.st_uid == 5 && st.st_gid == 7);
+
+    // one time left as it was and the other set
+    CHECK(fstat(fd, &st) == 0 && futimens(fd, times) == 0 && fstat(fd, &st2) == 0);
+    CHECK(st2.st_atime == st.st_atime && st2.st_mtime == 86400);
+    times[0].tv_nsec = 0;
+    times[1].tv_nsec = UTIME_NOW;
+    CHECK(utimensat(dir, "file", times, 0) == 0 && fstat(fd, &st2) == 0);
+    CHECK(st2.st_atime == 1000 && st2.st_mtime > 86400);
+
+    CHECK(symlinkat("file", dir, "link") == 0 && readlinkat(dir, "link", buf, sizeof buf) == 4);
+    CHECK(fstatat(dir, "link", &st, AT_SYMLINK_NOFOLLOW) == 0 && S_ISLNK(st.st_mode));
+    CHECK(fstatat(dir, "link", &st, 0) == 0 && S_ISREG(st.st_mode));
+    CHECK(lchown("at/link", 9, 9) == 0 && fstatat(dir, "file", &st, 0) == 0 && st.st_uid == 5);
+    // a hard link to a symbolic link is to the link itself unless asked otherwise
+    CHECK(linkat(dir, "link", inner, "to-link", 0) == 0 && linkat(dir, "link", inner, "to-file", AT_SYMLINK_FOLLOW) == 0);
+    CHECK(lstat("at/inner/to-link", &st) == 0 && S_ISLNK(st.st_mode));
+    CHECK(lstat("at/inner/to-file", &st) == 0 && S_ISREG(st.st_mode) && st.st_nlink == 2);
+    CHECK(renameat(inner, "to-file", dir, "moved") == 0 && fstatat(dir, "moved", &st, 0) == 0);
+    CHECK(mkdirat(inner, "deeper", 0700) == 0 && FAILS(unlinkat(inner, "deeper", 0), EISDIR));
+    CHECK(FAILS(unlinkat(dir, "moved", AT_REMOVEDIR), ENOTDIR) && unlinkat(inner, "deeper", AT_REMOVEDIR) == 0);
+    CHECK(mkfifoat(dir, "fifo", 0600) == 0 && fstatat(dir, "fifo", &st, 0) == 0 && S_ISFIFO(st.st_mode));
+
+    // a directory that has been removed can no longer be looked up from
+    CHECK(unlinkat(inner, "to-link", 0) == 0 && rmdir("at/inner") == 0);
+    CHECK(FAILS(fstatat(inner, "anything", &st, 0), ENOENT) && FAILS(openat(inner, "new", O_CREAT | O_WRONLY, 0600), ENOENT));
+
+    CHECK(unlinkat(dir, "fifo", 0) == 0 && unlinkat(dir, "moved", 0) == 0 && unlinkat(dir, "link", 0) == 0);
+    CHECK(unlinkat(dir, "file", 0) == 0 && close(fd) == 0 && close(inner) == 0 && close(dir) == 0);
+    CHECK(rmdir("at") == 0);
+}
+
+static void test_system(void)
+{
+    struct utsname u;
+    char name[HOST_NAME_MAX + 1], dir[] = "made.XXXXXX";
+    struct stat st;
+
+    CHECK(uname(&u) == 0 && strcmp(u.sysname, "Pimix") == 0 && u.release[0] && strcmp(u.machine, "rp2350") == 0);
+    CHECK(gethostname(name, sizeof name) == 0 && strcmp(name, u.nodename) == 0);
+    CHECK(FAILS(gethostname(name, 2), ENAMETOOLONG));
+    CHECK(sethostname("calc", 4) == 0 && gethostname(name, sizeof name) == 0 && strcmp(name, "calc") == 0);
+    CHECK(FAILS(sethostname(name, HOST_NAME_MAX + 1), EINVAL) && sethostname(u.nodename, strlen(u.nodename)) == 0);
+
+    CHECK(mkdtemp(dir) == dir && strcmp(dir, "made.XXXXXX") != 0);
+    CHECK(stat(dir, &st) == 0 && S_ISDIR(st.st_mode) && (st.st_mode & 0777) == 0700 && rmdir(dir) == 0);
+    CHECK(ttyname(1) == NULL && errno == ENOTTY);
+}
+
 static void test_pipes_and_devices(void)
 {
     char buf[64];
@@ -279,10 +356,11 @@ static void test_addresses(void)
         CHECK(__sys_write(fd, p, 16) == -EFAULT);
         CHECK(__sys_write(1, p, 16) == -EFAULT);
         CHECK(__sys_fstat(fd, p) == -EFAULT);
-        CHECK(__sys_stat("target", p, 0) == -EFAULT);
+        CHECK(__sys_fstatat(AT_FDCWD, "target", p, 0) == -EFAULT);
+        CHECK(__sys_uname(p) == -EFAULT);
         CHECK(__sys_pipe(p) == -EFAULT);
         CHECK(__sys_getcwd(p, 16) == -EFAULT);
-        CHECK(__sys_readlink("target", p, 16) == -EFAULT);
+        CHECK(__sys_readlinkat(AT_FDCWD, "target", p, 16) == -EFAULT);
         CHECK(__sys_lseek(fd, p, SEEK_SET) == -EFAULT);
         CHECK(__sys_clock_gettime(CLOCK_REALTIME, p) == -EFAULT);
         CHECK(__sys_getdents(fd, p, 16) == -EFAULT);
@@ -290,8 +368,8 @@ static void test_addresses(void)
         // the last address is left out of the checks on strings, because what is there may
         // well end in a zero byte and so be a string
         if (i < 5) {
-            CHECK(__sys_open(p, O_RDONLY, 0) == -EFAULT);
-            CHECK(__sys_stat(p, flash, 0) == -EFAULT);
+            CHECK(__sys_openat(AT_FDCWD, p, O_RDONLY, 0) == -EFAULT);
+            CHECK(__sys_fstatat(AT_FDCWD, p, flash, 0) == -EFAULT);
             CHECK(__sys_spawn(p, NULL, NULL, NULL, 0) == -EFAULT);
             CHECK(__sys_spawn("/bin/show", NULL, NULL, p, 1) == -EFAULT);
         }
@@ -329,6 +407,8 @@ int main(void)
     test_stdio();
     test_descriptors();
     test_names();
+    test_directory_descriptors();
+    test_system();
     test_pipes_and_devices();
     test_time();
     test_addresses();

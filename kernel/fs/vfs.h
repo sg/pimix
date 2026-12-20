@@ -120,14 +120,16 @@ void vnode_put(struct vnode *v);
 // For a file system to set up a vnode it has just made.
 void vnode_init(struct vnode *v, const struct vnode_ops *ops, struct mount *m, uint32_t mode);
 
-// Path resolution. Each gives a reference that the caller must put.
-int vfs_lookup(const char *path, int follow, struct vnode **out);
+// Path resolution. Each gives a reference that the caller must put. A path that does not
+// begin with a slash is looked up from the directory open as dirfd, or from the current
+// directory if that is PIMIX_AT_FDCWD.
+int vfs_lookup_at(int dirfd, const char *path, int follow, struct vnode **out);
 // Stops at the directory that holds, or would hold, the last component, which goes to name
 // (PIMIX_NAME_MAX + 1 bytes).
 int vfs_lookup_parent(const char *path, struct vnode **dir, char *name);
 
 // The system calls, taking and returning what they do, with kernel addresses.
-int vfs_open(const char *path, uint32_t flags, uint32_t mode);
+int vfs_openat(int dirfd, const char *path, uint32_t flags, uint32_t mode);
 int vfs_close(int fd);
 long vfs_read(int fd, void *buf, size_t n);
 long vfs_write(int fd, const void *buf, size_t n);
@@ -135,7 +137,7 @@ long vfs_pread(int fd, void *buf, size_t n, uint64_t offset);
 long vfs_pwrite(int fd, const void *buf, size_t n, uint64_t offset);
 int vfs_lseek(int fd, int64_t *offset, int whence);
 int vfs_fstat(int fd, struct pimix_stat *st);
-int vfs_stat(const char *path, int follow, struct pimix_stat *st);
+int vfs_statat(int dirfd, const char *path, uint32_t at_flags, struct pimix_stat *st);
 int vfs_dup(int fd, int least, int cloexec);
 int vfs_dup2(int from, int to);
 int vfs_pipe(int fds[2]);
@@ -145,20 +147,19 @@ long vfs_getdents(int fd, void *buf, size_t n);
 int vfs_chdir(const char *path);
 int vfs_fchdir(int fd);
 long vfs_getcwd(char *buf, size_t n);
-int vfs_mkdir(const char *path, uint32_t mode);
-int vfs_mknod(const char *path, uint32_t mode, uint32_t rdev);
-int vfs_rmdir(const char *path);
-int vfs_unlink(const char *path);
-int vfs_rename(const char *from, const char *to);
-int vfs_link(const char *target, const char *path);
-int vfs_symlink(const char *target, const char *path);
-long vfs_readlink(const char *path, char *buf, size_t n);
-int vfs_chmod(const char *path, uint32_t mode);
-int vfs_chown(const char *path, uint32_t uid, uint32_t gid);
-int vfs_utimens(const char *path, const struct pimix_timespec times[2]);
+int vfs_mkdirat(int dirfd, const char *path, uint32_t mode);
+int vfs_mknodat(int dirfd, const char *path, uint32_t mode, uint32_t rdev);
+int vfs_unlinkat(int dirfd, const char *path, uint32_t at_flags);
+int vfs_renameat(int from_fd, const char *from, int to_fd, const char *to);
+int vfs_linkat(int target_fd, const char *target, int dirfd, const char *path, uint32_t at_flags);
+int vfs_symlinkat(const char *target, int dirfd, const char *path);
+long vfs_readlinkat(int dirfd, const char *path, char *buf, size_t n);
+int vfs_chmodat(int dirfd, const char *path, uint32_t mode, uint32_t at_flags);
+int vfs_chownat(int dirfd, const char *path, uint32_t uid, uint32_t gid, uint32_t at_flags);
+int vfs_utimensat(int dirfd, const char *path, const struct pimix_timespec times[2], uint32_t at_flags);
 int vfs_truncate(const char *path, uint64_t size);
 int vfs_ftruncate(int fd, uint64_t size);
-int vfs_access(const char *path, int mode);
+int vfs_accessat(int dirfd, const char *path, int mode, uint32_t at_flags);
 
 // For the rest of the kernel.
 struct file *file_alloc(const struct file_ops *ops, struct vnode *v, uint32_t flags);
@@ -175,5 +176,81 @@ void fs_context_release(struct fs_context *c);
 
 // Fills a buffer of size bytes with the whole of a file, for the program loader.
 long vfs_read_whole(struct vnode *v, void *buf, size_t size);
+
+// The same calls for a path looked up from the current directory.
+static inline int vfs_lookup(const char *path, int follow, struct vnode **out)
+{
+    return vfs_lookup_at(PIMIX_AT_FDCWD, path, follow, out);
+}
+
+static inline int vfs_open(const char *path, uint32_t flags, uint32_t mode)
+{
+    return vfs_openat(PIMIX_AT_FDCWD, path, flags, mode);
+}
+
+static inline int vfs_stat(const char *path, int follow, struct pimix_stat *st)
+{
+    return vfs_statat(PIMIX_AT_FDCWD, path, follow ? 0 : PIMIX_AT_SYMLINK_NOFOLLOW, st);
+}
+
+static inline int vfs_mkdir(const char *path, uint32_t mode)
+{
+    return vfs_mkdirat(PIMIX_AT_FDCWD, path, mode);
+}
+
+static inline int vfs_mknod(const char *path, uint32_t mode, uint32_t rdev)
+{
+    return vfs_mknodat(PIMIX_AT_FDCWD, path, mode, rdev);
+}
+
+static inline int vfs_rmdir(const char *path)
+{
+    return vfs_unlinkat(PIMIX_AT_FDCWD, path, PIMIX_AT_REMOVEDIR);
+}
+
+static inline int vfs_unlink(const char *path)
+{
+    return vfs_unlinkat(PIMIX_AT_FDCWD, path, 0);
+}
+
+static inline int vfs_rename(const char *from, const char *to)
+{
+    return vfs_renameat(PIMIX_AT_FDCWD, from, PIMIX_AT_FDCWD, to);
+}
+
+static inline int vfs_link(const char *target, const char *path)
+{
+    return vfs_linkat(PIMIX_AT_FDCWD, target, PIMIX_AT_FDCWD, path, 0);
+}
+
+static inline int vfs_symlink(const char *target, const char *path)
+{
+    return vfs_symlinkat(target, PIMIX_AT_FDCWD, path);
+}
+
+static inline long vfs_readlink(const char *path, char *buf, size_t n)
+{
+    return vfs_readlinkat(PIMIX_AT_FDCWD, path, buf, n);
+}
+
+static inline int vfs_chmod(const char *path, uint32_t mode)
+{
+    return vfs_chmodat(PIMIX_AT_FDCWD, path, mode, 0);
+}
+
+static inline int vfs_chown(const char *path, uint32_t uid, uint32_t gid)
+{
+    return vfs_chownat(PIMIX_AT_FDCWD, path, uid, gid, 0);
+}
+
+static inline int vfs_utimens(const char *path, const struct pimix_timespec times[2])
+{
+    return vfs_utimensat(PIMIX_AT_FDCWD, path, times, 0);
+}
+
+static inline int vfs_access(const char *path, int mode)
+{
+    return vfs_accessat(PIMIX_AT_FDCWD, path, mode, 0);
+}
 
 #endif

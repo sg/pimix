@@ -78,30 +78,58 @@ static int parent_of(struct vnode *v, struct vnode **out)
     return err;
 }
 
+// Where a path starts from: the root if it is absolute, else the directory open as dirfd or
+// the current one. With any_file, what dirfd has open need not be a directory.
+static int start_of(int dirfd, int absolute, int any_file, struct vnode **out)
+{
+    struct fs_context *c = fs_context();
+
+    if (!root_vnode)
+        return -ENOENT;
+    if (absolute || (dirfd == PIMIX_AT_FDCWD && !c->cwd)) {
+        *out = vnode_ref(root_vnode);
+    } else if (dirfd == PIMIX_AT_FDCWD) {
+        *out = vnode_ref(c->cwd);
+    } else {
+        struct file *f = fd_file(dirfd);
+
+        if (!f || !f->vnode)
+            return -EBADF;
+        if (!any_file && !S_ISDIR(f->vnode->mode))
+            return -ENOTDIR;
+        *out = vnode_ref(f->vnode);
+    }
+    return 0;
+}
+
 // Resolves a path. With WALK_PARENT it stops at the directory of the last component, copies
 // that component to last, and sets *slash if the path went on with a slash after it; with
 // WALK_FOLLOW as well, a last component that is a symbolic link is followed first, so that
 // what comes back is where the file the link leads to is, or would be.
-static int walk(const char *path, unsigned flags, struct vnode **out, char *last, int *slash)
+static int walk(int dirfd, const char *path, unsigned flags, struct vnode **out, char *last, int *slash)
 {
-    struct fs_context *c = fs_context();
     size_t len = strnlen(path, PIMIX_PATH_MAX);
+    struct vnode *cur;
+    int err, must_be_dir = 0;
 
     if (len == 0 || !root_vnode)
         return -ENOENT;
     if (len >= PIMIX_PATH_MAX)
         return -ENAMETOOLONG;
+    err = start_of(dirfd, path[0] == '/', 0, &cur);
+    if (err)
+        return err;
 
     // a copy that symbolic links can be spliced into as they are met
     char *buf = kmalloc(PIMIX_PATH_MAX);
-    if (!buf)
+    if (!buf) {
+        vnode_put(cur);
         return -ENOMEM;
+    }
     memcpy(buf, path, len + 1);
 
-    struct vnode *cur = vnode_ref(buf[0] == '/' || !c->cwd ? root_vnode : c->cwd);
     char *p = buf;
     unsigned links = 0;
-    int err = 0, must_be_dir = 0;
 
     for (;;) {
         while (*p == '/')
@@ -199,14 +227,22 @@ static int walk(const char *path, unsigned flags, struct vnode **out, char *last
     return 0;
 }
 
-int vfs_lookup(const char *path, int follow, struct vnode **out)
+int vfs_lookup_at(int dirfd, const char *path, int follow, struct vnode **out)
 {
-    return walk(path, follow ? WALK_FOLLOW : 0, out, NULL, NULL);
+    return walk(dirfd, path, follow ? WALK_FOLLOW : 0, out, NULL, NULL);
 }
 
 int vfs_lookup_parent(const char *path, struct vnode **dir, char *name)
 {
-    return walk(path, WALK_PARENT, dir, name, NULL);
+    return walk(PIMIX_AT_FDCWD, path, WALK_PARENT, dir, name, NULL);
+}
+
+// The file that one of the calls with a directory and flags is about.
+static int target_at(int dirfd, const char *path, uint32_t at_flags, struct vnode **out)
+{
+    if (!*path && (at_flags & PIMIX_AT_EMPTY_PATH))
+        return start_of(dirfd, 0, 1, out);
+    return walk(dirfd, path, (at_flags & PIMIX_AT_SYMLINK_NOFOLLOW) ? 0 : WALK_FOLLOW, out, NULL, NULL);
 }
 
 int vfs_mount(struct mount *m, const char *path)
@@ -366,7 +402,7 @@ static const struct file_ops vnode_file_ops = {
     .write = vnode_file_write,
 };
 
-int vfs_open(const char *path, uint32_t flags, uint32_t mode)
+int vfs_openat(int dirfd, const char *path, uint32_t flags, uint32_t mode)
 {
     struct fs_context *c = fs_context();
     struct vnode *v = NULL;
@@ -380,7 +416,7 @@ int vfs_open(const char *path, uint32_t flags, uint32_t mode)
         // sure of making the file itself
         unsigned follow = (flags & (PIMIX_O_EXCL | PIMIX_O_NOFOLLOW)) ? 0 : WALK_FOLLOW;
 
-        err = walk(path, WALK_PARENT | follow, &dir, name, &slash);
+        err = walk(dirfd, path, WALK_PARENT | follow, &dir, name, &slash);
         if (err == -EEXIST) {
             // a path with no last component, such as "/", is a directory that exists
             if (flags & PIMIX_O_EXCL)
@@ -415,7 +451,7 @@ int vfs_open(const char *path, uint32_t flags, uint32_t mode)
         }
     }
     if (!v) {
-        err = walk(path, (flags & PIMIX_O_NOFOLLOW) ? 0 : WALK_FOLLOW, &v, NULL, NULL);
+        err = walk(dirfd, path, (flags & PIMIX_O_NOFOLLOW) ? 0 : WALK_FOLLOW, &v, NULL, NULL);
         if (err)
             return err;
     }
@@ -570,10 +606,10 @@ int vfs_fstat(int fd, struct pimix_stat *st)
     return 0;
 }
 
-int vfs_stat(const char *path, int follow, struct pimix_stat *st)
+int vfs_statat(int dirfd, const char *path, uint32_t at_flags, struct pimix_stat *st)
 {
     struct vnode *v;
-    int err = vfs_lookup(path, follow, &v);
+    int err = target_at(dirfd, path, at_flags, &v);
 
     if (err)
         return err;
@@ -819,12 +855,12 @@ long vfs_getcwd(char *buf, size_t n)
     return err ? err : (long)len;
 }
 
-int vfs_mknod(const char *path, uint32_t mode, uint32_t rdev)
+int vfs_mknodat(int dirfd, const char *path, uint32_t mode, uint32_t rdev)
 {
     char name[PIMIX_NAME_MAX + 1];
     struct vnode *dir, *v;
     int slash;
-    int err = walk(path, WALK_PARENT, &dir, name, &slash);
+    int err = walk(dirfd, path, WALK_PARENT, &dir, name, &slash);
 
     if (err)
         return err;
@@ -842,11 +878,11 @@ int vfs_mknod(const char *path, uint32_t mode, uint32_t rdev)
     return err;
 }
 
-int vfs_mkdir(const char *path, uint32_t mode)
+int vfs_mkdirat(int dirfd, const char *path, uint32_t mode)
 {
     char name[PIMIX_NAME_MAX + 1];
     struct vnode *dir;
-    int err = vfs_lookup_parent(path, &dir, name);
+    int err = walk(dirfd, path, WALK_PARENT, &dir, name, NULL);
 
     if (err)
         return err;
@@ -860,14 +896,14 @@ int vfs_mkdir(const char *path, uint32_t mode)
     return err;
 }
 
-// What unlink() and rmdir() share: the last component must not be a mount point, nor "." or
-// "..", and is_dir says which of the two it is.
-static int remove_name(const char *path, int is_dir)
+// Removes a file, or with PIMIX_AT_REMOVEDIR a directory: the last component must not be a
+// mount point, nor "." or "..".
+int vfs_unlinkat(int dirfd, const char *path, uint32_t at_flags)
 {
     char name[PIMIX_NAME_MAX + 1];
     struct vnode *dir, *v;
-    int slash;
-    int err = walk(path, WALK_PARENT, &dir, name, &slash);
+    int slash, is_dir = !!(at_flags & PIMIX_AT_REMOVEDIR);
+    int err = walk(dirfd, path, WALK_PARENT, &dir, name, &slash);
 
     if (err)
         return err == -EEXIST ? (is_dir ? -EBUSY : -EISDIR) : err;
@@ -893,26 +929,16 @@ static int remove_name(const char *path, int is_dir)
     return err;
 }
 
-int vfs_rmdir(const char *path)
-{
-    return remove_name(path, 1);
-}
-
-int vfs_unlink(const char *path)
-{
-    return remove_name(path, 0);
-}
-
-int vfs_rename(const char *from, const char *to)
+int vfs_renameat(int from_fd, const char *from, int to_fd, const char *to)
 {
     char *old = kmalloc(2 * (PIMIX_NAME_MAX + 1)), *new = old + PIMIX_NAME_MAX + 1;
     struct vnode *from_dir = NULL, *to_dir = NULL, *v;
     int err = old ? 0 : -ENOMEM;
 
     if (!err)
-        err = vfs_lookup_parent(from, &from_dir, old);
+        err = walk(from_fd, from, WALK_PARENT, &from_dir, old, NULL);
     if (!err)
-        err = vfs_lookup_parent(to, &to_dir, new);
+        err = walk(to_fd, to, WALK_PARENT, &to_dir, new, NULL);
     if (err == -EEXIST)
         err = -EBUSY;
     if (!err && (is_dot(old) || is_dot(new)))
@@ -938,15 +964,16 @@ int vfs_rename(const char *from, const char *to)
     return err;
 }
 
-int vfs_link(const char *target, const char *path)
+int vfs_linkat(int target_fd, const char *target, int dirfd, const char *path, uint32_t at_flags)
 {
     char name[PIMIX_NAME_MAX + 1];
     struct vnode *v, *dir;
-    int err = vfs_lookup(target, 0, &v);
+    // unlike the other calls, this one leaves a symbolic link alone unless asked to follow it
+    int err = target_at(target_fd, target, (at_flags & PIMIX_AT_SYMLINK_FOLLOW) ? 0 : PIMIX_AT_SYMLINK_NOFOLLOW, &v);
 
     if (err)
         return err;
-    err = vfs_lookup_parent(path, &dir, name);
+    err = walk(dirfd, path, WALK_PARENT, &dir, name, NULL);
     if (err) {
         vnode_put(v);
         return err;
@@ -962,11 +989,11 @@ int vfs_link(const char *target, const char *path)
     return err;
 }
 
-int vfs_symlink(const char *target, const char *path)
+int vfs_symlinkat(const char *target, int dirfd, const char *path)
 {
     char name[PIMIX_NAME_MAX + 1];
     struct vnode *dir;
-    int err = vfs_lookup_parent(path, &dir, name);
+    int err = walk(dirfd, path, WALK_PARENT, &dir, name, NULL);
 
     if (err)
         return err;
@@ -980,10 +1007,10 @@ int vfs_symlink(const char *target, const char *path)
     return err;
 }
 
-long vfs_readlink(const char *path, char *buf, size_t n)
+long vfs_readlinkat(int dirfd, const char *path, char *buf, size_t n)
 {
     struct vnode *v;
-    long got = vfs_lookup(path, 0, &v);
+    long got = walk(dirfd, path, 0, &v, NULL, NULL);
 
     if (got)
         return got;
@@ -998,10 +1025,10 @@ static int attr_changed(struct vnode *v)
     return v->ops->attr_changed ? v->ops->attr_changed(v) : 0;
 }
 
-int vfs_chmod(const char *path, uint32_t mode)
+int vfs_chmodat(int dirfd, const char *path, uint32_t mode, uint32_t at_flags)
 {
     struct vnode *v;
-    int err = vfs_lookup(path, 1, &v);
+    int err = target_at(dirfd, path, at_flags, &v);
 
     if (err)
         return err;
@@ -1011,10 +1038,10 @@ int vfs_chmod(const char *path, uint32_t mode)
     return err;
 }
 
-int vfs_chown(const char *path, uint32_t uid, uint32_t gid)
+int vfs_chownat(int dirfd, const char *path, uint32_t uid, uint32_t gid, uint32_t at_flags)
 {
     struct vnode *v;
-    int err = vfs_lookup(path, 1, &v);
+    int err = target_at(dirfd, path, at_flags, &v);
 
     if (err)
         return err;
@@ -1028,15 +1055,21 @@ int vfs_chown(const char *path, uint32_t uid, uint32_t gid)
     return err;
 }
 
-int vfs_utimens(const char *path, const struct pimix_timespec times[2])
+int vfs_utimensat(int dirfd, const char *path, const struct pimix_timespec times[2], uint32_t at_flags)
 {
     struct vnode *v;
-    int err = vfs_lookup(path, 1, &v);
+    int err = target_at(dirfd, path, at_flags, &v);
 
     if (err)
         return err;
-    v->atime = times ? times[0].sec : ktime_seconds();
-    v->mtime = times ? times[1].sec : ktime_seconds();
+    if (!times || times[0].nsec == PIMIX_UTIME_NOW)
+        v->atime = ktime_seconds();
+    else if (times[0].nsec != PIMIX_UTIME_OMIT)
+        v->atime = times[0].sec;
+    if (!times || times[1].nsec == PIMIX_UTIME_NOW)
+        v->mtime = ktime_seconds();
+    else if (times[1].nsec != PIMIX_UTIME_OMIT)
+        v->mtime = times[1].sec;
     err = attr_changed(v);
     vnode_put(v);
     return err;
@@ -1072,10 +1105,10 @@ int vfs_ftruncate(int fd, uint64_t size)
     return f->vnode ? truncate_vnode(f->vnode, size) : -EINVAL;
 }
 
-int vfs_access(const char *path, int mode)
+int vfs_accessat(int dirfd, const char *path, int mode, uint32_t at_flags)
 {
     struct vnode *v;
-    int err = vfs_lookup(path, 1, &v);
+    int err = target_at(dirfd, path, at_flags & ~(uint32_t)PIMIX_AT_EACCESS, &v);
 
     if (err)
         return err;

@@ -2,6 +2,7 @@
 
 #include <errno.h>
 #include <signal.h>
+#include <string.h>
 #include <sys/stat.h>
 
 #include "core/kprintf.h"
@@ -188,11 +189,11 @@ SYSCALL(clock_settime)
     return 0;
 }
 
-SYSCALL(open)
+SYSCALL(openat)
 {
-    int err = path_ok(a0);
+    int err = path_ok(a1);
 
-    return err ? err : vfs_open((const char *)a0, a1, a2);
+    return err ? err : vfs_openat((int)a0, (const char *)a1, a2, a3);
 }
 
 SYSCALL(close)
@@ -244,13 +245,13 @@ SYSCALL(fstat)
     return vfs_fstat((int)a0, (struct pimix_stat *)a1);
 }
 
-SYSCALL(stat)
+SYSCALL(fstatat)
 {
-    int err = path_ok(a0);
+    int err = path_ok(a1);
 
-    if (!err && !user_writable((void *)a1, sizeof(struct pimix_stat)))
+    if (!err && !user_writable((void *)a2, sizeof(struct pimix_stat)))
         err = -EFAULT;
-    return err ? err : vfs_stat((const char *)a0, !(a2 & PIMIX_STAT_NOFOLLOW), (struct pimix_stat *)a1);
+    return err ? err : vfs_statat((int)a0, (const char *)a1, a3, (struct pimix_stat *)a2);
 }
 
 SYSCALL(dup)
@@ -307,84 +308,81 @@ SYSCALL(getcwd)
     return err ? err : vfs_getcwd((char *)a0, a1);
 }
 
-SYSCALL(mkdir)
+SYSCALL(mkdirat)
 {
-    int err = path_ok(a0);
+    int err = path_ok(a1);
 
-    return err ? err : vfs_mkdir((const char *)a0, a1);
+    return err ? err : vfs_mkdirat((int)a0, (const char *)a1, a2);
 }
 
-SYSCALL(rmdir)
+SYSCALL(unlinkat)
 {
-    int err = path_ok(a0);
+    int err = path_ok(a1);
 
-    return err ? err : vfs_rmdir((const char *)a0);
+    if (!err && (a2 & ~(uint32_t)PIMIX_AT_REMOVEDIR))
+        err = -EINVAL;
+    return err ? err : vfs_unlinkat((int)a0, (const char *)a1, a2);
 }
 
-SYSCALL(unlink)
+SYSCALL(renameat)
 {
-    int err = path_ok(a0);
+    int err = path_ok(a1);
 
-    return err ? err : vfs_unlink((const char *)a0);
+    if (!err)
+        err = path_ok(a3);
+    return err ? err : vfs_renameat((int)a0, (const char *)a1, (int)a2, (const char *)a3);
 }
 
-SYSCALL(rename)
+SYSCALL(linkat)
+{
+    int err = path_ok(a1);
+
+    if (!err)
+        err = path_ok(a3);
+    if (!err && (a4 & ~(uint32_t)(PIMIX_AT_SYMLINK_FOLLOW | PIMIX_AT_EMPTY_PATH)))
+        err = -EINVAL;
+    return err ? err : vfs_linkat((int)a0, (const char *)a1, (int)a2, (const char *)a3, a4);
+}
+
+SYSCALL(symlinkat)
 {
     int err = path_ok(a0);
 
     if (!err)
-        err = path_ok(a1);
-    return err ? err : vfs_rename((const char *)a0, (const char *)a1);
+        err = path_ok(a2);
+    return err ? err : vfs_symlinkat((const char *)a0, (int)a1, (const char *)a2);
 }
 
-SYSCALL(link)
+SYSCALL(readlinkat)
 {
-    int err = path_ok(a0);
+    int err = path_ok(a1);
 
     if (!err)
-        err = path_ok(a1);
-    return err ? err : vfs_link((const char *)a0, (const char *)a1);
+        err = write_ok(a2, a3);
+    return err ? err : vfs_readlinkat((int)a0, (const char *)a1, (char *)a2, a3);
 }
 
-SYSCALL(symlink)
+SYSCALL(fchmodat)
 {
-    int err = path_ok(a0);
+    int err = path_ok(a1);
 
-    if (!err)
-        err = path_ok(a1);
-    return err ? err : vfs_symlink((const char *)a0, (const char *)a1);
+    return err ? err : vfs_chmodat((int)a0, (const char *)a1, a2, a3);
 }
 
-SYSCALL(readlink)
+SYSCALL(fchownat)
 {
-    int err = path_ok(a0);
+    int err = path_ok(a1);
 
-    if (!err)
-        err = write_ok(a1, a2);
-    return err ? err : vfs_readlink((const char *)a0, (char *)a1, a2);
+    return err ? err : vfs_chownat((int)a0, (const char *)a1, a2, a3, a4);
 }
 
-SYSCALL(chmod)
+SYSCALL(utimensat)
 {
-    int err = path_ok(a0);
+    int err = path_ok(a1);
 
-    return err ? err : vfs_chmod((const char *)a0, a1);
-}
-
-SYSCALL(chown)
-{
-    int err = path_ok(a0);
-
-    return err ? err : vfs_chown((const char *)a0, a1, a2);
-}
-
-SYSCALL(utimens)
-{
-    int err = path_ok(a0);
-
-    if (!err && a1)
-        err = read_ok(a1, 2 * sizeof(struct pimix_timespec));
-    return err ? err : vfs_utimens((const char *)a0, (const struct pimix_timespec *)a1);
+    if (!err && a2)
+        err = read_ok(a2, 2 * sizeof(struct pimix_timespec));
+    return err ? err : vfs_utimensat((int)a0, (const char *)a1, (const struct pimix_timespec *)a2, a3);
 }
 
 // The length is two words, low then high.
@@ -400,11 +398,11 @@ SYSCALL(ftruncate)
     return vfs_ftruncate((int)a0, pair(a1, a2));
 }
 
-SYSCALL(access)
+SYSCALL(faccessat)
 {
-    int err = path_ok(a0);
+    int err = path_ok(a1);
 
-    return err ? err : vfs_access((const char *)a0, (int)a1);
+    return err ? err : vfs_accessat((int)a0, (const char *)a1, (int)a2, a3);
 }
 
 SYSCALL(umask)
@@ -416,16 +414,16 @@ SYSCALL(umask)
     return (long)old;
 }
 
-SYSCALL(mknod)
+SYSCALL(mknodat)
 {
-    uint32_t type = a1 & S_IFMT;
-    int err = path_ok(a0);
+    uint32_t type = a2 & S_IFMT;
+    int err = path_ok(a1);
 
     if (!type)
         type = S_IFREG;
     if (!err && type != S_IFREG && type != S_IFCHR && type != S_IFBLK && type != S_IFIFO)
         err = -EINVAL;
-    return err ? err : vfs_mknod((const char *)a0, type | (a1 & 07777 & ~fs_context()->umask), a2);
+    return err ? err : vfs_mknodat((int)a0, (const char *)a1, type | (a2 & 07777 & ~fs_context()->umask), a3);
 }
 
 // Nothing is kept anywhere that a sync would have to write out yet.
@@ -446,6 +444,34 @@ SYSCALL(setid)
 }
 
 #ifdef PIMIX_SELFTEST_SYSCALL
+static char hostname[PIMIX_HOST_NAME_MAX + 1] = "pimix";
+
+SYSCALL(uname)
+{
+    struct pimix_utsname *u = (struct pimix_utsname *)a0;
+
+    if (!user_writable(u, sizeof *u))
+        return -EFAULT;
+    memset(u, 0, sizeof *u);
+    strcpy(u->sysname, "Pimix");
+    strcpy(u->nodename, hostname);
+    strncpy(u->release, PIMIX_VERSION, sizeof u->release - 1);
+    strcpy(u->version, __DATE__);
+    strcpy(u->machine, "rp2350");
+    return 0;
+}
+
+SYSCALL(sethostname)
+{
+    if (a1 > PIMIX_HOST_NAME_MAX)
+        return -EINVAL;
+    if (read_ok(a0, a1))
+        return -EFAULT;
+    memcpy(hostname, (const char *)a0, a1);
+    hostname[a1] = 0;
+    return 0;
+}
+
 SYSCALL(selftest)
 {
     return (long)(a0 + 2 * a1 + 3 * a2 + 4 * a3 + 5 * a4 + 6 * a5);
@@ -464,13 +490,13 @@ static const syscall_fn table[SYS_COUNT] = {
     [SYS_nanosleep] = sys_nanosleep,
     [SYS_clock_gettime] = sys_clock_gettime,
     [SYS_clock_settime] = sys_clock_settime,
-    [SYS_open] = sys_open,
+    [SYS_openat] = sys_openat,
     [SYS_close] = sys_close,
     [SYS_read] = sys_read,
     [SYS_write] = sys_write,
     [SYS_lseek] = sys_lseek,
     [SYS_fstat] = sys_fstat,
-    [SYS_stat] = sys_stat,
+    [SYS_fstatat] = sys_fstatat,
     [SYS_dup] = sys_dup,
     [SYS_dup2] = sys_dup2,
     [SYS_pipe] = sys_pipe,
@@ -480,21 +506,20 @@ static const syscall_fn table[SYS_COUNT] = {
     [SYS_chdir] = sys_chdir,
     [SYS_fchdir] = sys_fchdir,
     [SYS_getcwd] = sys_getcwd,
-    [SYS_mkdir] = sys_mkdir,
-    [SYS_rmdir] = sys_rmdir,
-    [SYS_unlink] = sys_unlink,
-    [SYS_rename] = sys_rename,
-    [SYS_link] = sys_link,
-    [SYS_symlink] = sys_symlink,
-    [SYS_readlink] = sys_readlink,
-    [SYS_chmod] = sys_chmod,
-    [SYS_chown] = sys_chown,
-    [SYS_utimens] = sys_utimens,
+    [SYS_mkdirat] = sys_mkdirat,
+    [SYS_unlinkat] = sys_unlinkat,
+    [SYS_renameat] = sys_renameat,
+    [SYS_linkat] = sys_linkat,
+    [SYS_symlinkat] = sys_symlinkat,
+    [SYS_readlinkat] = sys_readlinkat,
+    [SYS_fchmodat] = sys_fchmodat,
+    [SYS_fchownat] = sys_fchownat,
+    [SYS_utimensat] = sys_utimensat,
     [SYS_truncate] = sys_truncate,
     [SYS_ftruncate] = sys_ftruncate,
-    [SYS_access] = sys_access,
+    [SYS_faccessat] = sys_faccessat,
     [SYS_umask] = sys_umask,
-    [SYS_mknod] = sys_mknod,
+    [SYS_mknodat] = sys_mknodat,
     [SYS_sync] = sys_sync,
     [SYS_pread] = sys_pread,
     [SYS_pwrite] = sys_pwrite,
@@ -505,6 +530,8 @@ static const syscall_fn table[SYS_COUNT] = {
     [SYS_setuid] = sys_setid,
     [SYS_setgid] = sys_setid,
 #ifdef PIMIX_SELFTEST_SYSCALL
+    [SYS_uname] = sys_uname,
+    [SYS_sethostname] = sys_sethostname,
     [SYS_selftest] = sys_selftest,
 #endif
 };

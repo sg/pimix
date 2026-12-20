@@ -5,6 +5,8 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <stddef.h>
+#include <sys/stat.h>
+#include <sys/utsname.h>
 #include <sys/ioctl.h>
 #include <termios.h>
 #include <time.h>
@@ -43,6 +45,18 @@ _Static_assert(SEEK_SET == 0 && SEEK_CUR == 1 && SEEK_END == 2, "lseek() is pass
 _Static_assert(F_OK == 0 && X_OK == 1 && W_OK == 2 && R_OK == 4, "access() is passed these as they are");
 _Static_assert(sizeof(((DIR *)0)->buf) >= sizeof(struct pimix_dirent) + NAME_MAX + 1 + 3,
                "a directory entry with the longest name must fit the buffer readdir() reads into");
+
+SAME(AT_FDCWD);
+SAME(AT_EACCESS);
+SAME(AT_SYMLINK_NOFOLLOW);
+SAME(AT_SYMLINK_FOLLOW);
+SAME(AT_REMOVEDIR);
+// picolibc gives this one only to programs that ask for GNU extensions
+_Static_assert(PIMIX_AT_EMPTY_PATH == 0x10, "AT_EMPTY_PATH differs between picolibc and the kernel");
+SAME(UTIME_NOW);
+SAME(UTIME_OMIT);
+SAME(HOST_NAME_MAX);
+_Static_assert(sizeof(struct pimix_utsname) == sizeof(struct utsname), "struct utsname differs from the kernel's");
 
 SAME(NCCS);
 SAME(VEOF);

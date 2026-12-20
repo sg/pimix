@@ -74,8 +74,29 @@ struct pimix_dirent {
 #define PIMIX_CLOCK_REALTIME  1
 #define PIMIX_CLOCK_MONOTONIC 4
 
-// stat() with this flag describes a symbolic link itself and not the file it points to.
-#define PIMIX_STAT_NOFOLLOW 1
+// For the calls that take a directory to look a path up from: in place of the descriptor, the
+// current directory; and what they take as flags. The values are picolibc's.
+#define PIMIX_AT_FDCWD            (-2)
+#define PIMIX_AT_EACCESS          0x01
+#define PIMIX_AT_SYMLINK_NOFOLLOW 0x02
+#define PIMIX_AT_SYMLINK_FOLLOW   0x04
+#define PIMIX_AT_REMOVEDIR        0x08
+// with an empty path, the call is about the open file itself
+#define PIMIX_AT_EMPTY_PATH       0x10
+
+// In the nanoseconds of a time passed to utimensat(): set this time to now, or leave it alone.
+#define PIMIX_UTIME_NOW  (-1)
+#define PIMIX_UTIME_OMIT (-2)
+
+#define PIMIX_HOST_NAME_MAX 64
+
+struct pimix_utsname {
+    char sysname[PIMIX_HOST_NAME_MAX + 1];
+    char nodename[PIMIX_HOST_NAME_MAX + 1];
+    char release[PIMIX_HOST_NAME_MAX + 1];
+    char version[PIMIX_HOST_NAME_MAX + 1];
+    char machine[PIMIX_HOST_NAME_MAX + 1];
+};
 
 // Terminals. The structures and the values of the flags are picolibc's, which has the same
 // names without the prefix.

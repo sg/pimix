@@ -18,7 +18,21 @@ int open(const char *path, int flags, ...)
         mode = va_arg(ap, unsigned);
         va_end(ap);
     }
-    return (int)__result(__sys_open(path, flags, mode));
+    return (int)__result(__sys_openat(AT_FDCWD, path, flags, mode));
+}
+
+int openat(int dirfd, const char *path, int flags, ...)
+{
+    unsigned mode = 0;
+
+    if (flags & O_CREAT) {
+        va_list ap;
+
+        va_start(ap, flags);
+        mode = va_arg(ap, unsigned);
+        va_end(ap);
+    }
+    return (int)__result(__sys_openat(dirfd, path, flags, mode));
 }
 
 int close(int fd)

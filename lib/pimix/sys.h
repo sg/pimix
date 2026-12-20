@@ -8,7 +8,9 @@
 #include <pimix/abi.h>
 
 // The system calls as the kernel gives them: the result is a negative errno value on failure.
-// A 64-bit offset or length is passed as two words, low then high.
+// A 64-bit offset or length is passed as two words, low then high. A path that does not begin
+// with a slash is looked up from the directory open as dirfd, or with PIMIX_AT_FDCWD from
+// the current directory.
 void __sys_exit(int code) __attribute__((noreturn));
 long __sys_spawn(const char *path, char *const argv[], char *const envp[], const struct pimix_spawn_action *actions,
                  unsigned count);
@@ -21,13 +23,13 @@ long __sys_sched_yield(void);
 long __sys_nanosleep(const struct pimix_timespec *req, struct pimix_timespec *rem);
 long __sys_clock_gettime(int clock, struct pimix_timespec *ts);
 long __sys_clock_settime(int clock, const struct pimix_timespec *ts);
-long __sys_open(const char *path, int flags, unsigned mode);
+long __sys_openat(int dirfd, const char *path, int flags, unsigned mode);
 long __sys_close(int fd);
 long __sys_read(int fd, void *buf, size_t n);
 long __sys_write(int fd, const void *buf, size_t n);
 long __sys_lseek(int fd, int64_t *offset, int whence);
 long __sys_fstat(int fd, struct pimix_stat *st);
-long __sys_stat(const char *path, struct pimix_stat *st, int flags);
+long __sys_fstatat(int dirfd, const char *path, struct pimix_stat *st, int flags);
 long __sys_dup(int fd);
 long __sys_dup2(int from, int to);
 long __sys_pipe(int fds[2]);
@@ -37,21 +39,20 @@ long __sys_getdents(int fd, void *buf, size_t n);
 long __sys_chdir(const char *path);
 long __sys_fchdir(int fd);
 long __sys_getcwd(char *buf, size_t n);
-long __sys_mkdir(const char *path, unsigned mode);
-long __sys_rmdir(const char *path);
-long __sys_unlink(const char *path);
-long __sys_rename(const char *from, const char *to);
-long __sys_link(const char *target, const char *path);
-long __sys_symlink(const char *target, const char *path);
-long __sys_readlink(const char *path, char *buf, size_t n);
-long __sys_chmod(const char *path, unsigned mode);
-long __sys_chown(const char *path, unsigned uid, unsigned gid);
-long __sys_utimens(const char *path, const struct pimix_timespec times[2]);
+long __sys_mkdirat(int dirfd, const char *path, unsigned mode);
+long __sys_unlinkat(int dirfd, const char *path, int flags);
+long __sys_renameat(int from_fd, const char *from, int to_fd, const char *to);
+long __sys_linkat(int target_fd, const char *target, int dirfd, const char *path, int flags);
+long __sys_symlinkat(const char *target, int dirfd, const char *path);
+long __sys_readlinkat(int dirfd, const char *path, char *buf, size_t n);
+long __sys_fchmodat(int dirfd, const char *path, unsigned mode, int flags);
+long __sys_fchownat(int dirfd, const char *path, unsigned uid, unsigned gid, int flags);
+long __sys_utimensat(int dirfd, const char *path, const struct pimix_timespec times[2], int flags);
 long __sys_truncate(const char *path, uint32_t low, uint32_t high);
 long __sys_ftruncate(int fd, uint32_t low, uint32_t high);
-long __sys_access(const char *path, int mode);
+long __sys_faccessat(int dirfd, const char *path, int mode, int flags);
 long __sys_umask(unsigned mask);
-long __sys_mknod(const char *path, unsigned mode, unsigned rdev);
+long __sys_mknodat(int dirfd, const char *path, unsigned mode, unsigned rdev);
 long __sys_sync(void);
 long __sys_pread(int fd, void *buf, size_t n, uint32_t low, uint32_t high);
 long __sys_pwrite(int fd, const void *buf, size_t n, uint32_t low, uint32_t high);
@@ -61,6 +62,8 @@ long __sys_getgid(void);
 long __sys_getegid(void);
 long __sys_setuid(unsigned uid);
 long __sys_setgid(unsigned gid);
+long __sys_uname(struct pimix_utsname *name);
+long __sys_sethostname(const char *name, size_t len);
 long __sys_selftest(long a, long b, long c, long d, long e, long f);
 
 // Turns a system call's result into what C callers expect: -1 with errno set on failure.

@@ -10,39 +10,69 @@
 
 #include "sys.h"
 
+int mkdirat(int dirfd, const char *path, mode_t mode)
+{
+    return (int)__result(__sys_mkdirat(dirfd, path, mode));
+}
+
 int mkdir(const char *path, mode_t mode)
 {
-    return (int)__result(__sys_mkdir(path, mode));
+    return mkdirat(AT_FDCWD, path, mode);
+}
+
+int unlinkat(int dirfd, const char *path, int flags)
+{
+    return (int)__result(__sys_unlinkat(dirfd, path, flags));
 }
 
 int rmdir(const char *path)
 {
-    return (int)__result(__sys_rmdir(path));
+    return unlinkat(AT_FDCWD, path, AT_REMOVEDIR);
 }
 
 int unlink(const char *path)
 {
-    return (int)__result(__sys_unlink(path));
+    return unlinkat(AT_FDCWD, path, 0);
+}
+
+int renameat(int from_fd, const char *from, int to_fd, const char *to)
+{
+    return (int)__result(__sys_renameat(from_fd, from, to_fd, to));
 }
 
 int rename(const char *from, const char *to)
 {
-    return (int)__result(__sys_rename(from, to));
+    return renameat(AT_FDCWD, from, AT_FDCWD, to);
+}
+
+int linkat(int target_fd, const char *target, int dirfd, const char *path, int flags)
+{
+    return (int)__result(__sys_linkat(target_fd, target, dirfd, path, flags));
 }
 
 int link(const char *target, const char *path)
 {
-    return (int)__result(__sys_link(target, path));
+    return linkat(AT_FDCWD, target, AT_FDCWD, path, 0);
+}
+
+int symlinkat(const char *target, int dirfd, const char *path)
+{
+    return (int)__result(__sys_symlinkat(target, dirfd, path));
 }
 
 int symlink(const char *target, const char *path)
 {
-    return (int)__result(__sys_symlink(target, path));
+    return symlinkat(target, AT_FDCWD, path);
+}
+
+ssize_t readlinkat(int dirfd, const char *path, char *buf, size_t n)
+{
+    return (ssize_t)__result(__sys_readlinkat(dirfd, path, buf, n));
 }
 
 ssize_t readlink(const char *path, char *buf, size_t n)
 {
-    return (ssize_t)__result(__sys_readlink(path, buf, n));
+    return readlinkat(AT_FDCWD, path, buf, n);
 }
 
 int chdir(const char *path)
@@ -80,10 +110,10 @@ char *getcwd(char *buf, size_t size)
 
 int remove(const char *path)
 {
-    long r = __sys_unlink(path);
+    long r = __sys_unlinkat(AT_FDCWD, path, 0);
 
     if (r == -EISDIR)
-        r = __sys_rmdir(path);
+        r = __sys_unlinkat(AT_FDCWD, path, AT_REMOVEDIR);
     return (int)__result(r);
 }
 

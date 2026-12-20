@@ -5,6 +5,9 @@
 // r12 and executes svc; the first four arguments are in r0-r3 and any more are on its stack,
 // which is where a C caller has already put them. The result comes back in r0, a negative
 // errno value on failure.
+//
+// A call that takes a path takes a directory descriptor before it, from which a path that
+// does not begin with a slash is looked up; PIMIX_AT_FDCWD there is the current directory.
 #define SYS_exit          1
 #define SYS_spawn         2
 #define SYS_vfork         3
@@ -18,13 +21,13 @@
 #define SYS_clock_gettime 11
 #define SYS_clock_settime 12
 
-#define SYS_open          20
+#define SYS_openat        20
 #define SYS_close         21
 #define SYS_read          22
 #define SYS_write         23
 #define SYS_lseek         24
 #define SYS_fstat         25
-#define SYS_stat          26
+#define SYS_fstatat       26
 #define SYS_dup           27
 #define SYS_dup2          28
 #define SYS_pipe          29
@@ -34,21 +37,20 @@
 #define SYS_chdir         33
 #define SYS_fchdir        34
 #define SYS_getcwd        35
-#define SYS_mkdir         36
-#define SYS_rmdir         37
-#define SYS_unlink        38
-#define SYS_rename        39
-#define SYS_link          40
-#define SYS_symlink       41
-#define SYS_readlink      42
-#define SYS_chmod         43
-#define SYS_chown         44
-#define SYS_utimens       45
+#define SYS_mkdirat       36
+#define SYS_unlinkat      38
+#define SYS_renameat      39
+#define SYS_linkat        40
+#define SYS_symlinkat     41
+#define SYS_readlinkat    42
+#define SYS_fchmodat      43
+#define SYS_fchownat      44
+#define SYS_utimensat     45
 #define SYS_truncate      46
 #define SYS_ftruncate     47
-#define SYS_access        48
+#define SYS_faccessat     48
 #define SYS_umask         49
-#define SYS_mknod         50
+#define SYS_mknodat       50
 #define SYS_sync          51
 #define SYS_pread         52
 #define SYS_pwrite        53
@@ -62,6 +64,7 @@
 
 #define SYS_uname         80
 #define SYS_reboot        81
+#define SYS_sethostname   82
 
 // Returns a sum of its six arguments that shows each arrived in its place. Only kernels built
 // for testing have it.
