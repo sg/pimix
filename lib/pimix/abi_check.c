@@ -4,6 +4,9 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <stddef.h>
+#include <sys/ioctl.h>
+#include <termios.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -40,3 +43,56 @@ _Static_assert(SEEK_SET == 0 && SEEK_CUR == 1 && SEEK_END == 2, "lseek() is pass
 _Static_assert(F_OK == 0 && X_OK == 1 && W_OK == 2 && R_OK == 4, "access() is passed these as they are");
 _Static_assert(sizeof(((DIR *)0)->buf) >= sizeof(struct pimix_dirent) + NAME_MAX + 1 + 3,
                "a directory entry with the longest name must fit the buffer readdir() reads into");
+
+SAME(NCCS);
+SAME(VEOF);
+SAME(VEOL);
+SAME(VERASE);
+SAME(VINTR);
+SAME(VKILL);
+SAME(VMIN);
+SAME(VQUIT);
+SAME(VSTART);
+SAME(VSTOP);
+SAME(VSUSP);
+SAME(VTIME);
+SAME(ICRNL);
+SAME(IGNCR);
+SAME(INLCR);
+SAME(ISTRIP);
+SAME(IXON);
+SAME(OPOST);
+SAME(ONLCR);
+SAME(CS8);
+SAME(CREAD);
+SAME(CLOCAL);
+SAME(ECHO);
+SAME(ECHOE);
+SAME(ECHOK);
+SAME(ECHONL);
+SAME(ICANON);
+SAME(IEXTEN);
+SAME(ISIG);
+SAME(NOFLSH);
+SAME(TIOCGWINSZ);
+SAME(TIOCSWINSZ);
+
+_Static_assert(TCSANOW == 0 && TCSADRAIN == 1 && TCSAFLUSH == 2, "tcsetattr() adds these to the request it makes");
+_Static_assert(TCIFLUSH == 1 && TCOFLUSH == 2 && TCIOFLUSH == 3, "tcflush() is passed these as they are");
+
+#define SAME_FIELD(ours, theirs)                                                                 \
+    _Static_assert(offsetof(struct pimix_termios, ours) == offsetof(struct termios, theirs) &&  \
+                       sizeof(((struct pimix_termios *)0)->ours) == sizeof(((struct termios *)0)->theirs), \
+                   #theirs " is not where the kernel has it")
+
+_Static_assert(sizeof(struct pimix_termios) == sizeof(struct termios), "struct termios differs from the kernel's");
+SAME_FIELD(iflag, c_iflag);
+SAME_FIELD(oflag, c_oflag);
+SAME_FIELD(cflag, c_cflag);
+SAME_FIELD(lflag, c_lflag);
+SAME_FIELD(cc, c_cc);
+SAME_FIELD(ispeed, c_ispeed);
+SAME_FIELD(ospeed, c_ospeed);
+_Static_assert(sizeof(struct pimix_winsize) == sizeof(struct winsize) &&
+                   offsetof(struct pimix_winsize, col) == offsetof(struct winsize, ws_col),
+               "struct winsize differs from the kernel's");

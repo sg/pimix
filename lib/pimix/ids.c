@@ -32,18 +32,3 @@ int setgid(gid_t gid)
 {
     return (int)__result(__sys_setgid(gid));
 }
-
-// A terminal is the only kind of character device that programs ask this about before there
-// is a terminal layer to ask.
-int isatty(int fd)
-{
-    struct pimix_stat st;
-
-    if (__result(__sys_fstat(fd, &st)) < 0)
-        return 0;
-    if ((st.mode & 0170000) != 0020000) {
-        errno = ENOTTY;
-        return 0;
-    }
-    return 1;
-}
