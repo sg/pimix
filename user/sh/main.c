@@ -126,6 +126,8 @@ int main(int argc, char **argv)
     if (state)
         take_state(state);
     sh.interactive = force_interactive || (!command && !script && isatty(0) && isatty(2));
+    sh.tty_fd = -1;
+    signals_init();
     if (login) {
         const char *home = var_get("HOME");
 
@@ -175,5 +177,8 @@ int main(int argc, char **argv)
     // after the end of input at a prompt, so that whatever comes next starts on a line of its own
     if (sh.interactive && sh.unwind != U_EXIT)
         write_all(2, "\n", 1);
-    return status;
+    sh.status = status;
+    trap_exit_run();
+    jobs_exit();
+    return sh.status;
 }

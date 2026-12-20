@@ -6,6 +6,7 @@
 #ifndef PIMIX_SH_H
 #define PIMIX_SH_H
 
+#include <signal.h>
 #include <stddef.h>
 #include <sys/types.h>
 
@@ -164,7 +165,7 @@ void quote(struct buf *b, const char *s);
 
 // ---- execution
 
-enum unwind { U_NONE, U_BREAK, U_CONTINUE, U_RETURN, U_EXIT };
+enum unwind { U_NONE, U_BREAK, U_CONTINUE, U_RETURN, U_EXIT, U_INTERRUPT };
 
 struct shell {
     const char *name;          // $0
@@ -176,6 +177,14 @@ struct shell {
     pid_t pid;                 // $$
     pid_t last_bg;             // $!
     int interactive;
+    // set by the interrupt key at a shell that someone is typing at
+    volatile sig_atomic_t interrupted;
+    // whether each command line is a process group of its own that can be stopped, continued
+    // and moved between the foreground and the background; the terminal that is done on, and
+    // the shell's own process group
+    int monitor;
+    int tty_fd;
+    pid_t pgid;
     int opt_errexit, opt_nounset, opt_xtrace, opt_noglob;
     // what a break, continue, return or exit has asked for and nothing has yet acted on
     enum unwind unwind;
@@ -207,6 +216,25 @@ int local_save(const char *name);
 int function_unset(const char *name);
 
 typedef int (*builtin_fn)(int argc, char **argv);
+int b_trap(int argc, char **argv);
+int b_jobs(int argc, char **argv);
+int b_fg(int argc, char **argv);
+int b_bg(int argc, char **argv);
+int b_wait(int argc, char **argv);
+int b_kill(int argc, char **argv);
+
+// ---- signals
+
+// Sets up what signals do to the shell, and job control if someone is typing at it.
+void signals_init(void);
+// Runs the commands set by trap for the signals that have arrived.
+void traps_run(void);
+// A signal that has arrived and has commands waiting to be run for it, or 0.
+int trap_waiting(void);
+// Runs the commands set by trap for when the shell ends.
+void trap_exit_run(void);
+// What is done about the jobs that are left when the shell ends.
+void jobs_exit(void);
 builtin_fn builtin_find(const char *name, int *special);
 // Finds a program as the PATH says; the caller frees the result. NULL with errno set if
 // there is none, EACCES if only files that may not be run were found.

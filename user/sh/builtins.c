@@ -9,6 +9,7 @@
 #include <unistd.h>
 
 #include "exec.h"
+#include "input.h"
 #include "sh.h"
 
 int builtin_test(int argc, char **argv);
@@ -432,10 +433,18 @@ static int b_read(int argc, char **argv)
     // one character at a time, so that nothing after the line is taken from whoever reads next
     while (!ended) {
         char c;
-        ssize_t got = read(0, &c, 1);
+        ssize_t got = sh.interactive ? read_typed(0, &c, 1) : read(0, &c, 1);
 
-        if (got < 0 && errno == EINTR)
+        if (got < 0 && errno == EINTR) {
+            // the interrupt key gives the line up; any other signal has its trap run, and
+            // the line is waited for again
+            traps_run();
+            if (sh.interrupted) {
+                status = 128 + SIGINT;
+                break;
+            }
             continue;
+        }
         if (got <= 0) {
             status = 1;
             break;
@@ -599,26 +608,6 @@ static int b_exec(int argc, char **argv)
     return sh.status;
 }
 
-static int b_wait(int argc, char **argv)
-{
-    int status = 0;
-
-    if (argc == 1)
-        return wait_all();
-    for (int i = 1; i < argc; i++) {
-        char *end;
-        long pid = strtol(argv[i], &end, 10);
-
-        if (!*argv[i] || *end || pid <= 0) {
-            warn("wait: %s: not a process id", argv[i]);
-            status = 2;
-        } else {
-            status = job_known((pid_t)pid) ? wait_for((pid_t)pid) : 127;
-        }
-    }
-    return status;
-}
-
 static int b_umask(int argc, char **argv)
 {
     if (argc == 1) {
@@ -709,6 +698,7 @@ static const struct {
     { ":", b_true, 1 },
     { ".", b_dot, 1 },
     { "[", builtin_test, 0 },
+    { "bg", b_bg, 0 },
     { "break", b_break, 1 },
     { "cd", b_cd, 0 },
     { "command", b_command, 0 },
@@ -719,6 +709,9 @@ static const struct {
     { "exit", b_exit, 1 },
     { "export", b_export, 1 },
     { "false", b_false, 0 },
+    { "fg", b_fg, 0 },
+    { "jobs", b_jobs, 0 },
+    { "kill", b_kill, 0 },
     { "local", b_local, 0 },
     { "pwd", b_pwd, 0 },
     { "read", b_read, 0 },
@@ -727,6 +720,7 @@ static const struct {
     { "set", b_set, 1 },
     { "shift", b_shift, 1 },
     { "test", builtin_test, 0 },
+    { "trap", b_trap, 1 },
     { "true", b_true, 0 },
     { "type", b_type, 0 },
     { "umask", b_umask, 0 },

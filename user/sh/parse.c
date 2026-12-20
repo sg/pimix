@@ -50,11 +50,19 @@ static struct node *parse_cmd(struct parser *p);
 static int scan_dollar(struct parser *p, struct buf *w);
 static int scan_double(struct parser *p, struct buf *w);
 
+// A command given up with the interrupt key is cut short wherever it had got to, which is
+// not a mistake to tell anyone about.
+#define complain(...)          \
+    do {                       \
+        if (!sh.interrupted)   \
+            warn(__VA_ARGS__); \
+    } while (0)
+
 static void syntax_error(struct parser *p, const char *what)
 {
     if (!p->error) {
         sh.line = input_line(p->in);
-        warn("syntax error: %s", what);
+        complain("syntax error: %s", what);
     }
     p->error = 1;
 }
@@ -71,7 +79,7 @@ static void unexpected(struct parser *p)
 {
     if (!p->error) {
         sh.line = input_line(p->in);
-        warn("syntax error: unexpected %s", token_name(p));
+        complain("syntax error: unexpected %s", token_name(p));
     }
     p->error = 1;
 }
@@ -193,7 +201,7 @@ static int scan_command(struct parser *p, struct buf *w)
     if (!sub.error && (!sub.have || sub.tok != T_RPAREN)) {
         sub.error = 1;
         sh.line = input_line(p->in);
-        warn("syntax error: a $( with no ) to end it");
+        complain("syntax error: a $( with no ) to end it");
     }
     input_record_end(p->in, &r);
     arena_free(sub.a);
@@ -445,9 +453,9 @@ static void expect_word(struct parser *p, const char *word)
     } else if (!p->error) {
         sh.line = input_line(p->in);
         if (peek(p) == T_EOF)
-            warn("syntax error: the input ended where \"%s\" was expected", word);
+            complain("syntax error: the input ended where \"%s\" was expected", word);
         else
-            warn("syntax error: unexpected %s where \"%s\" was expected", token_name(p), word);
+            complain("syntax error: unexpected %s where \"%s\" was expected", token_name(p), word);
         p->error = 1;
     }
 }
@@ -941,7 +949,7 @@ long command_extent(const char *text)
     if (!p.error && peek(&p) == T_RPAREN)
         length = (long)in->pos - 1;
     else if (!p.error)
-        warn("syntax error: a $( with no ) to end it");
+        complain("syntax error: a $( with no ) to end it");
     sh.line = line;
     arena_free(p.a);
     input_free(in);
@@ -981,7 +989,16 @@ static void put_redirs(const struct redir *r, struct buf *o, struct pending_docs
     static const char *const ops[] = { "<", ">", ">>", ">|", "<>", "<&", ">&", "<<" };
 
     for (; r; r = r->next) {
-        buf_printf(o, " %d%s", r->fd, ops[r->op]);
+        int reads = r->op == R_IN || r->op == R_RDWR || r->op == R_DUP_IN || r->op == R_HERE;
+        int to_file = r->op != R_DUP_IN && r->op != R_DUP_OUT && r->op != R_HERE;
+
+        // as it is usually written, since the text is also what the user is shown of a job
+        buf_putc(o, ' ');
+        if (r->fd != (reads ? 0 : 1))
+            buf_printf(o, "%d", r->fd);
+        buf_puts(o, ops[r->op]);
+        if (to_file)
+            buf_putc(o, ' ');
         if (r->op != R_HERE) {
             buf_puts(o, r->target->text);
         } else {

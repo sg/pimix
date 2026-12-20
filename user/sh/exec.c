@@ -13,6 +13,7 @@
 #include <unistd.h>
 
 #include "exec.h"
+#include "input.h"
 #include "sh.h"
 
 struct shell sh;
@@ -349,7 +350,7 @@ static pid_t spawn_program(char **argv, char **assigned, int *status)
 
     char **env = program_environ(assigned);
     pid_t pid = -1;
-    int err = posix_spawn(&pid, found, NULL, NULL, argv, env);
+    int err = shell_spawn(&pid, found, argv, env);
 
     if (err == ENOEXEC) {
         // a file of commands with no line at its top to say what runs it is run by the shell
@@ -362,7 +363,7 @@ static pid_t spawn_program(char **argv, char **assigned, int *status)
         with[0] = (char *)self_path();
         with[1] = found;
         memcpy(with + 2, argv + 1, argc * sizeof *with);
-        err = posix_spawn(&pid, self_path(), NULL, NULL, with, env);
+        err = shell_spawn(&pid, self_path(), with, env);
         free(with);
     }
     if (err) {
@@ -373,115 +374,6 @@ static pid_t spawn_program(char **argv, char **assigned, int *status)
     free(env);
     free(found);
     return pid;
-}
-
-int status_of(int wait_status)
-{
-    if (WIFEXITED(wait_status))
-        return WEXITSTATUS(wait_status);
-    if (WIFSIGNALED(wait_status)) {
-        int sig = WTERMSIG(wait_status);
-
-        // said for the signals that mean something went wrong in the program
-        if (sig != SIGINT && sig != SIGPIPE) {
-            const char *what = strsignal(sig);
-            struct buf line = { 0 };
-
-            buf_printf(&line, "%s\n", what ? what : "Killed by a signal");
-            write_all(2, line.s, line.len);
-            buf_free(&line);
-        }
-        return 128 + sig;
-    }
-    return 1;
-}
-
-// ---- processes that were not waited for when they were started
-
-#define JOBS_MAX 32
-
-static struct job {
-    pid_t pid;
-    int done;
-    int status;
-} jobs[JOBS_MAX];
-static int njobs;
-
-static void job_add(pid_t pid)
-{
-    if (njobs == JOBS_MAX) {
-        // the one that has been finished longest makes room, or failing that the oldest
-        int drop = 0;
-
-        for (int i = 0; i < njobs; i++) {
-            if (jobs[i].done) {
-                drop = i;
-                break;
-            }
-        }
-        memmove(&jobs[drop], &jobs[drop + 1], (size_t)(njobs - drop - 1) * sizeof jobs[0]);
-        njobs--;
-    }
-    jobs[njobs++] = (struct job){ .pid = pid };
-}
-
-static struct job *job_find(pid_t pid)
-{
-    for (int i = 0; i < njobs; i++)
-        if (jobs[i].pid == pid)
-            return &jobs[i];
-    return NULL;
-}
-
-void jobs_reap(void)
-{
-    int status;
-    pid_t pid;
-
-    while (njobs && (pid = waitpid(-1, &status, WNOHANG)) > 0) {
-        struct job *j = job_find(pid);
-
-        if (j) {
-            j->done = 1;
-            j->status = status_of(status);
-        }
-    }
-}
-
-int wait_for(pid_t pid)
-{
-    int status;
-    struct job *j = job_find(pid);
-
-    if (j && j->done)
-        return j->status;
-    for (;;) {
-        pid_t got = waitpid(pid, &status, 0);
-
-        if (got < 0 && errno == EINTR)
-            continue;
-        if (got < 0)
-            return 127;
-        if (j) {
-            j->done = 1;
-            j->status = status_of(status);
-        }
-        return status_of(status);
-    }
-}
-
-int wait_all(void)
-{
-    for (int i = 0; i < njobs; i++)
-        if (!jobs[i].done)
-            wait_for(jobs[i].pid);
-    njobs = 0;
-    return 0;
-}
-
-int job_known(pid_t pid)
-{
-    return job_find(pid) != NULL;
 }
 
 // ---- another shell in place of a copy of this one
@@ -549,7 +441,7 @@ static pid_t spawn_subshell(const char *text)
     argv[argc] = NULL;
 
     char **env = vars_environ();
-    int err = posix_spawn(&pid, self_path(), NULL, NULL, argv, env);
+    int err = shell_spawn(&pid, self_path(), argv, env);
 
     free(env);
     free(argv);
@@ -592,7 +484,11 @@ char *command_output(const char *text)
     }
     close_on_exec(fds[0]);
     fd_replace(&saved, 1, fds[1]);
+    // not part of whatever job the command this is in the middle of is being started as
+    struct job *outer = job_launching();
+    job_set_launching(NULL);
     pid_t pid = spawn_subshell(text);
+    job_set_launching(outer);
     fds_restore(&saved);
 
     if (pid > 0) {
@@ -953,9 +849,10 @@ static int run_prepared(struct prepared *p)
     switch (p->how) {
     case H_PROGRAM:
     case H_SUBSHELL: {
-        pid_t pid = start_process(p, &status);
+        struct job *job = job_begin(p->n, 0);
 
-        return pid > 0 ? wait_for(pid) : status;
+        start_process(p, &status);
+        return job_finish(job, status);
     }
     case H_COMPOUND:
         return run_compound(p->n);
@@ -1001,9 +898,13 @@ static int run_pipeline(struct node *n)
     // The last command is run by this shell itself if it is not a program, so that what it
     // sets ("... | read line") is still set afterwards. Any before it are processes, which a
     // write to a pipe that nothing reads any more can end without ending this shell.
+    // With job control the whole pipeline is processes, which the keys that interrupt and
+    // stop then reach as one.
     int here = -1;
-    if (prepared[count - 1].how != H_PROGRAM && prepared[count - 1].how != H_SUBSHELL)
+    if (!sh.monitor && prepared[count - 1].how != H_PROGRAM && prepared[count - 1].how != H_SUBSHELL)
         here = count - 1;
+
+    struct job *job = job_begin(n, 0);
 
     int in = -1, here_in = -1, failed = 0;
     for (int i = 0; i < count; i++) {
@@ -1040,6 +941,7 @@ static int run_pipeline(struct node *n)
         }
         in = fds[0];
     }
+    job_launched();
 
     if (here >= 0 && !failed) {
         struct saved_fds saved = { .count = 0 };
@@ -1064,11 +966,13 @@ static int run_pipeline(struct node *n)
         close(here_in);
     }
 
-    for (int i = 0; i < count; i++) {
-        if (pids[i] > 0)
-            statuses[i] = wait_for(pids[i]);
+    // the status is that of the last command, whether this shell ran it or waited for it
+    int last = job_finish(job, statuses[count - 1]);
+
+    if (pids[count - 1] > 0)
+        statuses[count - 1] = last;
+    for (int i = 0; i < count; i++)
         prepared_free(&prepared[i]);
-    }
     return failed ? 1 : statuses[count - 1];
 }
 
@@ -1222,11 +1126,15 @@ static int run_background(struct node *n)
 {
     struct saved_fds saved = { .count = 0 };
     struct prepared p;
-    int status = 0, null = open("/dev/null", O_RDONLY);
-    pid_t pid;
+    int status = 0;
 
-    if (null >= 0)
-        fd_replace(&saved, 0, null);
+    // under job control it may be brought to the foreground later, and read then
+    if (!sh.monitor) {
+        int null = open("/dev/null", O_RDONLY);
+
+        if (null >= 0)
+            fd_replace(&saved, 0, null);
+    }
     if (n->kind == N_SIMPLE || n->kind == N_SUBSHELL) {
         prepare(n, &p);
     } else {
@@ -1235,21 +1143,13 @@ static int run_background(struct node *n)
         p.n = n;
         p.how = H_COMPOUND;
     }
-    pid = start_process(&p, &status);
+
+    struct job *job = job_begin(n, 1);
+
+    start_process(&p, &status);
     prepared_free(&p);
     fds_restore(&saved);
-    if (pid > 0) {
-        sh.last_bg = pid;
-        job_add(pid);
-        if (sh.interactive) {
-            char line[32];
-            int len = snprintf(line, sizeof line, "[%d]\n", (int)pid);
-
-            write_all(2, line, (size_t)len);
-        }
-        return 0;
-    }
-    return status;
+    return job_background(job, status);
 }
 
 int execute(struct node *n)
@@ -1258,6 +1158,11 @@ int execute(struct node *n)
 
     if (!n || sh.unwind != U_NONE)
         return sh.status;
+    // the interrupt key takes a shell that someone is typing at back to its prompt
+    if (sh.interrupted && sh.interactive) {
+        sh.unwind = U_INTERRUPT;
+        return sh.status = 128 + SIGINT;
+    }
     sh.line = n->line;
     switch (n->kind) {
     case N_SIMPLE: {
@@ -1316,6 +1221,12 @@ int execute(struct node *n)
     sh.status = status;
     if (checked && status != 0 && sh.opt_errexit && !sh.no_errexit && sh.unwind == U_NONE)
         sh.unwind = U_EXIT;
+    // the commands of a trap are run between one command and the next
+    if (checked && sh.unwind == U_NONE) {
+        traps_run();
+        if (sh.unwind == U_EXIT)
+            return sh.status;
+    }
     return status;
 }
 
@@ -1331,6 +1242,15 @@ int run_input(struct input *in)
         struct node *n = NULL;
         int parsed = parse_command(in, a, &n);
 
+        if (sh.interrupted && sh.interactive && depth == 1 && parsed <= 0) {
+            // the key was pressed while a command was being typed, which is given up
+            sh.interrupted = 0;
+            status = sh.status = 128 + SIGINT;
+            arena_free(a);
+            input_restart(in);
+            write_all(2, "\n", 1);
+            continue;
+        }
         if (parsed < 0) {
             status = sh.status = 2;
             arena_free(a);
@@ -1349,6 +1269,19 @@ int run_input(struct input *in)
             status = execute(n);
         arena_free(a);
         jobs_reap();
+        if (sh.interactive && depth == 1) {
+            if (sh.interrupted || sh.unwind == U_INTERRUPT) {
+                // back to the prompt, on a line of its own after whatever was being shown
+                sh.interrupted = 0;
+                sh.unwind = U_NONE;
+                sh.fatal = 0;
+                status = sh.status = 128 + SIGINT;
+                input_restart(in);
+                write_all(2, "\n", 1);
+            }
+            traps_run();
+            jobs_notify();
+        }
         // at a prompt, a command that could not be carried out is given up and the next asked for
         if (sh.fatal && sh.interactive && depth == 1) {
             sh.unwind = U_NONE;
@@ -1356,7 +1289,7 @@ int run_input(struct input *in)
             status = sh.status;
             continue;
         }
-        if (sh.unwind == U_EXIT || sh.unwind == U_RETURN)
+        if (sh.unwind == U_EXIT || sh.unwind == U_RETURN || sh.unwind == U_INTERRUPT)
             break;
         // a break or continue with no loop around it means nothing
         sh.unwind = U_NONE;

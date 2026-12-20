@@ -1,0 +1,53 @@
+got usr1, status 0
+after, status 0
+trap -- 'echo got term' TERM
+trap -- 'echo "got usr1, status $?"' USR1
+got term
+got term
+got term
+reset 0
+ignored by a child too
+child ended by the signal: 130
+working
+bye
+bye
+status 3
+bye
+status 4
+trap -- 'echo bye' EXIT
+no more
+in the parentheses
+out of the parentheses
+signals.sh: line 37: trap: KILL cannot be caught or ignored
+kill 1
+signals.sh: line 39: trap: NOSUCH: no such signal
+nosuch 1
+signals.sh: line 41: kill: NOSUCH: no such signal
+kill nosuch 2
+signals.sh: line 43: kill: what to signal was not given
+kill nothing 2
+TERM
+KILL
+INT
+true 0
+false 1
+seven 7
+nine 9
+eight 8
+unknown 127
+all 0
+terminated 143
+killed 137
+[1]-  Running                sleep 100
+[2]+  Running                sleep 100
+job one 143
+job two 143
+signals.sh: line 89: kill: %7: no such job
+no such job 1
+not interrupted
+background 0
+trapped
+the wait was cut short
+then 143
+two one
+pipe 1

@@ -1,6 +1,8 @@
 // Where commands are read from, one character at a time.
 
 #include <errno.h>
+#include <setjmp.h>
+#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -48,6 +50,40 @@ int input_line(const struct input *in)
     return in->line;
 }
 
+static sigjmp_buf read_escape;
+static volatile sig_atomic_t reading;
+
+void input_signal(void)
+{
+    if (reading) {
+        reading = 0;
+        siglongjmp(read_escape, 1);
+    }
+}
+
+ssize_t read_typed(int fd, void *buf, size_t n)
+{
+    // A signal that arrives just before the read begins would otherwise not be acted on until
+    // something was typed, so its handler brings the shell back to here instead.
+    if (sigsetjmp(read_escape, 1)) {
+        errno = EINTR;
+        return -1;
+    }
+    reading = 1;
+    if (sh.interrupted) {
+        reading = 0;
+        errno = EINTR;
+        return -1;
+    }
+
+    ssize_t got = read(fd, buf, n);
+    int err = errno;
+
+    reading = 0;
+    errno = err;
+    return got;
+}
+
 static void prompt(struct input *in)
 {
     const char *text = var_get(in->continued ? "PS2" : "PS1");
@@ -79,9 +115,19 @@ int input_getc(struct input *in)
 
             if (in->prompts && in->line_start)
                 prompt(in);
-            do
-                got = read(in->fd, in->data, in->chunk);
-            while (got < 0 && errno == EINTR);
+            for (;;) {
+                // what a signal asked for while the last command ran is done before waiting
+                if (in->prompts)
+                    traps_run();
+                got = in->prompts ? read_typed(in->fd, in->data, in->chunk) : read(in->fd, in->data, in->chunk);
+                if (got >= 0 || errno != EINTR)
+                    break;
+                // the interrupt key gives up what was being typed, as if the input had ended;
+                // any other signal has its trap run and the read goes on
+                if (sh.interrupted && in->prompts)
+                    break;
+                traps_run();
+            }
             in->at = 0;
             in->count = got > 0 ? (size_t)got : 0;
             if (got <= 0)
@@ -120,6 +166,17 @@ void input_record(struct input *in, struct recorder *r)
 void input_record_end(struct input *in, struct recorder *r)
 {
     in->recorders = r->next;
+}
+
+void input_restart(struct input *in)
+{
+    if (in->text || !in->prompts)
+        return;
+    in->eof = 0;
+    in->at = in->count = 0;
+    in->npushed = 0;
+    in->line_start = 1;
+    in->continued = 0;
 }
 
 void input_skip_line(struct input *in)

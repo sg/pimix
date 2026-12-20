@@ -35,6 +35,14 @@ int input_getc(struct input *in);
 void input_ungetc(struct input *in, int c);
 void input_record(struct input *in, struct recorder *r);
 void input_record_end(struct input *in, struct recorder *r);
+// read() for what someone is typing: it fails with EINTR if the interrupt key was pressed,
+// or a signal with a trap arrived, even a moment before it was called.
+ssize_t read_typed(int fd, void *buf, size_t n);
+// For the handler of a signal that ends such a read; it does not return if one is under way.
+void input_signal(void);
+// Makes input that someone is typing ready for a new command after the interrupt key cut
+// the last one short.
+void input_restart(struct input *in);
 // Throws away the rest of the line, or of a string, after a syntax error.
 void input_skip_line(struct input *in);
 
