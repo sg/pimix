@@ -2,6 +2,7 @@
 
 import os
 import re
+import time
 import unittest
 
 from simulator import REPO, Simulator
@@ -13,11 +14,16 @@ CASES = os.path.join(REPO, "tests", "sh", "cases")
 PROMPT = r"^/\S* # $"
 # 128 and the number of SIGSEGV, which is how the shell reports a program ended by that signal
 SEGV = "139"
+# a command that does nothing for longer than any test lasts
+IDLE = "sleep 20000000"
 
 
 class SystemTest(unittest.TestCase):
     def setUp(self):
-        self.sim = Simulator(UF2, terminal=True)
+        # With --fast a byte written to the UART is sent at once. Without it picocalc-sim can
+        # leave the end of a line unsent until something else is written: it misses the
+        # transmit interrupt when that is asked for after the FIFO has been filled.
+        self.sim = Simulator(UF2, terminal=True, args=("--fast",))
         self.addCleanup(self.sim.close)
         try:
             self.sim.expect("(?m)" + PROMPT, timeout=10)
@@ -76,6 +82,102 @@ class SystemTest(unittest.TestCase):
         self.sim.expect("(?m)" + PROMPT)
         self.assertEqual(self.command("exit 3; echo no"), "Welcome to Pimix.\n")
         self.assertEqual(self.command("echo back"), "back\n")
+
+    def typed(self, text, shown):
+        """Types something and waits for what it should make appear."""
+        self.sim.send(text)
+        return self.sim.expect(shown, timeout=20)
+
+    def test_interrupt_key(self):
+        back = r"\^C\n/\S* # $"
+        # at the prompt it gives up the line being typed
+        self.typed("echo not this\x03", "echo not this" + back)
+        self.assertEqual(self.command("echo $?"), "130\n")
+        self.typed("echo 'unfinished\r", r"\n> $")
+        self.typed("more\x03", "^more" + back)
+        self.assertEqual(self.command("echo ok"), "ok\n")
+
+        # it ends the program in the foreground, and the shell goes on
+        self.typed("cat\r", r"cat\n")
+        self.typed("hello\r", r"hello\nhello\n")
+        self.typed("\x03", back)
+        self.assertEqual(self.command("echo $?"), "130\n")
+
+        # every program of a pipeline, and the loop a program was run by
+        self.typed("yes | cat | cat > /dev/null\r", r"null\n")
+        time.sleep(0.3)
+        self.typed("\x03", back)
+        self.typed("while true; do cat; done\r", r"done\n")
+        self.typed("again\r", r"again\nagain\n")
+        self.typed("\x03", back)
+        # and a loop that starts nothing
+        self.typed("while :; do :; done\r", r"done\n")
+        time.sleep(0.3)
+        self.typed("\x03", back)
+        self.assertEqual(self.command("echo $?"), "130\n")
+
+        # the quit key does the same, and the shell says so
+        self.typed("cat\r", r"cat\n")
+        self.typed("q\r", r"q\nq\n")
+        self.typed("\x1c", r"\^\\Quit\n/\S* # $")
+        self.assertEqual(self.command("echo $?"), "131\n")
+
+        # neither reaches what is in the background
+        self.assertRegex(self.command(f"{IDLE} &"), r"^\[1\] \d+\n$")
+        self.typed("\x03", back)
+        self.typed("\x1c", r"\^\\")
+        self.typed("\r", "(?m)" + PROMPT)
+        self.assertRegex(self.command("jobs"), rf"^\[1\]\+  Running +{IDLE}\n$")
+        self.assertEqual(self.command("kill %1; wait %1; echo $?"), "143\n")
+        self.assertEqual(self.command("jobs"), "")
+
+    def test_job_control(self):
+        stopped = r"\^Z\n\[1\]\+  Stopped +{}\n/\S* # $"
+        # the stop key stops the program in the foreground, which fg takes up again
+        self.typed("cat\r", r"cat\n")
+        self.typed("one\r", r"one\none\n")
+        self.typed("\x1a", stopped.format("cat"))
+        self.assertEqual(self.command("echo $(($? > 128))"), "1\n")
+        self.assertRegex(self.command("jobs"), r"^\[1\]\+  Stopped +cat\n$")
+        self.typed("fg\r", r"fg\ncat\n")
+        self.typed("two\r", r"two\ntwo\n")
+        self.typed("\x04", "(?m)" + PROMPT)
+        self.assertEqual(self.command("echo $?; jobs"), "0\n")
+
+        # bg lets it run on, and fg brings it back to where the interrupt key reaches it
+        job = f"{IDLE} | cat > /dev/null"
+        self.typed(job + "\r", r"null\n")
+        time.sleep(0.3)
+        self.typed("\x1a", stopped.format(re.escape(job)))
+        self.assertEqual(self.command("bg"), f"[1] {job} &\n")
+        self.assertRegex(self.command("jobs"), rf"^\[1\]\+  Running +{re.escape(job)}\n$")
+        self.typed("fg %1\r", r"fg %1\n" + re.escape(job) + r"\n")
+        self.typed("\x03", r"\^C\n/\S* # $")
+        self.assertEqual(self.command("jobs"), "")
+
+        # what reads the terminal from the background is stopped until it is in the foreground
+        self.assertRegex(self.command("cat &"), r"^\[1\] \d+\n$")
+        time.sleep(0.3)
+        self.assertRegex(self.command("jobs"), r"^\[1\]\+  Stopped +cat\n$")
+        self.typed("fg\r", r"fg\ncat\n")
+        self.typed("three\r", r"three\nthree\n")
+        self.typed("\x04", "(?m)" + PROMPT)
+
+        # two jobs, told apart by number and by how they begin
+        self.typed("cat\r", r"cat\n")
+        self.typed("\x1a", stopped.format("cat"))
+        self.typed("yes > /dev/null\r", r"null\n")
+        time.sleep(0.3)
+        self.typed("\x1a", r"\^Z\n\[2\]\+  Stopped +yes > /dev/null\n/\S* # $")
+        self.assertRegex(self.command("jobs"), r"^\[1\]-  Stopped +cat\n\[2\]\+  Stopped +yes > /dev/null\n$")
+        self.assertEqual(self.command("kill %y; wait %2; echo $?"), "143\n")
+        self.assertEqual(self.command("fg %7"), "-sh: fg: %7: no such job\n")
+
+        # one left stopped when the shell ends is ended too, and init starts another shell
+        self.sim.send("exit\r")
+        self.sim.expect("Welcome to Pimix")
+        self.sim.expect("(?m)" + PROMPT)
+        self.assertEqual(self.command("jobs; echo none"), "none\n")
 
     def test_protection(self):
         """A program is stopped at the kernel's memory and at the end of its own stack."""
