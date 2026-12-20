@@ -8,12 +8,14 @@
 #include "core/process.h"
 #include "core/signal.h"
 #include "core/sched.h"
+#include "drivers/kbc.h"
 #include "drivers/uart.h"
 #include "fs/bootfs.h"
 #include "fs/dev.h"
 #include "fs/tmpfs.h"
 #include "fs/vfs.h"
 #include "tty/tty.h"
+#include "tty/vt.h"
 
 extern const uint8_t bootfs_start[], bootfs_end[];
 
@@ -33,14 +35,19 @@ static void boot(void *arg)
     if (err)
         kpanic("the file system could not be set up: %d", err);
 
-    struct tty *console = uart_tty_init();
-    err = tty_register(console, "ttyS0");
+    struct tty *serial = uart_tty_init();
+    err = tty_register(serial, "ttyS0");
     if (!err)
-        err = tty_register(console, "console");
+        err = vt_init();
+    if (!err)
+        err = tty_register_console(serial, vt_tty(0));
     if (!err)
         err = tty_register_controlling();
     if (err)
-        kpanic("the console could not be made a device: %d", err);
+        kpanic("the terminals could not be made devices: %d", err);
+    // the system runs from the serial port alone if the keyboard's controller does not answer
+    if (kbc_init() == 0)
+        keyboard_init();
 
     // init inherits these as its standard input, output and error, and so does all it starts
     for (int fd = 0; fd < 3; fd++)

@@ -56,6 +56,12 @@ set(PIMIX_PROCESS_SOURCES
     ${CMAKE_SOURCE_DIR}/kernel/core/syscall.c
     ${CMAKE_SOURCE_DIR}/kernel/core/uaccess.c
     ${CMAKE_SOURCE_DIR}/kernel/core/user_entry.S
+    ${CMAKE_SOURCE_DIR}/kernel/drivers/font.c
+    ${CMAKE_SOURCE_DIR}/kernel/drivers/i2c.c
+    ${CMAKE_SOURCE_DIR}/kernel/drivers/kbc.c
+    ${CMAKE_SOURCE_DIR}/kernel/drivers/keyboard.c
+    ${CMAKE_SOURCE_DIR}/kernel/drivers/lcd.c
+    ${CMAKE_SOURCE_DIR}/kernel/drivers/power.c
     ${CMAKE_SOURCE_DIR}/kernel/drivers/uart_tty.c
     ${CMAKE_SOURCE_DIR}/kernel/fs/bootfs.c
     ${CMAKE_SOURCE_DIR}/kernel/fs/dev.c
@@ -64,6 +70,7 @@ set(PIMIX_PROCESS_SOURCES
     ${CMAKE_SOURCE_DIR}/kernel/fs/vfs.c
     ${CMAKE_SOURCE_DIR}/kernel/tty/job.c
     ${CMAKE_SOURCE_DIR}/kernel/tty/tty.c
+    ${CMAKE_SOURCE_DIR}/kernel/tty/vt.c
 )
 
 function(pimix_kernel_image target)
@@ -93,11 +100,15 @@ function(pimix_kernel_image target)
         pico_runtime
         hardware_clocks
         hardware_gpio
+        hardware_i2c
         hardware_irq
         hardware_psram
+        hardware_spi
         hardware_sync
         hardware_timer
         hardware_uart
+        hardware_watchdog
+        pico_bootrom
     )
     pico_add_extra_outputs(${target})
 endfunction()

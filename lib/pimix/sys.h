@@ -65,6 +65,7 @@ long __sys_setuid(unsigned uid);
 long __sys_setgid(unsigned gid);
 long __sys_uname(struct pimix_utsname *name);
 long __sys_sethostname(const char *name, size_t len);
+long __sys_reboot(int how);
 long __sys_sigaction(int sig, const struct pimix_sigaction *act, struct pimix_sigaction *old);
 long __sys_kill(int pid, int sig);
 long __sys_sigprocmask(int how, const void *set, void *old);

@@ -11,6 +11,7 @@
 #include "core/sched.h"
 #include "core/signal.h"
 #include "core/uaccess.h"
+#include "drivers/power.h"
 #include "fs/vfs.h"
 #include "pimix/abi.h"
 #include "pimix/syscall.h"
@@ -588,6 +589,13 @@ SYSCALL(uname)
     return 0;
 }
 
+SYSCALL(reboot)
+{
+    if (a0 > PIMIX_REBOOT_BOOTSEL)
+        return -EINVAL;
+    power_stop((int)a0);
+}
+
 SYSCALL(sethostname)
 {
     if (a1 > PIMIX_HOST_NAME_MAX)
@@ -672,6 +680,7 @@ static const syscall_fn table[SYS_COUNT] = {
     [SYS_getsid] = sys_getsid,
     [SYS_uname] = sys_uname,
     [SYS_sethostname] = sys_sethostname,
+    [SYS_reboot] = sys_reboot,
 #ifdef PIMIX_SELFTEST_SYSCALL
     [SYS_selftest] = sys_selftest,
 #endif

@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/reboot.h>
 #include <sys/stat.h>
 #include <sys/utsname.h>
 #include <time.h>
@@ -32,6 +33,11 @@ int gethostname(char *name, size_t len)
 int sethostname(const char *name, size_t len)
 {
     return (int)__result(__sys_sethostname(name, len));
+}
+
+int reboot(int how)
+{
+    return (int)__result(__sys_reboot(how));
 }
 
 // Tries names until one is free; the kernel's refusal to make a directory that exists is what

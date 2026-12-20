@@ -73,6 +73,7 @@ __sys_\name:
     syscall setgid, SYS_setgid
     syscall uname, SYS_uname
     syscall sethostname, SYS_sethostname
+    syscall reboot, SYS_reboot
     syscall sigaction, SYS_sigaction
     syscall kill, SYS_kill
     syscall sigprocmask, SYS_sigprocmask
