@@ -996,17 +996,14 @@ static int run_pipeline(struct node *n)
     for (int i = 0; i < count; i++)
         prepare(elements[i], &prepared[i]);
 
-    // One command that is not a program can be run by this shell itself, once the others
-    // are running to read what it writes and write what it reads. The last one is chosen
-    // if it will do, so that what it sets ("... | read line") is still set afterwards.
+    // The last command is run by this shell itself if it is not a program, so that what it
+    // sets ("... | read line") is still set afterwards. Any before it are processes, which a
+    // write to a pipe that nothing reads any more can end without ending this shell.
     int here = -1;
     if (prepared[count - 1].how != H_PROGRAM && prepared[count - 1].how != H_SUBSHELL)
         here = count - 1;
-    for (int i = 0; i < count && here < 0; i++)
-        if (prepared[i].how != H_PROGRAM && prepared[i].how != H_SUBSHELL)
-            here = i;
 
-    int in = -1, here_in = -1, here_out = -1, failed = 0;
+    int in = -1, here_in = -1, failed = 0;
     for (int i = 0; i < count; i++) {
         int fds[2] = { -1, -1 };
 
@@ -1029,7 +1026,6 @@ static int run_pipeline(struct node *n)
         }
         if (i == here) {
             here_in = in;
-            here_out = fds[1];
         } else {
             struct saved_fds saved = { .count = 0 };
 
@@ -1049,8 +1045,6 @@ static int run_pipeline(struct node *n)
 
         if (here_in >= 0)
             fd_replace(&saved, 0, here_in);
-        if (here_out >= 0)
-            fd_replace(&saved, 1, here_out);
         // as part of a pipeline it is cut off from the loops and functions around it
         sh.loop_depth = sh.function_depth = 0;
         statuses[here] = run_prepared(&prepared[here]);
@@ -1062,13 +1056,10 @@ static int run_pipeline(struct node *n)
                 statuses[here] = sh.status;
             sh.unwind = U_NONE;
         }
-        // giving back what was redirected closes the pipe, which the others are waiting for
+        // giving back what was redirected closes the pipe, which ends a writer still at work
         fds_restore(&saved);
-    } else {
-        if (here_in >= 0)
-            close(here_in);
-        if (here_out >= 0)
-            close(here_out);
+    } else if (here_in >= 0) {
+        close(here_in);
     }
 
     for (int i = 0; i < count; i++) {
