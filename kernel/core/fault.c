@@ -143,6 +143,9 @@ void fault_report(uint32_t msp, uint32_t psp, uint32_t exc_return, const uint32_
         // these bits stay set until written with 1, and would be taken for the next fault's
         m33_hw->cfsr = cfsr;
         m33_hw->hfsr = hfsr;
+        // a system call whose registers could not be saved on the program's stack is still
+        // waiting to be taken, and would be as soon as this handler returned to the kernel
+        m33_hw->shcsr &= ~M33_SHCSR_SVCALLPENDED_BITS;
         return;
     }
 

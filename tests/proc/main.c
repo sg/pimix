@@ -1,9 +1,10 @@
 // A firmware that starts the programs under user/ over and over and checks how each ends. A
 // line starting with FAIL, or a fault or panic, is a bug.
 //
-// A character received on UART0 runs a test that only a board can pass, because picocalc-sim
-// enforces neither stack limits nor memory protection and the program would damage the
-// kernel there: o overflows a program's stack, k writes to kernel memory from a program.
+// A character received on UART0 runs a test that needs stack limits and memory protection to
+// be enforced, as a board does and picocalc-sim did not always: without them the program
+// would damage the kernel. o overflows a program's stack, k writes to kernel memory from a
+// program.
 
 #include <errno.h>
 #include <signal.h>
