@@ -179,6 +179,8 @@ static void list_variable(const char *name, const char *value, int flags, void *
     struct buf *b = arg;
 
     (void)flags;
+    if (!value)
+        return;
     buf_printf(b, "%s=", name);
     quote(b, value);
     buf_putc(b, '\n');
@@ -196,8 +198,11 @@ static void list_flagged(const char *name, const char *value, int flags, void *a
 
     if (!(flags & l->flag))
         return;
-    buf_printf(&l->text, "%s %s=", l->command, name);
-    quote(&l->text, value);
+    buf_printf(&l->text, "%s %s", l->command, name);
+    if (value) {
+        buf_putc(&l->text, '=');
+        quote(&l->text, value);
+    }
     buf_putc(&l->text, '\n');
 }
 

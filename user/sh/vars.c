@@ -43,7 +43,7 @@ const char *var_get(const char *name)
 {
     struct var *v = *find(name);
 
-    return v ? v->text + v->name_len + 1 : NULL;
+    return v && !(v->flags & V_NOVALUE) ? v->text + v->name_len + 1 : NULL;
 }
 
 int var_flags(const char *name)
@@ -78,7 +78,7 @@ int var_set(const char *name, const char *value, int flags)
         free(v->text);
     }
     v->text = text;
-    v->flags |= flags;
+    v->flags = (v->flags & ~V_NOVALUE) | flags;
     return 0;
 }
 
@@ -90,6 +90,7 @@ void var_add_flags(const char *name, int flags)
     if (!v) {
         var_set(name, "", 0);
         v = *find(name);
+        v->flags = V_NOVALUE;
     }
     v->flags |= flags;
 }
@@ -123,6 +124,8 @@ void var_restore(const char *name, const char *value, int flags)
     }
     if (value)
         var_set(name, value, flags);
+    else if (flags & V_NOVALUE)
+        var_add_flags(name, flags);
 }
 
 void vars_import(char **env)
@@ -147,7 +150,7 @@ char **vars_environ(void)
 
     for (unsigned b = 0; b < BUCKETS; b++)
         for (struct var *v = table[b]; v; v = v->next)
-            if (v->flags & V_EXPORT)
+            if ((v->flags & (V_EXPORT | V_NOVALUE)) == V_EXPORT)
                 env[n++] = v->text;
     env[n] = NULL;
     return env;
@@ -174,7 +177,7 @@ void vars_each(void (*fn)(const char *name, const char *value, int flags, void *
     for (size_t i = 0; i < n; i++) {
         char *name = xstrndup(all[i]->text, all[i]->name_len);
 
-        fn(name, all[i]->text + all[i]->name_len + 1, all[i]->flags, arg);
+        fn(name, (all[i]->flags & V_NOVALUE) ? NULL : all[i]->text + all[i]->name_len + 1, all[i]->flags, arg);
         free(name);
     }
     free(all);

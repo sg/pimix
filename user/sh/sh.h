@@ -125,6 +125,8 @@ void unparse_expanded(const struct node *n, char **argv, struct buf *out);
 
 #define V_EXPORT   1
 #define V_READONLY 2
+// exported or made read-only before it was given a value, and so still not set
+#define V_NOVALUE  4
 
 const char *var_get(const char *name);
 // Returns 0, or -1 with a message if the variable may not be changed.
@@ -138,7 +140,8 @@ void var_add_flags(const char *name, int flags);
 void vars_import(char **env);
 // The environment for a program; the caller frees the array but not its strings.
 char **vars_environ(void);
-// Calls fn for each variable in the order of their names.
+// Calls fn for each variable in the order of their names; value is NULL for one that has
+// been exported or made read-only and not yet set.
 void vars_each(void (*fn)(const char *name, const char *value, int flags, void *arg), void *arg);
 int is_name(const char *s);
 

@@ -33,6 +33,9 @@ V=given sh -c 'echo "$V"'; echo "[${V-unset}]"
 V=given env | grep -c '^V=given$'
 export E=one; sh -c 'echo $E'; E=two; sh -c 'echo $E'; E=three sh -c 'echo $E'; sh -c 'echo $E'
 unset E; sh -c 'echo "[${E-unset}]"'
+export N; echo "[${N-unset}]"; sh -c 'echo "[${N-unset}]"'; (echo "[${N-unset}]"); N=now; sh -c 'echo "[$N]"'
+unset N; export N; (N=sub; sh -c 'echo "[$N]"'); export -p | grep -c '^export N$'
+readonly R; echo "[${R-unset}]"; (R=1; echo no) 2>/dev/null; echo $?
 command -v with-line | grep -c with-line; command -v cd; command -v no-such-command || echo none
 type cd up with-line | sed "s|$d|DIR|"
 

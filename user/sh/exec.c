@@ -495,12 +495,14 @@ static void add_variable(const char *name, const char *value, int flags, void *a
     struct preamble *p = arg;
 
     // exported ones reach the new shell as every program's environment does
-    if (!(flags & V_EXPORT)) {
+    if (value && !(flags & V_EXPORT)) {
         buf_puts(&p->text, name);
         buf_putc(&p->text, '=');
         quote(&p->text, value);
         buf_putc(&p->text, '\n');
     }
+    if (!value && (flags & V_EXPORT))
+        buf_printf(&p->text, "export %s\n", name);
     if (flags & V_READONLY)
         buf_printf(&p->text, "readonly %s\n", name);
 }

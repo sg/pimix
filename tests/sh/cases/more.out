@@ -27,6 +27,14 @@ two
 three
 two
 [unset]
+[unset]
+[unset]
+[unset]
+[now]
+[sub]
+1
+[unset]
+2
 1
 cd
 none
