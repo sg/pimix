@@ -89,6 +89,13 @@ struct pimix_dirent {
 #define PIMIX_UTIME_OMIT (-2)
 
 #define PIMIX_HOST_NAME_MAX 64
+
+// What reboot() can do with the machine: start it again, stop it with the power on, switch
+// the power off, or start it as the USB drive that takes a new system.
+#define PIMIX_REBOOT_RESTART   0
+#define PIMIX_REBOOT_HALT      1
+#define PIMIX_REBOOT_POWER_OFF 2
+#define PIMIX_REBOOT_BOOTSEL   3
 // how many files a process may have open, and how large its arguments and environment may be
 #define PIMIX_OPEN_MAX      32
 #define PIMIX_ARG_MAX       32768
@@ -245,6 +252,20 @@ struct pimix_winsize {
 #define PIMIX_TIOCSCTTY  0x5419
 #define PIMIX_TIOCNOTTY  0x541a
 #define PIMIX_TIOCGSID   0x541b
+// For the PicoCalc's own screen: the font of all its terminals, given as a struct
+// pimix_vt_font; one with no glyphs brings back the font the system starts with.
+#define PIMIX_VTSETFONT  0x5680
+
+// Glyphs for the characters from first to first + count - 1: for each, height bytes, one for
+// each row from the top, whose bit 7 is the leftmost of the width pixels.
+struct pimix_vt_font {
+    uint8_t width;
+    uint8_t height;
+    uint8_t first;
+    uint8_t reserved;
+    uint32_t count;
+    const uint8_t *rows;
+};
 
 // What spawn() does to the new process's open files before the program starts, in order.
 #define PIMIX_SPAWN_CLOSE 1

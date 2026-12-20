@@ -16,7 +16,7 @@
 
 struct tty;
 
-// What a device gives a terminal to send with. All three are called with interrupts disabled.
+// What a device gives a terminal to send with. All but ioctl are called with interrupts disabled.
 struct tty_driver {
     // How many more bytes put() can take.
     size_t (*room)(struct tty *tty);
@@ -28,6 +28,9 @@ struct tty_driver {
     int (*busy)(struct tty *tty);
     // Throws away what has been queued and not sent.
     void (*discard)(struct tty *tty);
+    // A request that only this kind of terminal has, made by a task with interrupts enabled;
+    // -ENOTTY for any it does not know. May be NULL.
+    int (*ioctl)(struct tty *tty, unsigned long request, void *arg);
 };
 
 struct tty {
@@ -75,6 +78,11 @@ struct tty *tty_of_file(const struct file *f);
 struct tty *tty_of_fd(int fd);
 // Makes /dev/tty, which is whichever terminal controls the process that opens it.
 int tty_register_controlling(void);
+// Makes /dev/console: what is written to it goes to both terminals, the second of which may
+// be NULL, and what is read from it comes from the first.
+int tty_register_console(struct tty *first, struct tty *second);
+// Gives the terminal a new size and tells the programs in its foreground.
+void tty_resize(struct tty *tty, unsigned rows, unsigned cols);
 
 // What ties terminals to sessions and process groups; tty.c calls these and job.c has them.
 //

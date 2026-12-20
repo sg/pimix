@@ -1,0 +1,25 @@
+#ifndef PIMIX_TTY_VT_H
+#define PIMIX_TTY_VT_H
+
+#include <stddef.h>
+
+#include "tty/tty.h"
+
+// The PicoCalc's own screen and keyboard as terminals: /dev/tty0 to /dev/tty3, of which one
+// at a time is on the screen and has the keyboard. Each takes the escape sequences of a
+// VT100 and of the Linux console that programs commonly send, in sixteen colours.
+
+#define VT_COUNT 4
+
+// Starts the task that draws the screen and makes the four devices.
+int vt_init(void);
+struct tty *vt_tty(unsigned n);
+// Types bytes at the terminal that is on the screen.
+void vt_key(const char *bytes, size_t n);
+// Puts another terminal on the screen.
+void vt_switch(unsigned n);
+// Whether the program at the terminal on the screen has asked for the cursor keys to send
+// their other sequences (DECCKM).
+int vt_application_keys(void);
+
+#endif

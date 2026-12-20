@@ -353,11 +353,15 @@ int tty_ioctl(struct tty *tty, unsigned long request, void *arg)
             return -EFAULT;
         memcpy(arg, &tty->winsize, sizeof tty->winsize);
         return 0;
-    case PIMIX_TIOCSWINSZ:
-        if (!user_readable(arg, sizeof tty->winsize))
+    case PIMIX_TIOCSWINSZ: {
+        struct pimix_winsize size;
+
+        if (!user_readable(arg, sizeof size))
             return -EFAULT;
-        memcpy(&tty->winsize, arg, sizeof tty->winsize);
+        memcpy(&size, arg, sizeof size);
+        tty_resize(tty, size.row, size.col);
         return 0;
+    }
     case PIMIX_TCFLSH:
         if ((uintptr_t)arg < 1 || (uintptr_t)arg > 3)
             return -EINVAL;
@@ -381,9 +385,26 @@ int tty_ioctl(struct tty *tty, unsigned long request, void *arg)
         memcpy(arg, &available, sizeof available);
         return 0;
     }
-    default:
-        return tty_job_ioctl(tty, request, arg);
+    default: {
+        int err = tty_job_ioctl(tty, request, arg);
+
+        if (err == -ENOTTY && tty->driver->ioctl)
+            err = tty->driver->ioctl(tty, request, arg);
+        return err;
     }
+    }
+}
+
+void tty_resize(struct tty *tty, unsigned rows, unsigned cols)
+{
+    uint32_t state = irq_save();
+    int changed = tty->winsize.row != rows || tty->winsize.col != cols;
+
+    tty->winsize.row = (uint16_t)rows;
+    tty->winsize.col = (uint16_t)cols;
+    irq_restore(state);
+    if (changed)
+        tty_job_signal(tty, PIMIX_SIGWINCH);
 }
 
 static int file_open(struct file *f)
@@ -443,4 +464,39 @@ static const struct file_ops controlling_ops = {
 int tty_register_controlling(void)
 {
     return dev_register("tty", &controlling_ops, 0666, NULL);
+}
+
+static struct tty *console[2];
+
+static long console_read(struct file *f, void *buf, size_t n)
+{
+    return tty_read(console[0], buf, n, (f->flags & PIMIX_O_NONBLOCK) != 0);
+}
+
+static long console_write(struct file *f, const void *buf, size_t n)
+{
+    // the second terminal gets what it has room for at once, so that a screen nobody is
+    // looking at cannot hold up what is written to the first
+    if (console[1])
+        tty_write(console[1], buf, n, 1);
+    return tty_write(console[0], buf, n, (f->flags & PIMIX_O_NONBLOCK) != 0);
+}
+
+static int console_ioctl(struct file *f, unsigned long request, void *arg)
+{
+    (void)f;
+    return tty_ioctl(console[0], request, arg);
+}
+
+static const struct file_ops console_ops = {
+    .read = console_read,
+    .write = console_write,
+    .ioctl = console_ioctl,
+};
+
+int tty_register_console(struct tty *first, struct tty *second)
+{
+    console[0] = first;
+    console[1] = second;
+    return dev_register("console", &console_ops, 0600, NULL);
 }

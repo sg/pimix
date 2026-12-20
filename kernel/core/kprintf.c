@@ -13,6 +13,8 @@ static char log_buf[KLOG_SIZE];
 static uint32_t log_end, console_pos;
 static int waiting;
 
+static void (*listener)(int now);
+
 static void klog_write(const char *s, size_t n)
 {
     uint32_t state = irq_save();
@@ -63,6 +65,13 @@ void kvprintf(const char *fmt, va_list ap)
         uart_console_flush();
     else
         uart_console_kick();
+    if (listener)
+        listener(waiting);
+}
+
+void klog_listen(void (*fn)(int now))
+{
+    listener = fn;
 }
 
 void kprintf(const char *fmt, ...)
