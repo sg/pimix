@@ -7,8 +7,8 @@ The design, the reasons for it, and the order of work are in [PLAN.md](PLAN.md).
 
 ## Status
 
-Under construction. `build/pimix.uf2` boots to a shell on the serial port, with about ninety
-utilities. What exists so far:
+Under construction. `build/pimix.uf2` boots to a shell on the PicoCalc's own screen and keyboard
+and to another on the serial port, with a hundred programs. What exists so far:
 
 - A kernel core: preemptive scheduler, timers, memory allocators, fault reports.
 - Processes that run C programs in place from flash, with system calls, memory protection and
@@ -16,15 +16,17 @@ utilities. What exists so far:
 - A file layer: an in-memory root file system unpacked from an archive in the firmware image,
   `/dev`, pipes, symbolic links.
 - A C library for programs (picolibc plus Pimix's own layer) and `tools/pimix-cc` to build them.
-- A terminal layer on UART0.
+- A terminal layer, with terminals on UART0 and on the PicoCalc's screen and keyboard: four of
+  them on the screen, which take the escape sequences of a VT100 and the Linux console.
+- The keyboard controller's other work: both backlights, the battery, the power key and
+  switching off.
 - Signals, process groups and sessions: Ctrl-C ends the program in the foreground, Ctrl-\\ does
   so less politely, and Ctrl-Z stops it until `fg` or `bg` continues it.
-- `init`, a shell with job control, and the utilities of
-  [sbase](https://core.suckless.org/sbase/).
+- `init`, a shell with job control, the utilities of
+  [sbase](https://core.suckless.org/sbase/), and the kilo editor.
 
-Not yet: the PicoCalc's own keyboard and screen, the SD card, the network, a compiler on the
-device. What is in memory is lost at power-off, which until the SD card is supported is every
-file that has been written.
+Not yet: the SD card, the network, a compiler on the device. What is in memory is lost at
+power-off, which until the SD card is supported is every file that has been written.
 
 ## Building
 
@@ -61,7 +63,7 @@ drive that appears.
 
 | File | What it is |
 |---|---|
-| `build/pimix.uf2` | the system: it boots to a shell on the serial port |
+| `build/pimix.uf2` | the system: it boots to a shell on the screen and one on the serial port |
 | `build/tests/system/system_test.uf2` | the same with test programs and scripts added, under `/bin` and `/test` |
 | `build/tests/kernel/kernel_test.uf2` | scheduler, timers and allocators under load, reporting once a second |
 | `build/tests/proc/proc_test.uf2` | programs, system calls, files and memory protection |
@@ -109,6 +111,100 @@ Unix systems do: Ctrl-S holds a program's output so that it can be read, and Ctr
 continue. Nothing is lost while output is held. A program that wants both keys for itself, as a
 full-screen editor does, turns this off for as long as it runs (`IXON` in `termios`).
 
+## The screen and keyboard
+
+The screen is four terminals, `/dev/tty0` to `/dev/tty3`, each with a shell of its own. Alt with
+F1 to F4 puts one of them on the screen. The kernel's messages are shown on the first. The
+serial port is a fifth terminal, `/dev/ttyS0`; `/etc/ttys` lists the terminals that get a shell.
+
+| Key | What it does |
+| --- | --- |
+| Alt+F1 to Alt+F4 | Shows the first to the fourth terminal |
+| Ctrl-C, or Shift+Esc (Brk) | Ends what is in the foreground |
+| Shift+Up, Shift+Down | Page up, page down |
+| Shift+Tab, Shift+Del | Home, End |
+| Shift+Left, Shift+Right | In the editor, back or forward a word |
+| Ctrl+Alt+Del | Restarts the system, after telling every program to end |
+| The power key | Switches the PicoCalc off, after telling every program to end |
+
+A key held down repeats. `TERM` is `linux` on the screen and `vt100` on the serial port.
+
+The terminals take the escape sequences that programs written for a VT100, xterm or the Linux
+console commonly send: moving the cursor, erasing, inserting and deleting lines and characters,
+a part of the screen that scrolls, sixteen colours (256-colour and RGB sequences become the
+nearest of the sixteen), bold as the brighter shade, underline, reverse, the VT100's
+line-drawing characters, and UTF-8 for the line-drawing characters the font has. There is no
+second screen for full-screen programs to change to; asking for one clears the screen.
+
+### Fonts
+
+The screen starts with the font of [PicoCalc Lua](https://github.com/sg/picocalc_lua), 6 pixels
+by 8, which gives 53 columns and 40 rows. `setfont` changes it for all four terminals, and
+clears them:
+
+| Command | Glyph | Columns by rows |
+| --- | --- | --- |
+| `setfont -d` | 6 by 8, the font the system starts with | 53 by 40 |
+| `setfont HP6x8` | 6 by 8 | 53 by 40 |
+| `setfont 6x10` | 6 by 10 | 53 by 32 |
+| `setfont ProggyClean` | 7 by 13 | 45 by 24 |
+| `setfont Acer8x8`, `setfont HP8x8` | 8 by 8 | 40 by 40 |
+| `setfont Haxor12` | 8 by 14 | 40 by 22 |
+
+The fonts are in `/usr/share/fonts`, in the format PicoCalc Lua loads, so any font made for it
+can be copied there or given to `setfont` by its path, as long as its glyphs are 5 to 8 pixels
+wide and 8 to 16 high. [monobit](https://github.com/robhagemans/monobit) makes one from most
+bitmap font formats: `monobit-convert font.bdf to --format=grasp font.fnt`. A program that is
+running is told of the new size (`SIGWINCH`). The line-drawing characters are drawn as lines
+only in the font the system starts with; in the others they are `+`, `-` and `|`.
+
+### Backlights and battery
+
+| File | Reading it | Writing it |
+| --- | --- | --- |
+| `/dev/backlight` | the screen's brightness, 0 to 255 | sets it: `echo 80 > /dev/backlight` |
+| `/dev/kbdlight` | the keyboard's brightness, 0 to 255 | sets it |
+| `/dev/battery` | the charge in percent and `charging` or `discharging` | |
+
+At 10% the kernel logs a warning, and at 3% it has the system shut down as the power key does.
+Neither happens until the battery has been seen charging or above 10%, so that a PicoCalc run
+from USB with no cells in it stays on.
+
+## Stopping the machine
+
+| Command | What it does |
+| --- | --- |
+| `poweroff`, or the power key | Switches the PicoCalc off |
+| `reboot`, or Ctrl+Alt+Del | Starts the system again |
+| `reboot -b` | Starts the board as the USB drive that a new UF2 is copied to (BOOTSEL) |
+| `halt` | Stops the system and leaves the power on |
+
+Each asks `init`, which tells every program to end, waits up to three seconds for them, and
+then stops the machine. With `-f` the machine stops at once and no program is told. Switching
+off is done by the keyboard controller, whose firmware has been able to since its version 1.4
+(Pimix prints the version at start); with an older one `poweroff` stops the system and leaves
+the power on.
+
+## The editor
+
+`kilo FILE` edits a file. It is Salvatore Sanfilippo's kilo as PicoCalc Lua extended it, here
+using the terminal and files as any Unix program does, so it works on the screen and on the
+serial port alike.
+
+| Key | What it does |
+| --- | --- |
+| F1 or Ctrl-S | Saves |
+| F2 or Ctrl-Q | Leaves; asked three times if there are changes that are not saved |
+| F3 or Ctrl-F | Finds text as it is typed; Down and Up go to the next match and the one before, Enter stays there, Esc goes back to where the search began |
+| F4 | Starts and ends marking; with text marked, Ctrl-C copies, Ctrl-X cuts, Tab indents |
+| Ctrl-V | Pastes |
+| Ctrl-L | Shows or hides line numbers |
+| Ctrl+Tab | Takes a tab from the start of the line |
+
+C and Lua files are coloured. A file is written beside the old one and then takes its place, so
+a save that fails leaves the old file whole. The editor holds the whole file in memory and has
+1 MB for it.
+
 ## The shell
 
 `sh` is Pimix's own. It is a POSIX shell in most of what scripts use: pipelines, redirections,
@@ -124,6 +220,9 @@ here-documents, variables and their `${...}` forms, `$(...)`, `$((...))`, `if`, 
 - Not there yet: history and line editing beyond backspace and Ctrl-U, `getopts`, aliases.
 
 It reads `/etc/profile` and `~/.profile` when started by `init`. `/etc/rc` is run once at start.
+
+`stty` shows and changes a terminal's settings (`stty sane` puts right a terminal that a
+program left in a state it should not have), and `clear` clears the screen.
 
 ### Stopping, continuing and ending programs
 
@@ -153,7 +252,7 @@ the names.
 | `kernel` | the kernel: `core`, `fs`, `tty`, `drivers` |
 | `include/pimix` | what the kernel and programs share: system call numbers, structures |
 | `lib` | the C library for programs |
-| `user` | `init`, the shell, how the utilities are built, and the files the system starts with |
+| `user` | `init`, the shell, the editor, Pimix's own small programs (`bin`), how sbase's utilities are built, and the files the system starts with |
 | `tools` | tools for the build machine: `pimix-cc`, `mkbootfs`, `chmem` |
 | `tests` | tests for the build machine (`host`, `sh`), the simulator (`sim`) and the firmware they run |
 | `trials` | experiments that settled design questions in PLAN.md |
@@ -161,4 +260,13 @@ the names.
 
 ## Licence
 
-MIT; see [LICENSE](LICENSE). Programs that come from elsewhere keep their own licences.
+MIT; see [LICENSE](LICENSE). What comes from elsewhere keeps its own licence:
+
+- sbase, which is fetched and not kept here: MIT/X Consortium.
+- picolibc, likewise fetched: BSD.
+- `user/kilo`: BSD 2-clause, Salvatore Sanfilippo; see `user/kilo/LICENSE`. The changes are
+  PicoCalc Lua's.
+- `kernel/drivers/font.c`, the font the screen starts with: "Kitchen Sink" by Retroshark and
+  Polyducks (https://polyducks.itch.io/kitchen-sink-textmode-font), by way of PicoCalc Lua,
+  which is under the BSD 3-clause licence given in that file.
+- `user/root/usr/share/fonts`: the fonts PicoCalc Lua ships, as it ships them.
