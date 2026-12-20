@@ -77,6 +77,71 @@ struct pimix_dirent {
 // stat() with this flag describes a symbolic link itself and not the file it points to.
 #define PIMIX_STAT_NOFOLLOW 1
 
+// Terminals. The structures and the values of the flags are picolibc's, which has the same
+// names without the prefix.
+#define PIMIX_NCCS 11
+
+struct pimix_termios {
+    uint32_t iflag;
+    uint32_t oflag;
+    uint32_t cflag;
+    uint32_t lflag;
+    uint8_t cc[PIMIX_NCCS];
+    uint32_t ispeed;
+    uint32_t ospeed;
+};
+
+struct pimix_winsize {
+    uint16_t row;
+    uint16_t col;
+};
+
+#define PIMIX_VEOF   0
+#define PIMIX_VEOL   1
+#define PIMIX_VERASE 2
+#define PIMIX_VINTR  3
+#define PIMIX_VKILL  4
+#define PIMIX_VMIN   5
+#define PIMIX_VQUIT  6
+#define PIMIX_VSTART 7
+#define PIMIX_VSTOP  8
+#define PIMIX_VSUSP  9
+#define PIMIX_VTIME  10
+
+#define PIMIX_ICRNL  0x0002
+#define PIMIX_IGNCR  0x0008
+#define PIMIX_INLCR  0x0020
+#define PIMIX_ISTRIP 0x0080
+#define PIMIX_IXON   0x0400
+#define PIMIX_OPOST  0x0001
+#define PIMIX_ONLCR  0x0002
+#define PIMIX_CS8    0x0008
+#define PIMIX_CREAD  0x0020
+#define PIMIX_CLOCAL 0x0200
+#define PIMIX_ECHO   0x0001
+#define PIMIX_ECHOE  0x0002
+#define PIMIX_ECHOK  0x0004
+#define PIMIX_ECHONL 0x0008
+#define PIMIX_ICANON 0x0010
+#define PIMIX_IEXTEN 0x0020
+#define PIMIX_ISIG   0x0040
+#define PIMIX_NOFLSH 0x0080
+
+// The requests ioctl() takes on a terminal. TCSETS changes the settings at once; the two
+// after it first wait for output to be sent, and the second also throws away unread input.
+#define PIMIX_TIOCGWINSZ 0x5401
+#define PIMIX_TIOCSWINSZ 0x5402
+#define PIMIX_TCGETS     0x5410
+#define PIMIX_TCSETS     0x5411
+#define PIMIX_TCSETSW    0x5412
+#define PIMIX_TCSETSF    0x5413
+// throws away what has been received but not read (1), what has been written but not sent
+// (2), or both (3), given as the argument itself
+#define PIMIX_TCFLSH     0x5414
+#define PIMIX_TCDRAIN    0x5415
+// stores the number of bytes that can be read at once in an int
+#define PIMIX_FIONREAD   0x5416
+
 // What spawn() does to the new process's open files before the program starts, in order.
 #define PIMIX_SPAWN_CLOSE 1
 #define PIMIX_SPAWN_DUP2  2

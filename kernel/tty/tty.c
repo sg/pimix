@@ -1,0 +1,365 @@
+#include "tty/tty.h"
+
+#include <errno.h>
+#include <string.h>
+
+#include "core/arch.h"
+#include "core/uaccess.h"
+#include "fs/dev.h"
+
+#define CTRL(c) ((c) & 0x1f)
+#define DEL     0x7f
+
+// The input queue and the settings are changed by tty_input() from an interrupt handler, so
+// everything that touches them does so with interrupts disabled.
+
+void tty_init(struct tty *tty, const struct tty_driver *driver, void *driver_data)
+{
+    memset(tty, 0, sizeof *tty);
+    tty->driver = driver;
+    tty->driver_data = driver_data;
+    list_init(&tty->read_wait.tasks);
+    list_init(&tty->write_wait.tasks);
+
+    tty->termios.iflag = PIMIX_ICRNL | PIMIX_IXON;
+    tty->termios.oflag = PIMIX_OPOST | PIMIX_ONLCR;
+    tty->termios.cflag = PIMIX_CS8 | PIMIX_CREAD | PIMIX_CLOCAL;
+    tty->termios.lflag = PIMIX_ECHO | PIMIX_ECHOE | PIMIX_ECHOK | PIMIX_ICANON | PIMIX_IEXTEN | PIMIX_ISIG;
+    tty->termios.cc[PIMIX_VEOF] = CTRL('D');
+    tty->termios.cc[PIMIX_VERASE] = DEL;
+    tty->termios.cc[PIMIX_VINTR] = CTRL('C');
+    tty->termios.cc[PIMIX_VKILL] = CTRL('U');
+    tty->termios.cc[PIMIX_VMIN] = 1;
+    tty->termios.cc[PIMIX_VQUIT] = CTRL('\\');
+    tty->termios.cc[PIMIX_VSTART] = CTRL('Q');
+    tty->termios.cc[PIMIX_VSTOP] = CTRL('S');
+    tty->termios.cc[PIMIX_VSUSP] = CTRL('Z');
+    tty->termios.ispeed = tty->termios.ospeed = 115200;
+    tty->winsize.row = 24;
+    tty->winsize.col = 80;
+}
+
+// Whether c is the character set for one of the special functions; 0 means none is set.
+static int is_cc(const struct tty *tty, uint8_t c, unsigned which)
+{
+    return c != 0 && c == tty->termios.cc[which];
+}
+
+// A control character is shown as ^ and a letter, which takes two columns.
+static int is_control(uint8_t c)
+{
+    return (c < 0x20 && c != '\t' && c != '\n') || c == DEL;
+}
+
+// Sends bytes if the device has room for all of them, so that an echo is never cut in two.
+static void emit(struct tty *tty, const char *bytes, size_t n)
+{
+    if (tty->driver->room(tty) < n)
+        return;
+    for (size_t i = 0; i < n; i++)
+        tty->driver->put(tty, (uint8_t)bytes[i]);
+    tty->driver->start(tty);
+}
+
+static void echo(struct tty *tty, uint8_t c)
+{
+    char out[2] = { (char)c, 0 };
+
+    if (c == '\n' && (tty->termios.oflag & PIMIX_OPOST) && (tty->termios.oflag & PIMIX_ONLCR)) {
+        emit(tty, "\r\n", 2);
+    } else if (is_control(c) && (tty->termios.lflag & PIMIX_ICANON)) {
+        out[0] = '^';
+        out[1] = (char)(c ^ 0x40);
+        emit(tty, out, 2);
+    } else {
+        emit(tty, out, 1);
+    }
+}
+
+static uint8_t *slot(struct tty *tty, unsigned index)
+{
+    return &tty->input[(tty->head + index) % TTY_INPUT_SIZE];
+}
+
+// Takes back the last character of the line being typed; returns 0 if there is none.
+static int erase(struct tty *tty)
+{
+    if (tty->count == tty->finished)
+        return 0;
+
+    uint8_t c = *slot(tty, --tty->count);
+    if (tty->termios.lflag & PIMIX_ECHO) {
+        if (!(tty->termios.lflag & PIMIX_ECHOE))
+            echo(tty, tty->termios.cc[PIMIX_VERASE]);
+        else if (is_control(c))
+            emit(tty, "\b\b  \b\b", 6);
+        else
+            emit(tty, "\b \b", 3);
+    }
+    return 1;
+}
+
+void tty_input(struct tty *tty, uint8_t c)
+{
+    const struct pimix_termios *t = &tty->termios;
+    uint32_t state = irq_save();
+
+    if (t->iflag & PIMIX_ISTRIP)
+        c &= 0x7f;
+    if (c == '\r') {
+        if (t->iflag & PIMIX_IGNCR)
+            goto out;
+        if (t->iflag & PIMIX_ICRNL)
+            c = '\n';
+    } else if (c == '\n' && (t->iflag & PIMIX_INLCR)) {
+        c = '\r';
+    }
+
+    if (!(t->lflag & PIMIX_ICANON)) {
+        if (tty->count < TTY_INPUT_SIZE) {
+            *slot(tty, tty->count++) = c;
+            if (t->lflag & PIMIX_ECHO)
+                echo(tty, c);
+        }
+        waitq_wake_all(&tty->read_wait);
+        goto out;
+    }
+
+    // terminal programs differ in which of these the backspace key sends
+    if (is_cc(tty, c, PIMIX_VERASE) || (c == '\b' && t->cc[PIMIX_VERASE] == DEL)) {
+        erase(tty);
+    } else if (is_cc(tty, c, PIMIX_VKILL)) {
+        while (erase(tty))
+            ;
+    } else if ((t->lflag & PIMIX_ISIG) &&
+               (is_cc(tty, c, PIMIX_VINTR) || is_cc(tty, c, PIMIX_VQUIT) || is_cc(tty, c, PIMIX_VSUSP))) {
+        // there are no signals to send yet, so all these do is abandon the line being typed
+        if (t->lflag & PIMIX_ECHO) {
+            echo(tty, c);
+            echo(tty, '\n');
+        }
+        if (!(t->lflag & PIMIX_NOFLSH))
+            tty->count = tty->finished;
+    } else if (is_cc(tty, c, PIMIX_VEOF) || c == '\n' || is_cc(tty, c, PIMIX_VEOL)) {
+        // the character that ends a line is kept with it, so that the reader knows where the
+        // line stops; ordinary characters always leave one place free for it
+        if (tty->count < TTY_INPUT_SIZE) {
+            *slot(tty, tty->count++) = c;
+            tty->finished = tty->count;
+        }
+        if (c == '\n' && (t->lflag & (PIMIX_ECHO | PIMIX_ECHONL)))
+            echo(tty, c);
+        waitq_wake_all(&tty->read_wait);
+    } else if (tty->count < TTY_INPUT_SIZE - 1) {
+        *slot(tty, tty->count++) = c;
+        if (t->lflag & PIMIX_ECHO)
+            echo(tty, c);
+    } else if (t->lflag & PIMIX_ECHO) {
+        emit(tty, "\a", 1);
+    }
+out:
+    irq_restore(state);
+}
+
+void tty_output_ready(struct tty *tty)
+{
+    waitq_wake_all(&tty->write_wait);
+}
+
+// How many bytes a read could take now, or 0 if it has to wait; interrupts must be disabled.
+static size_t readable(const struct tty *tty, size_t n)
+{
+    if (tty->termios.lflag & PIMIX_ICANON)
+        return tty->finished;
+
+    size_t least = tty->termios.cc[PIMIX_VMIN];
+    if (least > n)
+        least = n;
+    return tty->count >= least ? tty->count : 0;
+}
+
+long tty_read(struct tty *tty, void *buf, size_t n, int nonblock)
+{
+    uint8_t *out = buf;
+    size_t got = 0;
+    uint32_t state = irq_save();
+    int canonical = (tty->termios.lflag & PIMIX_ICANON) != 0;
+    // in tenths of a second: how long to wait for input that is read as it comes
+    uint32_t wait = canonical ? 0 : tty->termios.cc[PIMIX_VTIME];
+    int timed_out = 0;
+
+    if (!n) {
+        irq_restore(state);
+        return 0;
+    }
+    while (!readable(tty, n) && !timed_out) {
+        // with a time and no least number of bytes, the wait is for the first byte only
+        if (!canonical && !tty->termios.cc[PIMIX_VMIN] && (!wait || tty->count))
+            break;
+        if (nonblock) {
+            irq_restore(state);
+            return -EAGAIN;
+        }
+        // with both, the time is how long to wait for the next byte once one has come
+        uint32_t ticks = wait && (tty->count || !tty->termios.cc[PIMIX_VMIN]) ? wait * HZ / 10 : 0;
+        timed_out = waitq_sleep(&tty->read_wait, ticks) == -ETIMEDOUT;
+        canonical = (tty->termios.lflag & PIMIX_ICANON) != 0;
+    }
+
+    while (got < n && tty->count && (!canonical || tty->finished)) {
+        uint8_t c = tty->input[tty->head];
+
+        tty->head = (uint16_t)((tty->head + 1) % TTY_INPUT_SIZE);
+        tty->count--;
+        if (!canonical) {
+            // what was typed as lines before the mode changed is read as plain bytes
+            if (tty->finished)
+                tty->finished--;
+            out[got++] = c;
+            continue;
+        }
+        tty->finished--;
+        // the end-of-file character ends the line without being part of it
+        if (is_cc(tty, c, PIMIX_VEOF))
+            break;
+        out[got++] = c;
+        if (c == '\n' || is_cc(tty, c, PIMIX_VEOL))
+            break;
+    }
+    irq_restore(state);
+    return (long)got;
+}
+
+long tty_write(struct tty *tty, const void *buf, size_t n, int nonblock)
+{
+    const uint8_t *in = buf;
+    size_t done = 0;
+    uint32_t state = irq_save();
+
+    while (done < n) {
+        int newline = in[done] == '\n' && (tty->termios.oflag & PIMIX_OPOST) && (tty->termios.oflag & PIMIX_ONLCR);
+
+        if (tty->driver->room(tty) < (newline ? 2u : 1u)) {
+            tty->driver->start(tty);
+            if (nonblock)
+                break;
+            waitq_sleep(&tty->write_wait, 0);
+            continue;
+        }
+        if (newline)
+            tty->driver->put(tty, '\r');
+        tty->driver->put(tty, in[done++]);
+    }
+    tty->driver->start(tty);
+    irq_restore(state);
+    return done || !n ? (long)done : -EAGAIN;
+}
+
+static void drain(struct tty *tty)
+{
+    uint32_t state = irq_save();
+
+    while (tty->driver->busy(tty)) {
+        irq_restore(state);
+        ksleep_ticks(1);
+        state = irq_save();
+    }
+    irq_restore(state);
+}
+
+static void discard_input(struct tty *tty)
+{
+    uint32_t state = irq_save();
+
+    tty->head = tty->count = tty->finished = 0;
+    irq_restore(state);
+}
+
+int tty_ioctl(struct tty *tty, unsigned long request, void *arg)
+{
+    uint32_t state;
+
+    switch (request) {
+    case PIMIX_TCGETS:
+        if (!user_writable(arg, sizeof tty->termios))
+            return -EFAULT;
+        memcpy(arg, &tty->termios, sizeof tty->termios);
+        return 0;
+    case PIMIX_TCSETS:
+    case PIMIX_TCSETSW:
+    case PIMIX_TCSETSF:
+        if (!user_readable(arg, sizeof tty->termios))
+            return -EFAULT;
+        if (request != PIMIX_TCSETS)
+            drain(tty);
+        state = irq_save();
+        if (request == PIMIX_TCSETSF)
+            tty->head = tty->count = tty->finished = 0;
+        memcpy(&tty->termios, arg, sizeof tty->termios);
+        // a line that was being typed can be read at once if lines are no longer waited for
+        waitq_wake_all(&tty->read_wait);
+        irq_restore(state);
+        return 0;
+    case PIMIX_TIOCGWINSZ:
+        if (!user_writable(arg, sizeof tty->winsize))
+            return -EFAULT;
+        memcpy(arg, &tty->winsize, sizeof tty->winsize);
+        return 0;
+    case PIMIX_TIOCSWINSZ:
+        if (!user_readable(arg, sizeof tty->winsize))
+            return -EFAULT;
+        memcpy(&tty->winsize, arg, sizeof tty->winsize);
+        return 0;
+    case PIMIX_TCFLSH:
+        if ((uintptr_t)arg < 1 || (uintptr_t)arg > 3)
+            return -EINVAL;
+        if ((uintptr_t)arg & 1)
+            discard_input(tty);
+        if ((uintptr_t)arg & 2) {
+            state = irq_save();
+            tty->driver->discard(tty);
+            irq_restore(state);
+        }
+        return 0;
+    case PIMIX_TCDRAIN:
+        drain(tty);
+        return 0;
+    case PIMIX_FIONREAD: {
+        if (!user_writable(arg, sizeof(int)))
+            return -EFAULT;
+        state = irq_save();
+        int available = (tty->termios.lflag & PIMIX_ICANON) ? tty->finished : tty->count;
+        irq_restore(state);
+        memcpy(arg, &available, sizeof available);
+        return 0;
+    }
+    default:
+        return -ENOTTY;
+    }
+}
+
+static long file_read(struct file *f, void *buf, size_t n)
+{
+    return tty_read(f->data, buf, n, (f->flags & PIMIX_O_NONBLOCK) != 0);
+}
+
+static long file_write(struct file *f, const void *buf, size_t n)
+{
+    return tty_write(f->data, buf, n, (f->flags & PIMIX_O_NONBLOCK) != 0);
+}
+
+static int file_ioctl(struct file *f, unsigned long request, void *arg)
+{
+    return tty_ioctl(f->data, request, arg);
+}
+
+static const struct file_ops tty_file_ops = {
+    .read = file_read,
+    .write = file_write,
+    .ioctl = file_ioctl,
+};
+
+int tty_register(struct tty *tty, const char *name)
+{
+    return dev_register(name, &tty_file_ops, 0620, tty);
+}

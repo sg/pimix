@@ -55,11 +55,13 @@ set(PIMIX_PROCESS_SOURCES
     ${CMAKE_SOURCE_DIR}/kernel/core/syscall.c
     ${CMAKE_SOURCE_DIR}/kernel/core/uaccess.c
     ${CMAKE_SOURCE_DIR}/kernel/core/user_entry.S
+    ${CMAKE_SOURCE_DIR}/kernel/drivers/uart_tty.c
     ${CMAKE_SOURCE_DIR}/kernel/fs/bootfs.c
     ${CMAKE_SOURCE_DIR}/kernel/fs/dev.c
     ${CMAKE_SOURCE_DIR}/kernel/fs/pipe.c
     ${CMAKE_SOURCE_DIR}/kernel/fs/tmpfs.c
     ${CMAKE_SOURCE_DIR}/kernel/fs/vfs.c
+    ${CMAKE_SOURCE_DIR}/kernel/tty/tty.c
 )
 
 function(pimix_kernel_image target)
