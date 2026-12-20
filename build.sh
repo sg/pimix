@@ -38,6 +38,6 @@ build() {
 case "${1:-build}" in
     build) build ;;
     clean) rm -rf "$BUILD_DIR" ;;
-    test)  build; tests/host/run.sh; python3 -m unittest discover -s tests/sim -v ;;
+    test)  build; tests/host/run.sh; tests/sh/run.sh; python3 -m unittest discover -s tests/sim -v ;;
     *)     usage ;;
 esac

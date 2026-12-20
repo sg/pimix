@@ -1,0 +1,51 @@
+a.c b.c
+*.z
+*.c *.c *.c
+c.h
+a.c b.c
+b.c
+sub/x.c sub/y.c
+sub/x.c sub/y.c
+.hidden
+a.c b.c c.h sp ace sub
+sub/
+a.c b.c
+*.c
+f=a.c
+f=b.c
+sp ace
+sp ace
+3
+1
+2:lead:trail
+4:a:b::c
+3:a:b:c
+1:a b
+2
+3
+3
+a b c
+a b c
+[xy]
+[a1]
+[2b]
+libfoo.so.1 /usr/local/lib usr/local/lib/libfoo.so.1 /usr/local/lib/libfoo /usr/local/lib/libfoo.so
+libfoo.so.1 26
+file.tar file tar.gz gz
+[d] [] [] [s]
+quoted default two words file.tar.gz
+5 6 10 -5 0 -6 1 1 0
+16 8 3 3 1 14
+5 5 6 6
+1
+tilde-assign
+~ ~ a~
+1 2 end
+single in dq dq in dq $(not run)
+a"b a$b a\b
+abcdef
+file.tar.gz file.tar.gz file.tar.gz file.tar.gzsuffix file.tar.gz.suffix
+file.tar.gzfile.tar.gz file.tar.gzfile.tar.gz file.tar.gzfile.tar.gz
+2 $((1+1)) 24
+2 11 2 2
+300 1092

@@ -1,0 +1,32 @@
+first
+second
+2
+err
+out
+err
+to3
+first second
+got first
+got second
+1
+2
+in-if
+in-func
+x
+empty
+f1-empty
+a
+first doc
+second doc
+PIPED DOC 42
+"quotes" 'single' var vars bt $x \ \q
+3
+failed
+failed
+keep
+failed
+sub
+cond e empty f f1 f2 func loop name with space o subfile three 
+hi
+data
+cleaned

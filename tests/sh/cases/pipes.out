@@ -1,0 +1,43 @@
+0
+1
+a
+after=3
+0
+sub:lost
+[]
+group:kept
+inner
+outer 2
+FN:A
+fn:sub
+fn:cmdsub 5
+bg1
+waited
+0 pid
+9
+g1
+g2
+loop-done
+15
+y
+y
+a
+b
+C
+one two
+i3
+i2
+i1
+matched
+not-matched
+/
+1
+deep
+nested
+pre a_b post
+2
+3
+x
+a b c
+2 3
+still-here

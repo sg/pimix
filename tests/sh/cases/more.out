@@ -1,0 +1,56 @@
+[piped]
+6
+MIDDLE
+FIRST
+1 2 3 3 3 1 1
+3 2 1 1 8 9 1 6
+2 3 20 1
+-3 -1 2147483648 255 15 1000000000000
+6 1 0 1 0 -1
+inner [unset]
+g sees inner
+outer kept
+0 1 2 3 4 5 
+not-in-a-function
+script a
+plain b 2
+script path
+plain path 1
+126
+127
+127
+given
+[unset]
+1
+one
+two
+three
+two
+[unset]
+1
+cd
+none
+cd is a command of the shell's own
+up is a function
+with-line is DIR/with-line
+13892
+3000
+3786
+x
+deep 1
+sub 2
+five
+three-deep
+h nested
+3
+5
+1
+0
+all-done
+to-five
+err
+out
+1
+#!/bin/sh
+1
+done

@@ -1,0 +1,51 @@
+/tmp
+2
+no-newline
+a  b c  d
+3 4 5
+[unset]
+5
+before
+during
+during
+temp
+during
+127
+127
+127
+fromcolon
+12
+e1
+e2
+after-false
+0027
+three four|two|one
+root 0:0:root
+back\slash
+backslash continued
+[] 0
+1
+1
+echo
+via-command
+1
+1
+0
+0
+0
+0
+0
+0
+0
+0
+0
+5
+2
+2
+1
+3
+0
+2
+ok
+*
+traced

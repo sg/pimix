@@ -1,0 +1,68 @@
+1 two words two words $c single $a
+a1b words two 9 default set
+[none] [assigned] [assigned]
+3 one two three four
+<one>
+<two three>
+<four>
+<one>
+<two>
+<three>
+<four>
+<one two three four>
+one:two three:four
+[a]
+[b]
+[]
+[c]
+2 two three
+7 9 3 1 16 1 7 8
+i=0
+i=1
+i=2
+0
+elif
+c
+quoted
+f got 2 args: x y
+status=3
+f got 2 args: 1 2
+in
+one
+TWO
+three
+and
+or
+not
+nested inner deep back
+1
+5
+heredoc 5 6
+  indented $x
+literal $x
+tabs stripped
+2
+inner
+5
+4
+a|b c
+y z
+6
+1a
+2a
+trailingx
+*
+0
+1
+1
+0 end
+home set
+1
+exported
+eval 5
+$x \ "q" it's
+a
+b
+type ok
+tests ok
+done

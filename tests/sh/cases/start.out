@@ -1,0 +1,108 @@
+zero one two 2
+a b c
+from-stdin
+after-cat
+got hello
+p q
+3
+1
+1
+1
+or-ok
+survived
+1
+in-cond
+yes
+1
+1
+ok
+pipe-ok
+1
+2
+fine
+2
+2
+2
+2
+2
+2
+ok
+0
+1
+6
+6
+0
+6
+44
+a
+failed
+4 set
+replaced
+127
+shown
+0
+1
+1 sub
+1 cmd
+1 pipe
+1 bg
+1 2 3
+2
+it's "q" $ ` *
+it's "q" $ ` *
+line1
+line2
+multi
+line
+3 a b c  d []
+3 c  d
+1
+0
+1
+same-pid
+inner
+inner
+two
+127
+first
+redefined
+50
+a
+0
+empty
+range
+star
+lit
+unq
+0
+0
+0
+0
+chain
+1
+0
+a
+b
+c
+d
+after-comment
+not # a comment not#comment
+line1 continued
+dq continued
+0 0
+2 1
+3
+bc c ab a
+c
+c
+{a,b} {} } {
+brace
+notty
+2
+f:a b
+a b
+1
+out
+1
+3
+no-loop-ok
