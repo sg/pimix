@@ -72,8 +72,15 @@ struct process {
     uint8_t stop_reported;
     uint8_t continued;
     uint8_t sig_restore;
-    // set by a system call that must not be made again after a signal interrupts it
+    // set by a system call that is not made again once a handler has run for the signal that
+    // interrupted it
     uint8_t sys_no_restart;
+    // the system call now being made is one that a signal interrupted and no handler ran
+    // for, begun again; and whether the next one will be
+    uint8_t sys_is_restart;
+    uint8_t sys_restarted;
+    // when the sleep that was interrupted is due to end
+    uint32_t sleep_until;
     struct waitq stop_wait;
     struct ktimer alarm;
     uint32_t alarm_at;

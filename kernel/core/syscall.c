@@ -166,23 +166,32 @@ SYSCALL(nanosleep)
     if (ts->sec > 0x7fffffff / HZ - 1)
         return -EINVAL;
 
+    struct process *p = current_task->proc;
     uint32_t ticks = (uint32_t)ts->sec * HZ + ((uint32_t)ts->nsec + 1000000000 / HZ - 1) / (1000000000 / HZ);
+    uint32_t now = sched_ticks();
+
     if (!ticks)
         return 0;
-    // one more, because the tick in progress may be nearly over
-    ticks++;
+    if (p->sys_is_restart) {
+        // a sleep that was only stopped and continued ends when it was first going to
+        ticks = (int32_t)(p->sleep_until - now) > 0 ? p->sleep_until - now : 0;
+        if (!ticks)
+            return 0;
+    } else {
+        // one more, because the tick in progress may be nearly over
+        ticks++;
+        p->sleep_until = now + ticks;
+    }
 
-    uint32_t start = sched_ticks();
     uint32_t state = irq_save();
     int woken = waitq_sleep_signal(&nobody, ticks);
     irq_restore(state);
     if (woken != -EINTR)
         return 0;
 
-    // a sleep cut short is not begun again, since it would then last too long; the caller is
-    // told how much was left
-    uint32_t slept = sched_ticks() - start, rest = slept < ticks ? ticks - slept : 0;
-    current_task->proc->sys_no_restart = 1;
+    // once a handler has run the sleep is over, and the caller is told how much was left
+    uint32_t rest = (int32_t)(p->sleep_until - sched_ticks()) > 0 ? p->sleep_until - sched_ticks() : 0;
+    p->sys_no_restart = 1;
     if (left) {
         left->sec = rest / HZ;
         left->nsec = (int32_t)(rest % HZ) * (1000000000 / HZ);
@@ -698,6 +707,8 @@ void syscall_entry(uint32_t *frame)
     // what keeps the kernel's own structures consistent.
     preempt_disable();
     t->proc->sys_no_restart = 0;
+    t->proc->sys_is_restart = t->proc->sys_restarted;
+    t->proc->sys_restarted = 0;
     if (number < SYS_COUNT && table[number])
         result = table[number](a0, frame[1], frame[2], frame[3], a4, a5);
     // sigreturn() has put back the frame of the code a handler interrupted, whose r0 is not

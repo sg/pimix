@@ -319,6 +319,9 @@ static void test_children(void)
     status = status_of(pid, WCONTINUED);
     CHECK(WIFCONTINUED(status) && !WIFSTOPPED(status) && !WIFEXITED(status) && !WIFSIGNALED(status));
     CHECK(waitpid(pid, &status, WCONTINUED | WNOHANG) == 0);
+    // being stopped and continued does not end the sleep it was in
+    usleep(50000);
+    CHECK(waitpid(pid, &status, WNOHANG) == 0);
     kill(pid, SIGSTOP);
     status_of(pid, WUNTRACED);
     kill(pid, SIGKILL);

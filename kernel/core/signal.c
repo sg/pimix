@@ -345,8 +345,9 @@ void signal_deliver(uint32_t *frame, int interrupted, uint32_t a0)
 {
     struct task *t = current_task;
     struct process *p = t->proc;
-    // a call that a signal cut short is made again unless a handler that runs says not to
-    int again = interrupted && !p->sys_no_restart;
+    // a call that a signal cut short is made again, unless a handler runs that did not ask
+    // for that or the call is one that a handler always ends
+    int again = interrupted, handlers = 0;
 
     for (;;) {
         uint32_t ready = p->sig_pending & ~p->sig_blocked;
@@ -381,10 +382,11 @@ void signal_deliver(uint32_t *frame, int interrupted, uint32_t a0)
             default: process_exit(STATUS_SIGNALED(sig));
             }
         }
-        if (!(act.flags & PIMIX_SA_RESTART))
+        if (!(act.flags & PIMIX_SA_RESTART) || p->sys_no_restart)
             again = 0;
         if (act.flags & PIMIX_SA_RESETHAND)
             p->sig_action[sig].handler = PIMIX_SIG_DFL;
+        handlers++;
         if (start_handler(p, sig, &act) < 0) {
             kprintf("pid %d (%s) killed: no room on its stack to handle signal %d\n", p->pid, p->name, sig);
             process_exit(STATUS_SIGNALED(PIMIX_SIGSEGV));
@@ -396,6 +398,8 @@ void signal_deliver(uint32_t *frame, int interrupted, uint32_t a0)
         // back to the svc instruction, with its first argument as it was
         frame[0] = a0;
         frame[6] -= 2;
+        // with a handler to run first, the next call made is the handler's and not this one
+        p->sys_restarted = !handlers;
     }
 }
 
