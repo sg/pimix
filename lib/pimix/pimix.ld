@@ -5,7 +5,7 @@
 ENTRY(_start)
 
 /* the C library has versions of these for systems without a kernel, which must not be picked */
-EXTERN(sbrk getpid)
+EXTERN(sbrk getpid system remove)
 
 PHDRS
 {

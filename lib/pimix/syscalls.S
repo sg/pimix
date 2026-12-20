@@ -21,11 +21,54 @@ __sys_\name:
     .endm
 
     syscall exit, SYS_exit
+    syscall spawn, SYS_spawn
+    syscall execve, SYS_execve
     syscall waitpid, SYS_waitpid
     syscall getpid, SYS_getpid
     syscall getppid, SYS_getppid
     syscall brk, SYS_brk
     syscall sched_yield, SYS_sched_yield
     syscall nanosleep, SYS_nanosleep
+    syscall clock_gettime, SYS_clock_gettime
+    syscall clock_settime, SYS_clock_settime
+    syscall open, SYS_open
+    syscall close, SYS_close
+    syscall read, SYS_read
     syscall write, SYS_write
+    syscall lseek, SYS_lseek
+    syscall fstat, SYS_fstat
+    syscall stat, SYS_stat
+    syscall dup, SYS_dup
+    syscall dup2, SYS_dup2
+    syscall pipe, SYS_pipe
+    syscall fcntl, SYS_fcntl
+    syscall ioctl, SYS_ioctl
+    syscall getdents, SYS_getdents
+    syscall chdir, SYS_chdir
+    syscall fchdir, SYS_fchdir
+    syscall getcwd, SYS_getcwd
+    syscall mkdir, SYS_mkdir
+    syscall rmdir, SYS_rmdir
+    syscall unlink, SYS_unlink
+    syscall rename, SYS_rename
+    syscall link, SYS_link
+    syscall symlink, SYS_symlink
+    syscall readlink, SYS_readlink
+    syscall chmod, SYS_chmod
+    syscall chown, SYS_chown
+    syscall utimens, SYS_utimens
+    syscall truncate, SYS_truncate
+    syscall ftruncate, SYS_ftruncate
+    syscall access, SYS_access
+    syscall umask, SYS_umask
+    syscall mknod, SYS_mknod
+    syscall sync, SYS_sync
+    syscall pread, SYS_pread
+    syscall pwrite, SYS_pwrite
+    syscall getuid, SYS_getuid
+    syscall geteuid, SYS_geteuid
+    syscall getgid, SYS_getgid
+    syscall getegid, SYS_getegid
+    syscall setuid, SYS_setuid
+    syscall setgid, SYS_setgid
     syscall selftest, SYS_selftest

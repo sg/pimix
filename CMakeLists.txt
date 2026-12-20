@@ -127,7 +127,7 @@ add_custom_command(OUTPUT ${PIMIX_SYSROOT}/lib/libc.a
 add_custom_target(pimix_libc DEPENDS ${PIMIX_SYSROOT}/lib/libc.a)
 
 # The Pimix part of the C library, and the programs built with it.
-file(GLOB PIMIX_LIB_SOURCES CONFIGURE_DEPENDS
+file(GLOB_RECURSE PIMIX_LIB_SOURCES CONFIGURE_DEPENDS
     ${CMAKE_SOURCE_DIR}/lib/pimix/*.c ${CMAKE_SOURCE_DIR}/lib/pimix/*.S ${CMAKE_SOURCE_DIR}/lib/pimix/*.h
     ${CMAKE_SOURCE_DIR}/lib/pimix/pimix.ld ${CMAKE_SOURCE_DIR}/include/pimix/*.h)
 add_custom_command(OUTPUT ${PIMIX_SYSROOT}/lib/libpimix.a
@@ -147,7 +147,9 @@ function(pimix_program variable name)
         COMMAND ${CMAKE_COMMAND} -E env PIMIX_SYSROOT=${PIMIX_SYSROOT}
                 ${CMAKE_SOURCE_DIR}/tools/pimix-cc -Os -Wall -Wextra -o ${output}.elf ${ARGN}
         COMMAND arm-none-eabi-strip -o ${output} ${output}.elf
-        DEPENDS ${ARGN} ${PIMIX_SYSROOT}/lib/libpimix.a ${PIMIX_SYSROOT}/lib/libc.a
+        # the targets as well as their files, because a rule for a file reaches only as far as
+        # the directory it was written in, and programs are built from other directories
+        DEPENDS ${ARGN} pimix_lib pimix_libc ${PIMIX_SYSROOT}/lib/libpimix.a ${PIMIX_SYSROOT}/lib/libc.a
                 ${CMAKE_SOURCE_DIR}/tools/pimix-cc
         VERBATIM)
     set(${variable} ${output} PARENT_SCOPE)

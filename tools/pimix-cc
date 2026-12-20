@@ -19,10 +19,12 @@ if [ ! -f "$SYSROOT/lib/libpimix.a" ]; then
     exit 1
 fi
 
-# every Pimix program is position-independent, with r9 holding the address of its data
+# every Pimix program is position-independent, with r9 holding the address of its data; the
+# macro for the monotonic clock is one picolibc's headers leave to the system to define
 FLAGS="-mcpu=cortex-m33 -mthumb -mfloat-abi=softfp -mfpu=fpv5-sp-d16 -fPIE -msingle-pic-base
     -mpic-register=r9 -mno-pic-data-is-text-relative -fno-short-enums -ffunction-sections
-    -fdata-sections -isystem $SYSROOT/include"
+    -fdata-sections -D__pimix__=1 -D_POSIX_MONOTONIC_CLOCK=200112L
+    -isystem $SYSROOT/pimix-include -isystem $SYSROOT/include"
 
 link=1
 output=a.out

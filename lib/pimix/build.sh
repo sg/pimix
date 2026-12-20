@@ -15,12 +15,16 @@ SRC=lib/pimix
 
 mkdir -p "$OBJ" "$SYSROOT/lib" "$SYSROOT/include/pimix"
 cp include/pimix/*.h "$SYSROOT/include/pimix/"
+# headers that add to picolibc's own of the same name, searched before them
+rm -rf "$SYSROOT/pimix-include"
+cp -r "$SRC/include" "$SYSROOT/pimix-include"
 cp "$SRC/pimix.ld" "$SYSROOT/lib/pimix.ld"
 
 # the flags must be those tools/pimix-cc gives every program
 FLAGS="-mcpu=cortex-m33 -mthumb -mfloat-abi=softfp -mfpu=fpv5-sp-d16 -fPIE -msingle-pic-base
     -mpic-register=r9 -mno-pic-data-is-text-relative -fno-short-enums -ffunction-sections
-    -fdata-sections -Os -Wall -Wextra -Werror -isystem $SYSROOT/include"
+    -fdata-sections -D__pimix__=1 -D_POSIX_MONOTONIC_CLOCK=200112L -Os -Wall -Wextra -Werror
+    -isystem $SYSROOT/pimix-include -isystem $SYSROOT/include"
 
 objects=""
 for source in "$SRC"/*.c "$SRC"/*.S; do
