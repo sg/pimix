@@ -3,3 +3,4 @@ __pycache__/
 third_party/picolibc/
 third_party/meson/
 third_party/tinycc/
+third_party/sbase/

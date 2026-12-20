@@ -1,7 +1,7 @@
 #!/bin/sh
 # Clones the third-party sources Pimix builds from, each at a fixed release.
 #
-#   third_party/fetch.sh            what the build needs
+#   third_party/fetch.sh            what the build needs: picolibc, and sbase for the utilities
 #   third_party/fetch.sh tinycc     also the C compiler tried in trial B of PLAN.md, built to
 #                                   run on this machine; trials/pic uses it when it is there
 set -e
@@ -43,6 +43,13 @@ fetch_commit() {
     fi
     echo "$name $commit"
 }
+
+# sbase has no releases either. The patch is the little that its tools need changed to build
+# for Pimix; one that is already applied no longer applies, and is left alone.
+fetch_commit sbase https://git.suckless.org/sbase c546c3a5724c81cee9a11d816a38ccdf17472129
+if git -C sbase apply --check ../patches/sbase.patch 2>/dev/null; then
+    git -C sbase apply ../patches/sbase.patch
+fi
 
 if [ "$1" = tinycc ]; then
     fetch_commit tinycc https://github.com/matgla/tinycc.git c79fd485c2daab3c70707d5b20f49447d809d3e0
