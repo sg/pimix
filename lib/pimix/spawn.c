@@ -1,6 +1,7 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <spawn.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/wait.h>
@@ -185,5 +186,84 @@ int system(const char *command)
     }
     if (waitpid(pid, &status, 0) < 0)
         return -1;
+    return status;
+}
+
+// The commands started by popen() that have not been waited for by pclose().
+static struct piped {
+    struct piped *next;
+    FILE *stream;
+    pid_t pid;
+} *piped;
+
+FILE *popen(const char *command, const char *mode)
+{
+    char *const argv[] = { "sh", "-c", (char *)command, NULL };
+    posix_spawn_file_actions_t actions;
+    int reading = mode[0] == 'r', fds[2];
+    struct piped *p;
+
+    if ((mode[0] != 'r' && mode[0] != 'w') || (mode[1] && mode[1] != 'e')) {
+        errno = EINVAL;
+        return NULL;
+    }
+    p = malloc(sizeof *p);
+    if (!p)
+        return NULL;
+    if (pipe(fds) < 0) {
+        free(p);
+        return NULL;
+    }
+    // this end and those of earlier calls are not for the command to hold open
+    int mine = fds[reading ? 0 : 1], theirs = fds[reading ? 1 : 0];
+    fcntl(mine, F_SETFD, FD_CLOEXEC);
+
+    int err = posix_spawn_file_actions_init(&actions);
+    if (!err) {
+        err = posix_spawn_file_actions_adddup2(&actions, theirs, reading ? 1 : 0);
+        if (!err && theirs != (reading ? 1 : 0))
+            err = posix_spawn_file_actions_addclose(&actions, theirs);
+        if (!err)
+            err = posix_spawn(&p->pid, "/bin/sh", &actions, NULL, argv, environ);
+        posix_spawn_file_actions_destroy(&actions);
+    }
+    close(theirs);
+    p->stream = err ? NULL : fdopen(mine, reading ? "r" : "w");
+    if (!p->stream) {
+        if (!err) {
+            err = errno;
+            close(mine);
+            waitpid(p->pid, NULL, 0);
+        } else {
+            close(mine);
+        }
+        free(p);
+        errno = err;
+        return NULL;
+    }
+    p->next = piped;
+    piped = p;
+    return p->stream;
+}
+
+int pclose(FILE *stream)
+{
+    struct piped **at = &piped, *p;
+    int status;
+
+    while (*at && (*at)->stream != stream)
+        at = &(*at)->next;
+    p = *at;
+    if (!p) {
+        errno = ECHILD;
+        return -1;
+    }
+    *at = p->next;
+    pid_t pid = p->pid;
+    free(p);
+    fclose(stream);
+    while (waitpid(pid, &status, 0) < 0)
+        if (errno != EINTR)
+            return -1;
     return status;
 }

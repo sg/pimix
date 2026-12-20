@@ -4,8 +4,10 @@
 pimix_program(CRASH_FILE crash
     ${CMAKE_SOURCE_DIR}/tests/proc/user/crash.c ${CMAKE_SOURCE_DIR}/tests/proc/user/crash_asm.S)
 
+pimix_program(CALLS_FILE calls ${CMAKE_CURRENT_LIST_DIR}/user/calls.c)
+
 file(GLOB SH_CASES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/tests/sh/cases/*)
-set(ADDS --add bin/crash=${CRASH_FILE})
+set(ADDS --add bin/crash=${CRASH_FILE} --add bin/calls=${CALLS_FILE})
 foreach(case ${SH_CASES})
     get_filename_component(name ${case} NAME)
     list(APPEND ADDS --add test/sh/${name}=${case})
@@ -15,7 +17,8 @@ set(ARCHIVE ${CMAKE_CURRENT_BINARY_DIR}/bootfs.img)
 add_custom_command(OUTPUT ${ARCHIVE}
     COMMAND ${CMAKE_SOURCE_DIR}/tools/mkbootfs -o ${ARCHIVE} ${PIMIX_BOOTFS_DIRECTORIES} ${ADDS}
             ${PIMIX_BOOTFS_STAGE}
-    DEPENDS ${PIMIX_BOOTFS} pimix_bootfs ${CRASH_FILE} ${SH_CASES} ${CMAKE_SOURCE_DIR}/tools/mkbootfs
+    DEPENDS ${PIMIX_BOOTFS} pimix_bootfs ${CRASH_FILE} ${CALLS_FILE} ${SH_CASES}
+            ${CMAKE_SOURCE_DIR}/tools/mkbootfs
     VERBATIM)
 
 add_executable(system_test ${CMAKE_SOURCE_DIR}/kernel/main.c ${CMAKE_SOURCE_DIR}/kernel/bootfs_image.S)

@@ -33,14 +33,26 @@ class SystemTest(unittest.TestCase):
         return match.group(1)
 
     def test_pipeline_of_programs(self):
-        # the programs staged for the image, and the one this test image adds
-        programs = len(os.listdir(os.path.join(STAGE, "bin"))) + 1
+        # the programs staged for the image, and the two this test image adds
+        programs = len(os.listdir(os.path.join(STAGE, "bin"))) + 2
         self.assertEqual(self.command("ls /bin | wc -l").split(), [str(programs)])
         self.assertEqual(self.command("echo $0 $HOME $PWD $(hostname)"), "-sh /root /root pimix\n")
         self.assertEqual(self.command("uname -sm"), "Pimix rp2350\n")
         self.assertEqual(self.command("yes | head -n 2; echo $?"), "y\ny\n0\n")
         self.assertEqual(self.command("cd /tmp; pwd"), "/tmp\n")
         self.assertEqual(self.command("seq 1 2000 | sort -rn | sed -n 3p > f; cat f; rm f"), "1998\n")
+
+    def test_library_calls_that_start_a_shell(self):
+        self.assertEqual(self.command("calls"), "WRITTEN TO A COMMAND\ncalls: 0 failures\n")
+
+    def test_files_at_start(self):
+        expected = {"/": "drwxr-xr-x", "/tmp": "drwxrwxrwt", "/root": "drwx------", "/bin/sh": "-rwxr-xr-x",
+                    "/etc/rc": "-rwxr-xr-x", "/etc/passwd": "-rw-r--r--", "/bin/[": "lrwxrwxrwx"}
+        listing = self.command("ls -ld " + " ".join(f"'{path}'" for path in expected))
+        # the name is the last word of a line, or for a link the one before the arrow
+        modes = {line.split(" -> ")[0].split()[-1]: line.split()[0] for line in listing.splitlines()}
+        self.assertEqual(modes, expected, listing)
+        self.assertEqual(self.command("[ -d /dev ] && /bin/[ -c /dev/console ] && echo yes"), "yes\n")
 
     def test_shell_cases(self):
         self.command("cd /test/sh")
