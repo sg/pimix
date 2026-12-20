@@ -19,6 +19,7 @@
 #include "core/mpu.h"
 #include "core/pmem.h"
 #include "core/process.h"
+#include "core/signal.h"
 #include "core/sched.h"
 #include "drivers/uart.h"
 #include "fs/bootfs.h"
@@ -147,17 +148,22 @@ static void one_pass(void)
     static const char *const path_env[] = { "PATH=/bin", NULL };
     static const char *const files_argv[] = { "files", NULL };
     static const char *const spawn_argv[] = { "spawn", NULL };
-    pid = process_spawn("/bin/files", files_argv, path_env, NULL, 0);
+    pid = process_spawn("/bin/files", files_argv, path_env, NULL, 0, NULL);
     CHECK(pid > 0, "/bin/files did not start: %d", pid);
     status = pid > 0 ? ended(pid) : -1;
     CHECK(status == STATUS_EXITED(0), "files ended with %#x", (unsigned)status);
-    pid = process_spawn("/bin/spawn", spawn_argv, path_env, NULL, 0);
+    pid = process_spawn("/bin/spawn", spawn_argv, path_env, NULL, 0, NULL);
     CHECK(pid > 0, "/bin/spawn did not start: %d", pid);
     status = pid > 0 ? ended(pid) : -1;
     CHECK(status == STATUS_EXITED(0), "spawn ended with %#x", (unsigned)status);
-    pid = process_spawn("/bin/nothing", hello_argv, no_env, NULL, 0);
+    static const char *const signals_argv[] = { "signals", NULL };
+    pid = process_spawn("/bin/signals", signals_argv, path_env, NULL, 0, NULL);
+    CHECK(pid > 0, "/bin/signals did not start: %d", pid);
+    status = pid > 0 ? ended(pid) : -1;
+    CHECK(status == STATUS_EXITED(0), "signals ended with %#x", (unsigned)status);
+    pid = process_spawn("/bin/nothing", hello_argv, no_env, NULL, 0, NULL);
     CHECK(pid == -ENOENT, "a file that is not there was started: %d", pid);
-    pid = process_spawn("/bin/hello", many, no_env, NULL, 0);
+    pid = process_spawn("/bin/hello", many, no_env, NULL, 0, NULL);
     CHECK(pid == -E2BIG, "too many arguments were accepted for a file: %d", pid);
 }
 
@@ -229,6 +235,7 @@ int main(void)
     pmem_init(PSRAM_BASE, psram_size);
     sched_init();
     process_init();
+    signal_init();
     mpu_init();
     kthread_create("tester", tester, NULL, PRIO_KERNEL, KSTACK_SIZE);
     sched_start();

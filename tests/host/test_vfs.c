@@ -91,6 +91,11 @@ int waitq_sleep(struct waitq *q, uint32_t ticks)
     exit(1);
 }
 
+int waitq_sleep_signal(struct waitq *q, uint32_t ticks)
+{
+    return waitq_sleep(q, ticks);
+}
+
 void waitq_wake_all(struct waitq *q)
 {
     (void)q;

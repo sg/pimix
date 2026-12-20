@@ -74,7 +74,29 @@ __sys_\name:
     syscall uname, SYS_uname
     syscall sethostname, SYS_sethostname
     syscall sigaction, SYS_sigaction
+    syscall kill, SYS_kill
+    syscall sigprocmask, SYS_sigprocmask
+    syscall sigpending, SYS_sigpending
+    syscall sigsuspend, SYS_sigsuspend
+    syscall alarm, SYS_alarm
+    syscall setpgid, SYS_setpgid
+    syscall getpgid, SYS_getpgid
+    syscall setsid, SYS_setsid
+    syscall getsid, SYS_getsid
     syscall selftest, SYS_selftest
+
+// void __sigreturn(void)
+//
+// A signal handler returns here, with the stack as the kernel left it for the handler.
+    .section .text.__sigreturn, "ax", %progbits
+    .global __sigreturn
+    .type __sigreturn, %function
+    .thumb_func
+__sigreturn:
+    mov     r12, #SYS_sigreturn
+    svc     0
+    b       .
+    .size __sigreturn, . - __sigreturn
 
 // pid_t vfork(void)
 //

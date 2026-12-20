@@ -7,5 +7,6 @@
 #define TASK_KSTACK_TOP   216
 #define TASK_KSTACK_LIMIT 220
 #define TASK_USTACK_LIMIT 224
+#define TASK_SIGNAL_DUE   228
 
 #endif

@@ -1,7 +1,6 @@
 #include "core/process.h"
 
 #include <errno.h>
-#include <signal.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -12,7 +11,9 @@
 #include "core/kmem.h"
 #include "core/kprintf.h"
 #include "core/pmem.h"
+#include "core/signal.h"
 #include "core/uaccess.h"
+#include "tty/tty.h"
 
 #define PID_MAX         32767
 #define EXC_RETURN_TASK 0xfffffffdu
@@ -59,12 +60,153 @@ struct process *process_current(void)
     return current_task && current_task->proc ? current_task->proc : &process0;
 }
 
+int process_is_init(const struct process *p)
+{
+    return p == init_process;
+}
+
+void process_each(void (*fn)(struct process *p, void *arg), void *arg)
+{
+    struct list *at, *next;
+
+    for (at = all_processes.next; at != &all_processes; at = next) {
+        next = at->next;
+        struct process *p = list_entry(at, struct process, all);
+
+        if (p != &process0)
+            fn(p, arg);
+    }
+}
+
+struct session_check {
+    int id;
+    int found;
+};
+
+static void group_in_session(struct process *p, void *arg)
+{
+    struct session_check *c = arg;
+
+    // c->id is a group here, and found is set to the session of one of its members
+    if (p->pgid == c->id && p->state == PROC_ALIVE)
+        c->found = p->sid;
+}
+
+int process_group_session(int pgid)
+{
+    struct session_check c = { .id = pgid, .found = -1 };
+
+    process_each(group_in_session, &c);
+    return c.found;
+}
+
+struct terminal_gain {
+    int sid;
+    struct tty *tty;
+};
+
+static void gain_terminal(struct process *p, void *arg)
+{
+    struct terminal_gain *g = arg;
+
+    if (p->sid == g->sid)
+        p->ctty = g->tty;
+}
+
+void process_gain_terminal(struct tty *tty)
+{
+    struct process *self = process_current();
+    struct terminal_gain g = { .sid = self->sid, .tty = tty };
+
+    tty->session = self->sid;
+    tty->pgrp = self->pgid;
+    process_each(gain_terminal, &g);
+}
+
+int process_setpgid(int pid, int pgid)
+{
+    struct process *self = process_current(), *p = pid ? process_find(pid) : self;
+
+    if (pgid < 0)
+        return -EINVAL;
+    if (!p || (p != self && p->parent != self))
+        return -ESRCH;
+    // a session's leader stays in the group it leads, and nothing moves between sessions
+    if (p->sid == p->pid || p->sid != self->sid)
+        return -EPERM;
+    if (!pgid)
+        pgid = p->pid;
+    if (pgid != p->pid && process_group_session(pgid) != self->sid)
+        return -EPERM;
+    p->pgid = pgid;
+    return 0;
+}
+
+int process_getpgid(int pid)
+{
+    struct process *p = pid ? process_find(pid) : process_current();
+
+    return p ? p->pgid : -ESRCH;
+}
+
+static void group_exists(struct process *p, void *arg)
+{
+    struct session_check *c = arg;
+
+    if (p->pgid == c->id && p->state == PROC_ALIVE)
+        c->found = 1;
+}
+
+int process_setsid(void)
+{
+    struct process *self = process_current();
+    struct session_check c = { .id = self->pid, .found = 0 };
+
+    // not for a process that leads a group already, others of which would be left behind
+    if (self->pgid != self->pid)
+        process_each(group_exists, &c);
+    else
+        c.found = 1;
+    if (c.found || self->pid <= 0)
+        return -EPERM;
+    self->sid = self->pgid = self->pid;
+    self->ctty = NULL;
+    return self->sid;
+}
+
+int process_getsid(int pid)
+{
+    struct process *p = pid ? process_find(pid) : process_current();
+
+    return p ? p->sid : -ESRCH;
+}
+
+static void forget_terminal(struct process *p, void *arg)
+{
+    if (p->ctty == arg)
+        p->ctty = NULL;
+}
+
+void process_lose_terminal(struct tty *tty)
+{
+    int group = tty->pgrp;
+
+    tty->session = 0;
+    tty->pgrp = 0;
+    process_each(forget_terminal, tty);
+    // whatever was in the foreground is told that the terminal has gone
+    if (group) {
+        signal_send_group(group, PIMIX_SIGHUP);
+        signal_send_group(group, PIMIX_SIGCONT);
+    }
+}
+
 struct fs_context *fs_context(void)
 {
     return &process_current()->fs;
 }
 
-static struct process *process_find(int pid)
+struct process *process_find(int pid)
 {
     struct list *at;
 
@@ -260,14 +402,54 @@ static void process_start(void *arg)
     kfree(plan);
     // only now, so that an action can make a copy of a file that is not otherwise passed on
     fs_context_exec(fs_context());
-    preempt_enable();
     if (err < 0)
         process_exit(STATUS_EXITED(127));
+    // a signal sent before the program's first instruction is acted on before it too
+    if (current_task->signal_due)
+        signal_deliver((uint32_t *)current_task->uregs.psp, 0, 0);
+    preempt_enable();
     user_return();
 }
 
 // Makes the process that will run an image and its task, as a child of the caller.
-static int process_create(const char *name, struct image *im, struct spawn_plan *plan)
+// Whether what spawn() was asked to change in the new process, besides its files, can be done.
+static int check_attr(const struct pimix_spawn_attr *attr)
+{
+    struct process *self = process_current();
+
+    if ((attr->flags & PIMIX_SPAWN_SETPGROUP) && !(attr->flags & PIMIX_SPAWN_SETSID) && attr->pgroup) {
+        if (attr->pgroup < 0)
+            return -EINVAL;
+        if (process_group_session(attr->pgroup) != self->sid)
+            return -EPERM;
+    }
+    // only the terminal that controls the caller's session can be handed over
+    if ((attr->flags & PIMIX_SPAWN_TCSETPGRP) && (!self->ctty || tty_of_fd(attr->tty_fd) != self->ctty))
+        return -ENOTTY;
+    return 0;
+}
+
+static void apply_attr(struct process *p, const struct pimix_spawn_attr *attr)
+{
+    if (attr->flags & PIMIX_SPAWN_SETSID) {
+        p->sid = p->pgid = p->pid;
+        p->ctty = NULL;
+    } else if (attr->flags & PIMIX_SPAWN_SETPGROUP) {
+        p->pgid = attr->pgroup ? attr->pgroup : p->pid;
+    }
+    if (attr->flags & PIMIX_SPAWN_SETSIGMASK)
+        p->sig_blocked = attr->sigmask & ~SIG_FIXED;
+    if (attr->flags & PIMIX_SPAWN_SETSIGDEF) {
+        for (int sig = 1; sig < PIMIX_NSIG; sig++)
+            if (attr->sigdefault & SIG_BIT(sig))
+                p->sig_action[sig].handler = PIMIX_SIG_DFL;
+    }
+    if ((attr->flags & PIMIX_SPAWN_TCSETPGRP) && p->ctty)
+        p->ctty->pgrp = p->pgid;
+}
+
+static int process_create(const char *name, struct image *im, struct spawn_plan *plan,
+                          const struct pimix_spawn_attr *attr)
 {
     struct process *p = kzalloc(sizeof *p);
 
@@ -290,11 +472,18 @@ static int process_create(const char *name, struct image *im, struct spawn_plan 
     p->task = t;
     p->parent = process_current();
     p->pid = pid_alloc();
-    p->sig_ignored = p->parent->sig_ignored;
+    signal_inherit(p, p->parent);
+    // a new program starts with the default for every signal its parent handled
+    signal_exec(p);
+    // what the kernel itself starts has no session to be part of, and leads one
+    if (p->parent == &process0)
+        p->sid = p->pgid = p->pid;
     fs_context_copy(&p->fs, &p->parent->fs);
     list_add_tail(&p->parent->children, &p->sibling);
     list_add_tail(&all_processes, &p->all);
     int pid = p->pid;
+    if (attr)
+        apply_attr(p, attr);
     preempt_enable();
     return pid;
 }
@@ -307,7 +496,7 @@ int process_spawn_image(const char *name, const uint8_t *image, size_t size, con
 
     if (err)
         return err;
-    int pid = process_create(name, &im, NULL);
+    int pid = process_create(name, &im, NULL, NULL);
     if (pid < 0)
         image_free(&im);
     return pid;
@@ -406,13 +595,19 @@ static int image_load(const char *path, const char *const argv[], const char *co
 }
 
 int process_spawn(const char *path, const char *const argv[], const char *const envp[],
-                  const struct pimix_spawn_action *actions, unsigned count)
+                  const struct pimix_spawn_action *actions, unsigned count, const struct pimix_spawn_attr *attr)
 {
     struct spawn_plan *plan = NULL;
     struct image im;
 
     if (count > PIMIX_SPAWN_ACTIONS_MAX)
         return -EINVAL;
+    if (attr) {
+        int err = check_attr(attr);
+
+        if (err)
+            return err;
+    }
     if (count) {
         size_t paths = 0;
 
@@ -437,7 +632,7 @@ int process_spawn(const char *path, const char *const argv[], const char *const 
 
     int err = image_load(path, argv, envp, &im, 0);
     if (!err) {
-        err = process_create(base_name(path), &im, plan);
+        err = process_create(base_name(path), &im, plan, attr);
         if (err < 0)
             image_free(&im);
     }
@@ -492,7 +687,7 @@ int process_vfork(void)
     p->brk = parent->brk;
     p->parent = parent;
     p->pid = pid_alloc();
-    p->sig_ignored = parent->sig_ignored;
+    signal_inherit(p, parent);
     fs_context_copy(&p->fs, &parent->fs);
     list_add_tail(&parent->children, &p->sibling);
     list_add_tail(&all_processes, &p->all);
@@ -525,6 +720,7 @@ int process_exec(const char *path, const char *const argv[], const char *const e
     memory_release(p);
     image_install(p, t, &im);
     fs_context_exec(&p->fs);
+    signal_exec(p);
     return 0;
 }
 
@@ -552,6 +748,10 @@ void process_exit(int status)
         kpanic("init ended with status %#x", (unsigned)status);
 
     preempt_disable();
+    signal_release(p);
+    // a session's terminal goes with the process that leads it
+    if (p->ctty && p->sid == p->pid && p->ctty->session == p->sid)
+        process_lose_terminal(p->ctty);
     fs_context_release(&p->fs);
     memory_release(p);
 
@@ -571,6 +771,7 @@ void process_exit(int status)
     p->ticks = t->run_ticks;
     p->task = NULL;
     waitq_wake_all(&p->parent->child_wait);
+    signal_send(p->parent, PIMIX_SIGCHLD);
 
     // the process structure may be freed by the parent before this task is
     t->proc = NULL;
@@ -585,42 +786,60 @@ int process_wait(int pid, int *status, int options)
 
     preempt_disable();
     for (;;) {
-        struct process *zombie = NULL;
+        struct process *found = NULL;
         struct list *at;
-        int candidates = 0;
+        int candidates = 0, report = 0;
 
         for (at = self->children.next; at != &self->children; at = at->next) {
             struct process *child = list_entry(at, struct process, sibling);
 
-            if (pid > 0 && child->pid != pid)
+            // a process by its id, any at all, any of the caller's group, or any of a group
+            if (pid > 0 ? child->pid != pid : pid == 0 ? child->pgid != self->pgid : pid < -1 && child->pgid != -pid)
                 continue;
             candidates++;
             if (child->state == PROC_ZOMBIE) {
-                zombie = child;
-                break;
+                report = child->exit_status;
+            } else if (child->stopped && !child->stop_reported && (options & PIMIX_WUNTRACED)) {
+                report = STATUS_STOPPED(child->stopped);
+            } else if (child->continued && (options & PIMIX_WCONTINUED)) {
+                report = STATUS_CONTINUED;
+            } else {
+                continue;
             }
+            found = child;
+            break;
         }
-        if (zombie) {
-            result = zombie->pid;
+        if (found) {
+            result = found->pid;
             if (status)
-                *status = zombie->exit_status;
-            self->child_ticks += zombie->ticks + zombie->child_ticks;
-            list_del(&zombie->sibling);
-            list_del(&zombie->all);
-            kfree(zombie);
+                *status = report;
+            if (found->state == PROC_ZOMBIE) {
+                self->child_ticks += found->ticks + found->child_ticks;
+                list_del(&found->sibling);
+                list_del(&found->all);
+                kfree(found);
+            } else if (report == STATUS_CONTINUED) {
+                found->continued = 0;
+            } else {
+                found->stop_reported = 1;
+            }
             break;
         }
         if (!candidates) {
             result = -ECHILD;
             break;
         }
-        if (options & WNOHANG) {
+        if (options & PIMIX_WNOHANG) {
             result = 0;
             break;
         }
         uint32_t state = irq_save();
-        waitq_sleep(&self->child_wait, 0);
+        int woken = waitq_sleep_signal(&self->child_wait, 0);
         irq_restore(state);
+        if (woken == -EINTR) {
+            result = -EINTR;
+            break;
+        }
     }
     preempt_enable();
     return result;
@@ -648,16 +867,25 @@ void user_fault_entry(uint32_t *frame)
 {
     struct process *p = current_task->proc;
     const struct fault_note *f = &p->fault;
-    int sig = SIGILL;
+    int sig = PIMIX_SIGILL;
 
     (void)frame;
     if (f->exception == 4 || (f->cfsr & (1u << 20)))
-        sig = SIGSEGV;
+        sig = PIMIX_SIGSEGV;
     else if (f->exception == 5 || (f->cfsr & (1u << 24)))
-        sig = SIGBUS;
+        sig = PIMIX_SIGBUS;
     else if (f->cfsr & (1u << 25))
-        sig = SIGFPE;
+        sig = PIMIX_SIGFPE;
 
+    preempt_disable();
+    // a program that handles the signal is not reported; it gets to say what happened itself.
+    // One whose stack is what failed has nowhere to run a handler.
+    if (p->sig_action[sig].handler > PIMIX_SIG_IGN && !(p->sig_blocked & SIG_BIT(sig)) && !(f->cfsr & (1u << 20)) &&
+        user_writable((void *)current_task->uregs.psp, 32)) {
+        signal_fault(sig);
+        preempt_enable();
+        user_return();
+    }
     kprintf("pid %d (%s) killed: ", p->pid, p->name);
     fault_print_cause(f->exception, f->cfsr);
     kprintf(", pc %08lx", (unsigned long)f->pc);
@@ -666,3 +894,13 @@ void user_fault_entry(uint32_t *frame)
     kprintf("\n");
     process_exit(STATUS_SIGNALED(sig));
 }
+
+// Runs in thread mode for a program that was about to go on when a signal was waiting.
+void user_signal_entry(uint32_t *frame)
+{
+    preempt_disable();
+    signal_deliver(frame, 0, 0);
+    preempt_enable();
+    user_return();
+}
+

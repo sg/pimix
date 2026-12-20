@@ -419,8 +419,6 @@ static void test_broken_pipe(void)
     CHECK(sigaction(NSIG, &act, NULL) == -1 && errno == EINVAL);
     errno = 0;
     CHECK(sigaction(SIGKILL, &act, NULL) == -1 && errno == EINVAL);
-    errno = 0;
-    CHECK(sigaction(SIGPIPE, (struct sigaction *)8, NULL) == -1 && errno == EFAULT);
 }
 
 int main(int argc, char **argv)

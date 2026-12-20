@@ -1,14 +1,15 @@
 #include "core/syscall.h"
 
 #include <errno.h>
-#include <signal.h>
 #include <string.h>
 #include <sys/stat.h>
 
+#include "core/arch.h"
 #include "core/kprintf.h"
 #include "core/ktime.h"
 #include "core/process.h"
 #include "core/sched.h"
+#include "core/signal.h"
 #include "core/uaccess.h"
 #include "fs/vfs.h"
 #include "pimix/abi.h"
@@ -75,6 +76,7 @@ SYSCALL(exit)
 SYSCALL(spawn)
 {
     const struct pimix_spawn_action *actions = (const struct pimix_spawn_action *)a3;
+    const struct pimix_spawn_attr *attr = (const struct pimix_spawn_attr *)a5;
     int err = path_ok(a0);
 
     if (!err)
@@ -85,6 +87,8 @@ SYSCALL(spawn)
         err = -EINVAL;
     if (!err)
         err = read_ok(a3, a4 * sizeof *actions);
+    if (!err && attr)
+        err = read_ok(a5, sizeof *attr);
     for (uint32_t i = 0; !err && i < a4; i++) {
         if (actions[i].op == PIMIX_SPAWN_OPEN)
             err = path_ok((uint32_t)actions[i].path);
@@ -93,7 +97,7 @@ SYSCALL(spawn)
     }
     if (err)
         return err;
-    return process_spawn((const char *)a0, (const char *const *)a1, (const char *const *)a2, actions, a4);
+    return process_spawn((const char *)a0, (const char *const *)a1, (const char *const *)a2, actions, a4, attr);
 }
 
 SYSCALL(vfork)
@@ -114,6 +118,8 @@ SYSCALL(execve)
     if (err)
         return err;
     // the program that made the call is gone, and with it the place for a result
+    if (current_task->signal_due)
+        signal_deliver((uint32_t *)current_task->uregs.psp, 0, 0);
     preempt_enable();
     user_return();
 }
@@ -148,9 +154,11 @@ SYSCALL(sched_yield)
 
 SYSCALL(nanosleep)
 {
+    static struct waitq nobody = WAITQ_INIT(nobody);
     const struct pimix_timespec *ts = (const struct pimix_timespec *)a0;
+    struct pimix_timespec *left = (struct pimix_timespec *)a1;
 
-    if (!user_readable(ts, sizeof *ts))
+    if (!user_readable(ts, sizeof *ts) || (left && !user_writable(left, sizeof *left)))
         return -EFAULT;
     if (ts->sec < 0 || ts->nsec < 0 || ts->nsec >= 1000000000)
         return -EINVAL;
@@ -159,10 +167,27 @@ SYSCALL(nanosleep)
         return -EINVAL;
 
     uint32_t ticks = (uint32_t)ts->sec * HZ + ((uint32_t)ts->nsec + 1000000000 / HZ - 1) / (1000000000 / HZ);
+    if (!ticks)
+        return 0;
     // one more, because the tick in progress may be nearly over
-    if (ticks)
-        ksleep_ticks(ticks + 1);
-    return 0;
+    ticks++;
+
+    uint32_t start = sched_ticks();
+    uint32_t state = irq_save();
+    int woken = waitq_sleep_signal(&nobody, ticks);
+    irq_restore(state);
+    if (woken != -EINTR)
+        return 0;
+
+    // a sleep cut short is not begun again, since it would then last too long; the caller is
+    // told how much was left
+    uint32_t slept = sched_ticks() - start, rest = slept < ticks ? ticks - slept : 0;
+    current_task->proc->sys_no_restart = 1;
+    if (left) {
+        left->sec = rest / HZ;
+        left->nsec = (int32_t)(rest % HZ) * (1000000000 / HZ);
+    }
+    return -EINTR;
 }
 
 SYSCALL(clock_gettime)
@@ -232,10 +257,9 @@ SYSCALL(write)
     int err = read_ok(a1, a2);
     long done = err ? err : vfs_write((int)a0, (const void *)a1, a2);
 
-    // A program that goes on writing to a pipe after its reader has gone would never stop,
-    // so it is ended as SIGPIPE ends one, unless it has asked for the error instead.
-    if (done == -EPIPE && !(current_task->proc->sig_ignored & (1u << SIGPIPE)))
-        process_exit(STATUS_SIGNALED(SIGPIPE));
+    // by default this ends a program that goes on writing to a pipe after its reader has gone
+    if (done == -EPIPE)
+        signal_send(current_task->proc, PIMIX_SIGPIPE);
     return done;
 }
 
@@ -471,31 +495,71 @@ SYSCALL(setid)
 // ignored.
 SYSCALL(sigaction)
 {
-    struct process *p = current_task->proc;
     const struct pimix_sigaction *act = (const struct pimix_sigaction *)a1;
     struct pimix_sigaction *old = (struct pimix_sigaction *)a2;
-    uint32_t bit = 1u << (a0 & 31);
-    uint32_t was = (p->sig_ignored & bit) ? PIMIX_SIG_IGN : PIMIX_SIG_DFL;
 
-    if (a0 < 1 || a0 >= PIMIX_NSIG)
-        return -EINVAL;
     if ((act && !user_readable(act, sizeof *act)) || (old && !user_writable(old, sizeof *old)))
         return -EFAULT;
-    if (act) {
-        if (a0 == SIGKILL || a0 == SIGSTOP)
-            return -EINVAL;
-        if (act->handler != PIMIX_SIG_DFL && act->handler != PIMIX_SIG_IGN)
-            return -ENOSYS;
-        if (act->handler == PIMIX_SIG_IGN)
-            p->sig_ignored |= bit;
-        else
-            p->sig_ignored &= ~bit;
-    }
-    if (old) {
-        memset(old, 0, sizeof *old);
-        old->handler = was;
-    }
+    return signal_action((int)a0, act, old);
+}
+
+SYSCALL(sigreturn)
+{
+    return signal_return();
+}
+
+SYSCALL(kill)
+{
+    return signal_kill((int)a0, (int)a1);
+}
+
+SYSCALL(sigprocmask)
+{
+    if ((a1 && !user_readable((void *)a1, 4)) || (a2 && !user_writable((void *)a2, 4)))
+        return -EFAULT;
+    return signal_mask((int)a0, (const uint32_t *)a1, (uint32_t *)a2);
+}
+
+SYSCALL(sigpending)
+{
+    struct process *p = current_task->proc;
+
+    if (!user_writable((void *)a0, 4))
+        return -EFAULT;
+    *(uint32_t *)a0 = p->sig_pending & p->sig_blocked;
     return 0;
+}
+
+SYSCALL(sigsuspend)
+{
+    if (!user_readable((void *)a0, 4))
+        return -EFAULT;
+    return signal_suspend(*(const uint32_t *)a0);
+}
+
+SYSCALL(alarm)
+{
+    return signal_alarm(a0);
+}
+
+SYSCALL(setpgid)
+{
+    return process_setpgid((int)a0, (int)a1);
+}
+
+SYSCALL(getpgid)
+{
+    return process_getpgid((int)a0);
+}
+
+SYSCALL(setsid)
+{
+    return process_setsid();
+}
+
+SYSCALL(getsid)
+{
+    return process_getsid((int)a0);
 }
 
 static char hostname[PIMIX_HOST_NAME_MAX + 1] = "pimix";
@@ -587,6 +651,16 @@ static const syscall_fn table[SYS_COUNT] = {
     [SYS_setuid] = sys_setid,
     [SYS_setgid] = sys_setid,
     [SYS_sigaction] = sys_sigaction,
+    [SYS_sigreturn] = sys_sigreturn,
+    [SYS_kill] = sys_kill,
+    [SYS_sigprocmask] = sys_sigprocmask,
+    [SYS_sigpending] = sys_sigpending,
+    [SYS_sigsuspend] = sys_sigsuspend,
+    [SYS_alarm] = sys_alarm,
+    [SYS_setpgid] = sys_setpgid,
+    [SYS_getpgid] = sys_getpgid,
+    [SYS_setsid] = sys_setsid,
+    [SYS_getsid] = sys_getsid,
     [SYS_uname] = sys_uname,
     [SYS_sethostname] = sys_sethostname,
 #ifdef PIMIX_SELFTEST_SYSCALL
@@ -605,7 +679,7 @@ void syscall_entry(uint32_t *frame)
     if (!user_writable(frame, 8 * sizeof *frame)) {
         kprintf("pid %d (%s) killed: system call with its stack at %p\n", t->proc->pid, t->proc->name,
                 (void *)frame);
-        process_exit(STATUS_SIGNALED(SIGSEGV));
+        process_exit(STATUS_SIGNALED(PIMIX_SIGSEGV));
     }
     if (!(t->uregs.exc_return & 0x10))
         stacked += 18;
@@ -619,13 +693,21 @@ void syscall_entry(uint32_t *frame)
     }
 
     long result = -ENOSYS;
-    if (number < SYS_COUNT && table[number]) {
-        // No other task runs kernel code while this one does, except while it sleeps, which
-        // is what keeps the kernel's own structures consistent.
-        preempt_disable();
-        result = table[number](frame[0], frame[1], frame[2], frame[3], a4, a5);
-        preempt_enable();
-    }
-    frame[0] = (uint32_t)result;
+    uint32_t a0 = frame[0];
+    // No other task runs kernel code while this one does, except while it sleeps, which is
+    // what keeps the kernel's own structures consistent.
+    preempt_disable();
+    t->proc->sys_no_restart = 0;
+    if (number < SYS_COUNT && table[number])
+        result = table[number](a0, frame[1], frame[2], frame[3], a4, a5);
+    // sigreturn() has put back the frame of the code a handler interrupted, whose r0 is not
+    // this call's to set
+    if (number == SYS_sigreturn && result == 0)
+        frame = (uint32_t *)t->uregs.psp;
+    else
+        frame[0] = (uint32_t)result;
+    if (t->signal_due)
+        signal_deliver(frame, number != SYS_sigreturn && result == -EINTR, a0);
+    preempt_enable();
     user_return();
 }

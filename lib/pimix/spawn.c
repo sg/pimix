@@ -21,6 +21,10 @@ struct __posix_spawn_file_actions {
 struct __posix_spawnattr {
     short flags;
     pid_t pgroup;
+    sigset_t sigmask;
+    sigset_t sigdefault;
+    // the terminal to put the new process's group in the foreground of
+    int tty_fd;
 };
 
 int posix_spawn_file_actions_init(posix_spawn_file_actions_t *actions)
@@ -75,8 +79,6 @@ int posix_spawn_file_actions_addclose(posix_spawn_file_actions_t *actions, int f
     return add(actions, PIMIX_SPAWN_CLOSE, fd, 0, NULL, 0, 0);
 }
 
-// The attributes are kept but change nothing yet: there are no signals or process groups for
-// them to set.
 int posix_spawnattr_init(posix_spawnattr_t *attr)
 {
     *attr = calloc(1, sizeof **attr);
@@ -115,13 +117,56 @@ int posix_spawnattr_getpgroup(const posix_spawnattr_t *restrict attr, pid_t *res
 }
 
 // These return an error number and leave errno alone, unlike most of the library.
+int posix_spawnattr_setsigmask(posix_spawnattr_t *restrict attr, const sigset_t *restrict mask)
+{
+    (*attr)->sigmask = *mask;
+    return 0;
+}
+
+int posix_spawnattr_getsigmask(const posix_spawnattr_t *restrict attr, sigset_t *restrict mask)
+{
+    *mask = (*attr)->sigmask;
+    return 0;
+}
+
+int posix_spawnattr_setsigdefault(posix_spawnattr_t *restrict attr, const sigset_t *restrict set)
+{
+    (*attr)->sigdefault = *set;
+    return 0;
+}
+
+int posix_spawnattr_getsigdefault(const posix_spawnattr_t *restrict attr, sigset_t *restrict set)
+{
+    *set = (*attr)->sigdefault;
+    return 0;
+}
+
+int posix_spawnattr_tcsetpgrp_np(posix_spawnattr_t *attr, int fd)
+{
+    (*attr)->tty_fd = fd;
+    return 0;
+}
+
+int posix_spawnattr_tcgetpgrp_np(const posix_spawnattr_t *restrict attr, int *restrict fd)
+{
+    *fd = (*attr)->tty_fd;
+    return 0;
+}
+
 int posix_spawn(pid_t *restrict pid, const char *restrict path, const posix_spawn_file_actions_t *actions,
                 const posix_spawnattr_t *restrict attr, char *const argv[], char *const envp[])
 {
     const struct __posix_spawn_file_actions *a = actions ? *actions : NULL;
+    struct pimix_spawn_attr to;
 
-    (void)attr;
-    long r = __sys_spawn(path, argv, envp, a ? a->action : NULL, a ? a->count : 0);
+    if (attr && *attr) {
+        to.flags = (uint32_t)(unsigned short)(*attr)->flags;
+        to.pgroup = (*attr)->pgroup;
+        to.sigmask = (uint32_t)(*attr)->sigmask;
+        to.sigdefault = (uint32_t)(*attr)->sigdefault;
+        to.tty_fd = (*attr)->tty_fd;
+    }
+    long r = __sys_spawn(path, argv, envp, a ? a->action : NULL, a ? a->count : 0, attr && *attr ? &to : NULL);
     if (r < 0)
         return (int)-r;
     if (pid)

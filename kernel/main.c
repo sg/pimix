@@ -6,6 +6,7 @@
 #include "core/mpu.h"
 #include "core/pmem.h"
 #include "core/process.h"
+#include "core/signal.h"
 #include "core/sched.h"
 #include "drivers/uart.h"
 #include "fs/bootfs.h"
@@ -36,6 +37,8 @@ static void boot(void *arg)
     err = tty_register(console, "ttyS0");
     if (!err)
         err = tty_register(console, "console");
+    if (!err)
+        err = tty_register_controlling();
     if (err)
         kpanic("the console could not be made a device: %d", err);
 
@@ -43,7 +46,7 @@ static void boot(void *arg)
     for (int fd = 0; fd < 3; fd++)
         if (vfs_open("/dev/console", PIMIX_O_RDWR, 0) != fd)
             kpanic("the console could not be opened");
-    int pid = process_spawn("/bin/init", argv, envp, NULL, 0);
+    int pid = process_spawn("/bin/init", argv, envp, NULL, 0, NULL);
     if (pid < 0)
         kpanic("/bin/init could not be started: %d", pid);
     process_make_init(pid);
@@ -64,6 +67,7 @@ int main(void)
 
     sched_init();
     process_init();
+    signal_init();
     mpu_init();
     kthread_create("boot", boot, NULL, PRIO_KERNEL, KSTACK_SIZE);
     sched_start();

@@ -44,12 +44,40 @@ int sched_yield(void)
 
 int nanosleep(const struct timespec *req, struct timespec *rem)
 {
-    struct pimix_timespec ts = { .sec = req->tv_sec, .nsec = (int32_t)req->tv_nsec };
+    struct pimix_timespec ts = { .sec = req->tv_sec, .nsec = (int32_t)req->tv_nsec }, left = { 0 };
+    long r = __sys_nanosleep(&ts, &left);
 
-    // nothing can cut a sleep short yet, so there is never any time left over
-    if (rem)
-        rem->tv_sec = rem->tv_nsec = 0;
-    return (int)__result(__sys_nanosleep(&ts, NULL));
+    // what was left of a sleep that a signal cut short
+    if (rem) {
+        rem->tv_sec = (time_t)left.sec;
+        rem->tv_nsec = left.nsec;
+    }
+    return (int)__result(r);
+}
+
+int setpgid(pid_t pid, pid_t pgid)
+{
+    return (int)__result(__sys_setpgid(pid, pgid));
+}
+
+pid_t getpgid(pid_t pid)
+{
+    return (pid_t)__result(__sys_getpgid(pid));
+}
+
+pid_t getpgrp(void)
+{
+    return (pid_t)__sys_getpgid(0);
+}
+
+pid_t setsid(void)
+{
+    return (pid_t)__result(__sys_setsid());
+}
+
+pid_t getsid(pid_t pid)
+{
+    return (pid_t)__result(__sys_getsid(pid));
 }
 
 int usleep(useconds_t usec)

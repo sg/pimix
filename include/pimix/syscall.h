@@ -57,6 +57,15 @@
 #define SYS_pwrite        53
 
 #define SYS_sigaction     60
+#define SYS_sigreturn     61
+#define SYS_kill          62
+#define SYS_sigprocmask   63
+#define SYS_sigpending    64
+#define SYS_sigsuspend    65
+#define SYS_alarm         66
+#define SYS_setpgid       67
+#define SYS_getpgid       68
+#define SYS_setsid        69
 
 #define SYS_getuid        70
 #define SYS_geteuid       71
@@ -68,6 +77,7 @@
 #define SYS_uname         80
 #define SYS_reboot        81
 #define SYS_sethostname   82
+#define SYS_getsid        83
 
 // Returns a sum of its six arguments that shows each arrived in its place. Only kernels built
 // for testing have it.

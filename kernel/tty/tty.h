@@ -44,6 +44,10 @@ struct tty {
     // set by the stop character and cleared by the start character; the device sends nothing
     // of what programs wrote while it is set
     uint8_t stopped;
+    // the session the terminal controls and the process group in its foreground, which is
+    // sent the signals its keys make; 0 if there is none
+    int session;
+    int pgrp;
     struct waitq read_wait;
     struct waitq write_wait;
 };
@@ -62,5 +66,31 @@ void tty_output_ready(struct tty *tty);
 long tty_read(struct tty *tty, void *buf, size_t n, int nonblock);
 long tty_write(struct tty *tty, const void *buf, size_t n, int nonblock);
 int tty_ioctl(struct tty *tty, unsigned long request, void *arg);
+
+struct file;
+
+// The terminal a file is open on, or NULL if it is something else.
+struct tty *tty_of_file(const struct file *f);
+// The same for one of the calling process's descriptors.
+struct tty *tty_of_fd(int fd);
+// Makes /dev/tty, which is whichever terminal controls the process that opens it.
+int tty_register_controlling(void);
+
+// What ties terminals to sessions and process groups; tty.c calls these and job.c has them.
+//
+// Sends a signal to the terminal's foreground group; this one may be called from an
+// interrupt handler.
+void tty_job_signal(struct tty *tty, int sig);
+// Called before a process reads from a terminal, with SIGTTIN, or writes to one that stops
+// output from the background, with SIGTTOU. Returns 0 if it may go on; otherwise the process's
+// group has been sent the signal and this is the error to return.
+int tty_job_check(struct tty *tty, int sig);
+// A terminal becomes the controlling terminal of a session's leader that opens it and has
+// none, unless flags has O_NOCTTY.
+void tty_job_open(struct tty *tty, uint32_t flags);
+// The requests that are about sessions and groups; -ENOTTY for any other.
+int tty_job_ioctl(struct tty *tty, unsigned long request, void *arg);
+// The calling process's controlling terminal, or NULL.
+struct tty *tty_job_controlling(void);
 
 #endif

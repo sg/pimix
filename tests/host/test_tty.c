@@ -15,6 +15,7 @@ static char sent[4096];
 static size_t sent_len, space = sizeof sent;
 static int sleeps, wakes, timeouts_asked, starts;
 static struct tty tty;
+extern int tty_job_signals;
 // what to type when a reader goes to sleep, as an interrupt would while it waited
 static const char *typed_while_asleep;
 
@@ -36,6 +37,11 @@ int waitq_sleep(struct waitq *q, uint32_t ticks)
     }
     printf("FAIL the code under test went to sleep, which nothing here would end\n");
     exit(1);
+}
+
+int waitq_sleep_signal(struct waitq *q, uint32_t ticks)
+{
+    return waitq_sleep(q, ticks);
 }
 
 void waitq_wake_all(struct waitq *q)
@@ -206,9 +212,15 @@ static void test_lines(void)
     type("kept\nall of this\x15new\n");
     CHECK(same(get(100, 1), "kept\n") && same(get(100, 1), "new\n"));
     output();
-    // the interrupt key abandons the line being typed
-    type("rm -rf\x03ok\n");
-    CHECK(same(output(), "rm -rf^C\\r\\nok\\r\\n") && same(get(100, 1), "ok\n"));
+    // the interrupt key takes back all that was typed and not read, and asks for the signal
+    tty_job_signals = 0;
+    type("left over\nrm -rf\x03");
+    CHECK(tty_job_signals == 1 << PIMIX_SIGINT && same(output(), "^C"));
+    type("ok\n\x1c\x1a");
+    CHECK(tty_job_signals == (1 << PIMIX_SIGINT | 1 << PIMIX_SIGQUIT | 1 << PIMIX_SIGTSTP));
+    CHECK(same(output(), "^Z") && same(get(100, 1), "<error -11>"));
+    type("ok\n");
+    CHECK(same(output(), "ok\\r\\n") && same(get(100, 1), "ok\n"));
 
     // the end-of-file key ends a line without a newline, and on an empty line the file
     type("partial\x04");

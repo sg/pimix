@@ -126,6 +126,25 @@ void tty_input(struct tty *tty, uint8_t c)
         c = '\r';
     }
 
+    if (t->lflag & PIMIX_ISIG) {
+        int sig = is_cc(tty, c, PIMIX_VINTR)   ? PIMIX_SIGINT
+                  : is_cc(tty, c, PIMIX_VQUIT) ? PIMIX_SIGQUIT
+                  : is_cc(tty, c, PIMIX_VSUSP) ? PIMIX_SIGTSTP
+                                               : 0;
+
+        if (sig) {
+            // what was typed for, or written by, the program being interrupted is of no use
+            if (!(t->lflag & PIMIX_NOFLSH)) {
+                tty->head = tty->count = tty->finished = 0;
+                tty->driver->discard(tty);
+            }
+            if (t->lflag & PIMIX_ECHO)
+                echo(tty, c);
+            tty_job_signal(tty, sig);
+            goto out;
+        }
+    }
+
     if (!(t->lflag & PIMIX_ICANON)) {
         if (tty->count < TTY_INPUT_SIZE) {
             *slot(tty, tty->count++) = c;
@@ -142,15 +161,6 @@ void tty_input(struct tty *tty, uint8_t c)
     } else if (is_cc(tty, c, PIMIX_VKILL)) {
         while (erase(tty))
             ;
-    } else if ((t->lflag & PIMIX_ISIG) &&
-               (is_cc(tty, c, PIMIX_VINTR) || is_cc(tty, c, PIMIX_VQUIT) || is_cc(tty, c, PIMIX_VSUSP))) {
-        // there are no signals to send yet, so all these do is abandon the line being typed
-        if (t->lflag & PIMIX_ECHO) {
-            echo(tty, c);
-            echo(tty, '\n');
-        }
-        if (!(t->lflag & PIMIX_NOFLSH))
-            tty->count = tty->finished;
     } else if (is_cc(tty, c, PIMIX_VEOF) || c == '\n' || is_cc(tty, c, PIMIX_VEOL)) {
         // the character that ends a line is kept with it, so that the reader knows where the
         // line stops; ordinary characters always leave one place free for it
@@ -193,6 +203,11 @@ long tty_read(struct tty *tty, void *buf, size_t n, int nonblock)
 {
     uint8_t *out = buf;
     size_t got = 0;
+    int refused = tty_job_check(tty, PIMIX_SIGTTIN);
+
+    if (refused)
+        return refused;
+
     uint32_t state = irq_save();
     int canonical = (tty->termios.lflag & PIMIX_ICANON) != 0;
     // in tenths of a second: how long to wait for input that is read as it comes
@@ -213,7 +228,13 @@ long tty_read(struct tty *tty, void *buf, size_t n, int nonblock)
         }
         // with both, the time is how long to wait for the next byte once one has come
         uint32_t ticks = wait && (tty->count || !tty->termios.cc[PIMIX_VMIN]) ? wait * HZ / 10 : 0;
-        timed_out = waitq_sleep(&tty->read_wait, ticks) == -ETIMEDOUT;
+        int woken = waitq_sleep_signal(&tty->read_wait, ticks);
+
+        if (woken == -EINTR) {
+            irq_restore(state);
+            return -EINTR;
+        }
+        timed_out = woken == -ETIMEDOUT;
         canonical = (tty->termios.lflag & PIMIX_ICANON) != 0;
     }
 
@@ -245,16 +266,25 @@ long tty_write(struct tty *tty, const void *buf, size_t n, int nonblock)
 {
     const uint8_t *in = buf;
     size_t done = 0;
-    uint32_t state = irq_save();
+    int err = (tty->termios.lflag & PIMIX_TOSTOP) ? tty_job_check(tty, PIMIX_SIGTTOU) : 0;
 
+    if (err)
+        return err;
+
+    uint32_t state = irq_save();
     while (done < n) {
         int newline = in[done] == '\n' && (tty->termios.oflag & PIMIX_OPOST) && (tty->termios.oflag & PIMIX_ONLCR);
 
         if (tty->driver->room(tty) < (newline ? 2u : 1u)) {
             tty->driver->start(tty);
-            if (nonblock)
+            if (nonblock) {
+                err = -EAGAIN;
                 break;
-            waitq_sleep(&tty->write_wait, 0);
+            }
+            if (waitq_sleep_signal(&tty->write_wait, 0) == -EINTR) {
+                err = -EINTR;
+                break;
+            }
             continue;
         }
         if (newline)
@@ -263,7 +293,8 @@ long tty_write(struct tty *tty, const void *buf, size_t n, int nonblock)
     }
     tty->driver->start(tty);
     irq_restore(state);
-    return done || !n ? (long)done : -EAGAIN;
+    // what was written before the wait is reported, and the caller writes the rest again
+    return done || !n ? (long)done : err;
 }
 
 static void drain(struct tty *tty)
@@ -351,8 +382,14 @@ int tty_ioctl(struct tty *tty, unsigned long request, void *arg)
         return 0;
     }
     default:
-        return -ENOTTY;
+        return tty_job_ioctl(tty, request, arg);
     }
+}
+
+static int file_open(struct file *f)
+{
+    tty_job_open(f->data, f->flags);
+    return 0;
 }
 
 static long file_read(struct file *f, void *buf, size_t n)
@@ -371,6 +408,7 @@ static int file_ioctl(struct file *f, unsigned long request, void *arg)
 }
 
 static const struct file_ops tty_file_ops = {
+    .open = file_open,
     .read = file_read,
     .write = file_write,
     .ioctl = file_ioctl,
@@ -379,4 +417,30 @@ static const struct file_ops tty_file_ops = {
 int tty_register(struct tty *tty, const char *name)
 {
     return dev_register(name, &tty_file_ops, 0620, tty);
+}
+
+struct tty *tty_of_file(const struct file *f)
+{
+    return f && f->ops == &tty_file_ops ? f->data : NULL;
+}
+
+// /dev/tty becomes, in the file that opened it, the terminal it stands for.
+static int controlling_open(struct file *f)
+{
+    struct tty *tty = tty_job_controlling();
+
+    if (!tty)
+        return -ENXIO;
+    f->ops = &tty_file_ops;
+    f->data = tty;
+    return 0;
+}
+
+static const struct file_ops controlling_ops = {
+    .open = controlling_open,
+};
+
+int tty_register_controlling(void)
+{
+    return dev_register("tty", &controlling_ops, 0666, NULL);
 }

@@ -1,7 +1,7 @@
 # The firmware that tests processes and system calls: a kernel task starts the programs
 # under user/, which are carried in the image, and checks how each one ends.
 
-set(TEST_PROGRAMS hello args regs heap crash files spawn show)
+set(TEST_PROGRAMS hello args regs heap crash files spawn show signals)
 set(TEST_PROGRAM_FILES)
 set(TEST_ARCHIVE_ADDS)
 foreach(name ${TEST_PROGRAMS})

@@ -28,6 +28,7 @@ _Static_assert(offsetof(struct task, uregs) == TASK_UREGS && offsetof(struct ure
                offsetof(struct task, kstack_top) == TASK_KSTACK_TOP &&
                offsetof(struct task, kstack_limit) == TASK_KSTACK_LIMIT &&
                offsetof(struct task, ustack_limit) == TASK_USTACK_LIMIT, "user_entry.S depends on this layout");
+_Static_assert(offsetof(struct task, signal_due) == TASK_SIGNAL_DUE, "switch.S depends on this layout");
 
 void sched_enter_idle(void *stack_top, void *stack_limit, void (*loop)(void)) __attribute__((noreturn));
 
@@ -338,6 +339,31 @@ static int sleep_on(struct waitq *q, uint32_t ticks, int first)
 int waitq_sleep(struct waitq *q, uint32_t ticks)
 {
     return sleep_on(q, ticks, 0);
+}
+
+int waitq_sleep_signal(struct waitq *q, uint32_t ticks)
+{
+    struct task *t = current_task;
+
+    if (t->signal_due)
+        return -EINTR;
+    t->interruptible = 1;
+    t->interrupted = 0;
+    int result = sleep_on(q, ticks, 0);
+    t->interruptible = 0;
+    return t->interrupted ? -EINTR : result;
+}
+
+void task_signal(struct task *t)
+{
+    uint32_t state = irq_save();
+
+    t->signal_due = 1;
+    if (t->state == TASK_SLEEPING && t->interruptible) {
+        t->interrupted = 1;
+        make_ready(t);
+    }
+    irq_restore(state);
 }
 
 void waitq_wake_one(struct waitq *q)

@@ -6,6 +6,7 @@
 
 #include "core/list.h"
 #include "core/sched.h"
+#include "core/timer.h"
 #include "fs/vfs.h"
 #include "pimix/abi.h"
 
@@ -20,6 +21,8 @@
 // How a process ended, as waitpid() reports it.
 #define STATUS_EXITED(code)   (((code) & 0xff) << 8)
 #define STATUS_SIGNALED(sig)  ((sig) & 0x7f)
+#define STATUS_STOPPED(sig)   ((((sig) & 0xff) << 8) | 0x7f)
+#define STATUS_CONTINUED      0xffff
 
 enum proc_state { PROC_ALIVE, PROC_ZOMBIE };
 
@@ -54,9 +57,26 @@ struct process {
     // whose memory it is running in and who sleeps until it has stopped doing so
     struct process *lender;
     struct fs_context fs;
-    // the signals the process has asked to have ignored, a bit for each; the processes it
-    // starts begin with the same
-    uint32_t sig_ignored;
+    // its process group and session, and the terminal that sends them signals
+    int pgid;
+    int sid;
+    struct tty *ctty;
+    // signals that have arrived and not been acted on, and those held back for now
+    uint32_t sig_pending;
+    uint32_t sig_blocked;
+    // the mask sigsuspend() replaced, to be put back when sig_restore is set
+    uint32_t sig_saved;
+    struct pimix_sigaction sig_action[PIMIX_NSIG];
+    // the signal that stopped the process, or 0, and what waitpid() has yet to tell the parent
+    uint8_t stopped;
+    uint8_t stop_reported;
+    uint8_t continued;
+    uint8_t sig_restore;
+    // set by a system call that must not be made again after a signal interrupts it
+    uint8_t sys_no_restart;
+    struct waitq stop_wait;
+    struct ktimer alarm;
+    uint32_t alarm_at;
     // ticks run by the children that have been waited for, and their children
     uint32_t child_ticks;
     // ticks run by the process itself, known here once it has ended
@@ -67,7 +87,26 @@ struct process {
     char name[PROC_NAME_MAX];
 };
 
+struct tty;
+
 void process_init(void);
+// The process with this id, or NULL.
+struct process *process_find(int pid);
+int process_is_init(const struct process *p);
+// Calls fn for every process, including those that have ended and not been waited for.
+void process_each(void (*fn)(struct process *p, void *arg), void *arg);
+// What setpgid(), getpgid(), setsid() and getsid() do; pid 0 is the caller.
+int process_setpgid(int pid, int pgid);
+int process_getpgid(int pid);
+int process_setsid(void);
+int process_getsid(int pid);
+// The session that the processes of a group belong to, or -1 if the group has none.
+int process_group_session(int pgid);
+// Makes a terminal the controlling terminal of the calling process's session, with the
+// caller's group in its foreground.
+void process_gain_terminal(struct tty *tty);
+// Takes a terminal away from the session it controls, as when the session's leader ends.
+void process_lose_terminal(struct tty *tty);
 // The calling task's process, which for a task of the kernel's own is process 0.
 struct process *process_current(void);
 
@@ -80,7 +119,7 @@ int process_spawn_image(const char *name, const uint8_t *image, size_t size, con
 // caller's open files and directory, changed by the actions; returns its process id or a
 // negative errno value. An action that fails ends the new process with status 127.
 int process_spawn(const char *path, const char *const argv[], const char *const envp[],
-                  const struct pimix_spawn_action *actions, unsigned count);
+                  const struct pimix_spawn_action *actions, unsigned count, const struct pimix_spawn_attr *attr);
 // Makes a child that runs in the caller's memory, as vfork() does, and returns its process id
 // once the child has run another program or ended. The child starts as if returning from
 // the same system call with 0.

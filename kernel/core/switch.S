@@ -1,6 +1,8 @@
 // The context switch, which runs as PendSV at the lowest priority of any exception so that it
 // only ever returns to a task.
 
+#include "core/task_offsets.h"
+
     .syntax unified
     .cpu cortex-m33
     .fpu fpv5-sp-d16
@@ -47,10 +49,25 @@ isr_pendsv:
     bic     r2, r2, #1
     orr     r2, r2, r3
     msr     control, r2
+    // A task about to go on with its program goes into the kernel instead if a signal is
+    // waiting for its process, as it would for a system call.
+    cbz     r3, 1f
+    ldr     r0, =current_task
+    ldr     r0, [r0]
+    ldr     r1, [r0, #TASK_SIGNAL_DUE]
+    cbz     r1, 1f
+    ldr     r12, =user_signal_entry
+    cpsie   i
+    b       user_enter_kernel
+1:
     cpsie   i
     bx      lr
     .size isr_pendsv, . - isr_pendsv
     .ltorg
+
+    // firmware built without the process layer never has a program to signal
+    .weak user_signal_entry
+    .weak user_enter_kernel
 
 // void sched_enter_idle(void *stack_top, void *stack_limit, void (*loop)(void))
 //

@@ -93,17 +93,57 @@ struct pimix_dirent {
 #define PIMIX_OPEN_MAX      32
 #define PIMIX_ARG_MAX       32768
 
-// What a process has happen when a signal arrives. So far a signal can only end the process
-// or be ignored, and the one signal there is comes from writing to a pipe that nothing reads.
-#define PIMIX_NSIG    32
+// Signals. A set of them is a word with bit n for signal n.
+#define PIMIX_NSIG      32
+#define PIMIX_SIGHUP    1
+#define PIMIX_SIGINT    2
+#define PIMIX_SIGQUIT   3
+#define PIMIX_SIGILL    4
+#define PIMIX_SIGABRT   6
+#define PIMIX_SIGFPE    8
+#define PIMIX_SIGKILL   9
+#define PIMIX_SIGBUS    10
+#define PIMIX_SIGSEGV   11
+#define PIMIX_SIGPIPE   13
+#define PIMIX_SIGALRM   14
+#define PIMIX_SIGTERM   15
+#define PIMIX_SIGURG    16
+#define PIMIX_SIGSTOP   17
+#define PIMIX_SIGTSTP   18
+#define PIMIX_SIGCONT   19
+#define PIMIX_SIGCHLD   20
+#define PIMIX_SIGTTIN   21
+#define PIMIX_SIGTTOU   22
+#define PIMIX_SIGWINCH  28
+
+// What a process has happen when a signal arrives: handler is one of these or the address of a
+// function, which is called with the signal's number and returns to restorer, code in the C
+// library that makes the sigreturn system call.
 #define PIMIX_SIG_DFL 0
 #define PIMIX_SIG_IGN 1
+
+#define PIMIX_SA_NOCLDSTOP 0x01
+#define PIMIX_SA_RESETHAND 0x04
+#define PIMIX_SA_RESTART   0x08
+#define PIMIX_SA_SIGINFO   0x10
+#define PIMIX_SA_NODEFER   0x40
 
 struct pimix_sigaction {
     uint32_t handler;
     uint32_t mask;
     uint32_t flags;
+    uint32_t restorer;
 };
+
+// how sigprocmask() changes the set of blocked signals
+#define PIMIX_SIG_SETMASK 0
+#define PIMIX_SIG_BLOCK   1
+#define PIMIX_SIG_UNBLOCK 2
+
+// options for waitpid(), and how it reports a child that has stopped or been continued
+#define PIMIX_WNOHANG    1
+#define PIMIX_WUNTRACED  2
+#define PIMIX_WCONTINUED 4
 
 // What times() reports, in ticks of which there are this many a second: the time the
 // process has run, and that of its children that have ended and been waited for.
@@ -171,6 +211,7 @@ struct pimix_winsize {
 #define PIMIX_IEXTEN 0x0020
 #define PIMIX_ISIG   0x0040
 #define PIMIX_NOFLSH 0x0080
+#define PIMIX_TOSTOP 0x0100
 
 // The requests ioctl() takes on a terminal. TCSETS changes the settings at once; the two
 // after it first wait for output to be sent, and the second also throws away unread input.
@@ -186,6 +227,13 @@ struct pimix_winsize {
 #define PIMIX_TCDRAIN    0x5415
 // stores the number of bytes that can be read at once in an int
 #define PIMIX_FIONREAD   0x5416
+// the terminal's foreground process group, as a pid_t
+#define PIMIX_TIOCGPGRP  0x5417
+#define PIMIX_TIOCSPGRP  0x5418
+// makes the terminal the controlling terminal of the caller, which must lead a session
+#define PIMIX_TIOCSCTTY  0x5419
+#define PIMIX_TIOCNOTTY  0x541a
+#define PIMIX_TIOCGSID   0x541b
 
 // What spawn() does to the new process's open files before the program starts, in order.
 #define PIMIX_SPAWN_CLOSE 1
@@ -204,5 +252,25 @@ struct pimix_spawn_action {
 };
 
 #define PIMIX_SPAWN_ACTIONS_MAX 16
+
+// What else spawn() changes in the new process, according to flags. The first three have the
+// values of POSIX_SPAWN_SETPGROUP, POSIX_SPAWN_SETSIGDEF and POSIX_SPAWN_SETSIGMASK.
+#define PIMIX_SPAWN_SETPGROUP 0x02
+#define PIMIX_SPAWN_SETSIGDEF 0x10
+#define PIMIX_SPAWN_SETSIGMASK 0x20
+// the new process starts a session of its own
+#define PIMIX_SPAWN_SETSID    0x80
+// the new process's group becomes the foreground group of the terminal open as tty_fd in the
+// caller, before the new program runs
+#define PIMIX_SPAWN_TCSETPGRP 0x100
+
+struct pimix_spawn_attr {
+    uint32_t flags;
+    // the group to join, or 0 for a new group of its own
+    int32_t pgroup;
+    uint32_t sigmask;
+    uint32_t sigdefault;
+    int32_t tty_fd;
+};
 
 #endif

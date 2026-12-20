@@ -13,7 +13,7 @@
 // the current directory.
 void __sys_exit(int code) __attribute__((noreturn));
 long __sys_spawn(const char *path, char *const argv[], char *const envp[], const struct pimix_spawn_action *actions,
-                 unsigned count);
+                 unsigned count, const struct pimix_spawn_attr *attr);
 long __sys_execve(const char *path, char *const argv[], char *const envp[]);
 long __sys_waitpid(int pid, int *status, int options);
 long __sys_getpid(void);
@@ -65,7 +65,16 @@ long __sys_setuid(unsigned uid);
 long __sys_setgid(unsigned gid);
 long __sys_uname(struct pimix_utsname *name);
 long __sys_sethostname(const char *name, size_t len);
-long __sys_sigaction(int sig, const void *act, void *old);
+long __sys_sigaction(int sig, const struct pimix_sigaction *act, struct pimix_sigaction *old);
+long __sys_kill(int pid, int sig);
+long __sys_sigprocmask(int how, const void *set, void *old);
+long __sys_sigpending(void *set);
+long __sys_sigsuspend(const void *mask);
+long __sys_alarm(unsigned seconds);
+long __sys_setpgid(int pid, int pgid);
+long __sys_getpgid(int pid);
+long __sys_setsid(void);
+long __sys_getsid(int pid);
 long __sys_selftest(long a, long b, long c, long d, long e, long f);
 
 // Turns a system call's result into what C callers expect: -1 with errno set on failure.

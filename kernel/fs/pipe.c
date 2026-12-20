@@ -22,14 +22,16 @@ struct pipe {
 
 static const struct file_ops read_ops, write_ops;
 
-// Sleeps until the other end does something. The kernel is not preempted by other tasks, so
-// nothing can change between the caller's test and the sleep.
-static void wait_on(struct waitq *q)
+// Sleeps until the other end does something; returns -EINTR if a signal for the caller came
+// first. The kernel is not preempted by other tasks, so nothing can change between the
+// caller's test and the sleep.
+static int wait_on(struct waitq *q)
 {
     uint32_t state = irq_save();
+    int woken = waitq_sleep_signal(q, 0);
 
-    waitq_sleep(q, 0);
     irq_restore(state);
+    return woken;
 }
 
 static long pipe_read(struct file *f, void *buf, size_t n)
@@ -45,7 +47,8 @@ static long pipe_read(struct file *f, void *buf, size_t n)
             return 0;
         if (f->flags & PIMIX_O_NONBLOCK)
             return -EAGAIN;
-        wait_on(&p->read_wait);
+        if (wait_on(&p->read_wait) == -EINTR)
+            return -EINTR;
     }
 
     size_t got = n < p->used ? n : p->used;
@@ -74,7 +77,8 @@ static long pipe_write(struct file *f, const void *buf, size_t n)
         if (PIPE_SIZE - p->used < need) {
             if (f->flags & PIMIX_O_NONBLOCK)
                 return done ? (long)done : -EAGAIN;
-            wait_on(&p->write_wait);
+            if (wait_on(&p->write_wait) == -EINTR)
+                return done ? (long)done : -EINTR;
             continue;
         }
 

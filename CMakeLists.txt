@@ -52,6 +52,7 @@ set(PIMIX_PROCESS_SOURCES
     ${CMAKE_SOURCE_DIR}/kernel/core/ktime.c
     ${CMAKE_SOURCE_DIR}/kernel/core/mpu.c
     ${CMAKE_SOURCE_DIR}/kernel/core/process.c
+    ${CMAKE_SOURCE_DIR}/kernel/core/signal.c
     ${CMAKE_SOURCE_DIR}/kernel/core/syscall.c
     ${CMAKE_SOURCE_DIR}/kernel/core/uaccess.c
     ${CMAKE_SOURCE_DIR}/kernel/core/user_entry.S
@@ -61,6 +62,7 @@ set(PIMIX_PROCESS_SOURCES
     ${CMAKE_SOURCE_DIR}/kernel/fs/pipe.c
     ${CMAKE_SOURCE_DIR}/kernel/fs/tmpfs.c
     ${CMAKE_SOURCE_DIR}/kernel/fs/vfs.c
+    ${CMAKE_SOURCE_DIR}/kernel/tty/job.c
     ${CMAKE_SOURCE_DIR}/kernel/tty/tty.c
 )
 

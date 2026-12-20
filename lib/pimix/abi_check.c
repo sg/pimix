@@ -5,9 +5,11 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <signal.h>
+#include <spawn.h>
 #include <stddef.h>
 #include <sys/stat.h>
 #include <sys/utsname.h>
+#include <sys/wait.h>
 #include <sys/ioctl.h>
 #include <termios.h>
 #include <time.h>
@@ -62,10 +64,43 @@ _Static_assert(sizeof(struct pimix_utsname) == sizeof(struct utsname), "struct u
 SAME(NSIG);
 _Static_assert(SIG_DFL == (_sig_func_ptr)PIMIX_SIG_DFL && SIG_IGN == (_sig_func_ptr)PIMIX_SIG_IGN,
                "SIG_DFL or SIG_IGN differs from the kernel's");
-_Static_assert(sizeof(struct pimix_sigaction) == sizeof(struct sigaction) &&
-                   offsetof(struct pimix_sigaction, mask) == offsetof(struct sigaction, sa_mask) &&
-                   offsetof(struct pimix_sigaction, flags) == offsetof(struct sigaction, sa_flags),
-               "struct sigaction differs from the kernel's");
+SAME(SA_NOCLDSTOP);
+SAME(SA_RESETHAND);
+SAME(SA_RESTART);
+SAME(SA_SIGINFO);
+SAME(SA_NODEFER);
+SAME(SIG_SETMASK);
+SAME(SIG_BLOCK);
+SAME(SIG_UNBLOCK);
+SAME(SIGHUP);
+SAME(SIGINT);
+SAME(SIGQUIT);
+SAME(SIGILL);
+SAME(SIGABRT);
+SAME(SIGFPE);
+SAME(SIGKILL);
+SAME(SIGBUS);
+SAME(SIGSEGV);
+SAME(SIGPIPE);
+SAME(SIGALRM);
+SAME(SIGTERM);
+SAME(SIGURG);
+SAME(SIGSTOP);
+SAME(SIGTSTP);
+SAME(SIGCONT);
+SAME(SIGCHLD);
+SAME(SIGTTIN);
+SAME(SIGTTOU);
+SAME(SIGWINCH);
+SAME(WNOHANG);
+SAME(WUNTRACED);
+SAME(WCONTINUED);
+SAME(TOSTOP);
+_Static_assert(POSIX_SPAWN_SETPGROUP == PIMIX_SPAWN_SETPGROUP && POSIX_SPAWN_SETSIGDEF == PIMIX_SPAWN_SETSIGDEF &&
+                   POSIX_SPAWN_SETSIGMASK == PIMIX_SPAWN_SETSIGMASK && POSIX_SPAWN_SETSID == PIMIX_SPAWN_SETSID &&
+                   POSIX_SPAWN_TCSETPGROUP == PIMIX_SPAWN_TCSETPGRP,
+               "the spawn flags differ from the kernel's");
+_Static_assert(WIFSTOPPED(0x127f) && WSTOPSIG(0x127f) == 0x12, "a stopped child is reported as the kernel reports it");
 
 SAME(NCCS);
 SAME(VEOF);

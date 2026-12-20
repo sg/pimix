@@ -83,3 +83,24 @@ int isatty(int fd)
 
     return tcgetattr(fd, &t) == 0;
 }
+
+pid_t tcgetpgrp(int fd)
+{
+    int32_t group = 0;
+
+    return __result(__sys_ioctl(fd, PIMIX_TIOCGPGRP, &group)) < 0 ? -1 : (pid_t)group;
+}
+
+int tcsetpgrp(int fd, pid_t group)
+{
+    int32_t value = group;
+
+    return (int)__result(__sys_ioctl(fd, PIMIX_TIOCSPGRP, &value));
+}
+
+pid_t tcgetsid(int fd)
+{
+    int32_t session = 0;
+
+    return __result(__sys_ioctl(fd, PIMIX_TIOCGSID, &session)) < 0 ? -1 : (pid_t)session;
+}

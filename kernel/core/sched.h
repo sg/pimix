@@ -58,6 +58,9 @@ struct task {
     uint32_t kstack_limit;
     // the lowest address the program's stack may reach
     uint32_t ustack_limit;
+    // set when the task's process has a signal to act on, which it does on its way back to
+    // its program
+    uint32_t signal_due;
     // NULL for a task that only ever runs kernel code
     struct process *proc;
     // on a run queue, a wait queue or the list of dead tasks, according to state
@@ -80,6 +83,9 @@ struct task {
     uint8_t timed_out;
     uint8_t need_resched;
     uint8_t yielding;
+    // asleep where a signal may wake it, and whether one did
+    uint8_t interruptible;
+    uint8_t interrupted;
 };
 
 // A lock that a task may hold across a sleep, not for interrupt handlers, and not to be locked
@@ -117,6 +123,12 @@ uint32_t sched_switches(void);
 //         waitq_sleep(&q, 0);
 //     irq_restore(state);
 int waitq_sleep(struct waitq *q, uint32_t ticks);
+// The same for a sleep that a signal to the task's process ends, with -EINTR; that is also
+// returned at once, without sleeping, if a signal is already waiting.
+int waitq_sleep_signal(struct waitq *q, uint32_t ticks);
+// Tells a task that its process has a signal to act on, and wakes it from a sleep that
+// signals end.
+void task_signal(struct task *t);
 // These may be called from interrupt handlers.
 void waitq_wake_one(struct waitq *q);
 void waitq_wake_all(struct waitq *q);
