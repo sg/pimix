@@ -14,7 +14,7 @@ static unsigned out_head, out_count;
 
 static int next(void)
 {
-    if (!out_count)
+    if (!out_count || console_tty.stopped)
         return -1;
 
     int c = out[out_head];

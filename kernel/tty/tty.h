@@ -41,6 +41,9 @@ struct tty {
     uint16_t count;
     // how many of them are in finished lines, which is what a read of whole lines may take
     uint16_t finished;
+    // set by the stop character and cleared by the start character; the device sends nothing
+    // of what programs wrote while it is set
+    uint8_t stopped;
     struct waitq read_wait;
     struct waitq write_wait;
 };

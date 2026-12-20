@@ -106,6 +106,17 @@ void tty_input(struct tty *tty, uint8_t c)
 
     if (t->iflag & PIMIX_ISTRIP)
         c &= 0x7f;
+    if (t->iflag & PIMIX_IXON) {
+        if (is_cc(tty, c, PIMIX_VSTOP)) {
+            tty->stopped = 1;
+            goto out;
+        }
+        if (is_cc(tty, c, PIMIX_VSTART)) {
+            tty->stopped = 0;
+            tty->driver->start(tty);
+            goto out;
+        }
+    }
     if (c == '\r') {
         if (t->iflag & PIMIX_IGNCR)
             goto out;
@@ -296,6 +307,12 @@ int tty_ioctl(struct tty *tty, unsigned long request, void *arg)
         if (request == PIMIX_TCSETSF)
             tty->head = tty->count = tty->finished = 0;
         memcpy(&tty->termios, arg, sizeof tty->termios);
+        // output held by a stop character would otherwise wait for a start that is now
+        // an ordinary character
+        if (tty->stopped && !(tty->termios.iflag & PIMIX_IXON)) {
+            tty->stopped = 0;
+            tty->driver->start(tty);
+        }
         // a line that was being typed can be read at once if lines are no longer waited for
         waitq_wake_all(&tty->read_wait);
         irq_restore(state);

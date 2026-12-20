@@ -13,7 +13,7 @@
 
 static char sent[4096];
 static size_t sent_len, space = sizeof sent;
-static int sleeps, wakes, timeouts_asked;
+static int sleeps, wakes, timeouts_asked, starts;
 static struct tty tty;
 // what to type when a reader goes to sleep, as an interrupt would while it waited
 static const char *typed_while_asleep;
@@ -86,6 +86,7 @@ static void put(struct tty *t, uint8_t c)
 static void start(struct tty *t)
 {
     (void)t;
+    starts++;
 }
 
 static int busy(struct tty *t)
@@ -383,6 +384,31 @@ static void test_output(void)
     space = sizeof sent;
     type("\x7f");
     output();
+
+    // the stop character holds output, which is the device's to obey, until the start
+    // character; neither is passed on as input, and typing is still taken in between
+    starts = 0;
+    type("\x13");
+    CHECK(tty.stopped && starts == 0);
+    type("ls\n");
+    CHECK(tty.stopped && same(get(100, 1), "ls\n"));
+    type("\x11");
+    CHECK(!tty.stopped && starts > 0 && same(get(100, 1), "<error -11>"));
+    type("\x11");
+    CHECK(!tty.stopped && same(get(100, 1), "<error -11>"));
+    output();
+    // a program that turns this off gets both characters as input, and held output is let go
+    CHECK(tty_ioctl(&tty, PIMIX_TCGETS, &t) == 0);
+    type("\x13");
+    t.iflag &= ~PIMIX_IXON;
+    t.lflag &= ~(PIMIX_ICANON | PIMIX_ECHO);
+    starts = 0;
+    CHECK(tty.stopped && tty_ioctl(&tty, PIMIX_TCSETS, &t) == 0 && !tty.stopped && starts == 1);
+    type("\x13\x11");
+    CHECK(!tty.stopped && same(get(100, 1), "\x13\x11"));
+    t.iflag |= PIMIX_IXON;
+    t.lflag |= PIMIX_ICANON | PIMIX_ECHO;
+    CHECK(tty_ioctl(&tty, PIMIX_TCSETS, &t) == 0);
 
     // with output processing off, bytes go out as they are
     CHECK(tty_ioctl(&tty, PIMIX_TCGETS, &t) == 0);
