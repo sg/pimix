@@ -63,12 +63,12 @@ int main(int argc, char *argv[])
         font.width = file[4];
         font.height = file[5];
         font.rows = file + HEADER;
-        if (size < HEADER || !font.count) {
+        if (size < HEADER || (file[0] | file[1] << 8) != size || (size_t)size != HEADER + font.count * file[6]) {
             fprintf(stderr, "setfont: %s is not a font\n", argv[1]);
             return 1;
         }
         // a glyph wider than a byte has rows of two, which the screen has no use for
-        if (file[6] != font.height || (size_t)size < HEADER + font.count * font.height) {
+        if (file[6] != font.height) {
             fprintf(stderr, "setfont: %s: only fonts up to 8 pixels wide can be used\n", argv[1]);
             return 1;
         }

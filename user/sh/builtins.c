@@ -19,6 +19,9 @@ static int output(struct buf *b)
     int err = b->len ? write_all(1, b->s, b->len) : 0;
 
     buf_free(b);
+    // a pipe whose reader has gone is how a pipeline ends early, and is not worth a message
+    if (err && errno != EPIPE)
+        warn("write error: %s", strerror(errno));
     return err ? 1 : 0;
 }
 
