@@ -23,7 +23,6 @@
 #include "fs/dev.h"
 #include "fs/tmpfs.h"
 #include "fs/vfs.h"
-#include "hardware/psram.h"
 #include "hardware/uart.h"
 
 #define PROGRAM(name) extern const uint8_t program_##name##_start[], program_##name##_end[]
@@ -199,12 +198,13 @@ static void tester(void *arg)
 
 int main(void)
 {
+    memmap_init();
     uart_console_init();
     fault_init();
     banner_print("process test ");
 
     kmem_init();
-    pmem_init(PSRAM_BASE, psram_get_size());
+    pmem_init(PSRAM_BASE, psram_size);
     sched_init();
     process_init();
     mpu_init();

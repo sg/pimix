@@ -37,6 +37,7 @@ set(PIMIX_KERNEL_SOURCES
     ${CMAKE_SOURCE_DIR}/kernel/core/heap.c
     ${CMAKE_SOURCE_DIR}/kernel/core/irq.c
     ${CMAKE_SOURCE_DIR}/kernel/core/kmem.c
+    ${CMAKE_SOURCE_DIR}/kernel/core/memmap.c
     ${CMAKE_SOURCE_DIR}/kernel/core/kprintf.c
     ${CMAKE_SOURCE_DIR}/kernel/core/pmem.c
     ${CMAKE_SOURCE_DIR}/kernel/core/sched.c

@@ -4,8 +4,7 @@
 #include <stdint.h>
 
 #include "core/memmap.h"
-#include "hardware/psram.h"
-#include "pico/platform.h"
+#include "pico.h"
 
 static int inside(uintptr_t addr, size_t n, uintptr_t start, size_t size)
 {
@@ -14,7 +13,7 @@ static int inside(uintptr_t addr, size_t n, uintptr_t start, size_t size)
 
 int user_writable(const void *p, size_t n)
 {
-    return inside((uintptr_t)p, n, PSRAM_BASE, psram_get_size());
+    return inside((uintptr_t)p, n, PSRAM_BASE, psram_size);
 }
 
 int user_readable(const void *p, size_t n)

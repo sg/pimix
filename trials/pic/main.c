@@ -3,6 +3,7 @@
 
 #include <string.h>
 
+#include "core/memmap.h"
 #include "core/elf.h"
 #include "core/kprintf.h"
 #include "drivers/uart.h"
@@ -98,6 +99,7 @@ int main(void)
     static const char *const modes[] = { "text in flash", "text in flash again", "text copied to PSRAM" };
     unsigned runs = 0, failures = 0;
 
+    memmap_init();
     uart_console_init();
     // this firmware prints more at once than the log holds, so nothing may be left to send later
     kprintf_wait();

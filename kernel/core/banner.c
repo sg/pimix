@@ -1,6 +1,7 @@
 #include "core/banner.h"
 
 #include "core/kprintf.h"
+#include "core/memmap.h"
 #include "hardware/clocks.h"
 #include "hardware/psram.h"
 #include "hardware/structs/qmi.h"
@@ -29,5 +30,5 @@ void banner_print(const char *name)
 
     if (!psram_is_available())
         kpanic("no PSRAM found; Pimix needs the Pimoroni Pico Plus 2 W");
-    kprintf("psram: %u KB\n", (unsigned)(psram_get_size() / 1024));
+    kprintf("psram: %u KB\n", (unsigned)(psram_size / 1024));
 }

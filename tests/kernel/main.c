@@ -18,7 +18,6 @@
 #include "core/pmem.h"
 #include "core/sched.h"
 #include "drivers/uart.h"
-#include "hardware/psram.h"
 #include "hardware/timer.h"
 #include "hardware/uart.h"
 
@@ -507,11 +506,12 @@ static void first_checks(void)
 
 int main(void)
 {
+    memmap_init();
     uart_console_init();
     fault_init();
     banner_print("kernel test ");
     kmem_init();
-    pmem_init(PSRAM_BASE, psram_get_size());
+    pmem_init(PSRAM_BASE, psram_size);
     sched_init();
     first_checks();
 

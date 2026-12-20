@@ -1,7 +1,6 @@
 #include "core/mpu.h"
 
 #include "core/memmap.h"
-#include "hardware/psram.h"
 #include "hardware/structs/m33.h"
 #include "pico/platform.h"
 
@@ -22,7 +21,7 @@ void mpu_init(void)
     // ordinary memory, as opposed to device registers
     m33_hw->mpu_mair[0] = 0xff;
     region(0, XIP_BASE, PICO_FLASH_SIZE_BYTES, RBAR_RO_ANY);
-    region(1, PSRAM_BASE, psram_get_size(), RBAR_RW_ANY);
+    region(1, PSRAM_BASE, psram_size, RBAR_RW_ANY);
     // PRIVDEFENA leaves privileged code with the processor's default map outside the regions
     m33_hw->mpu_ctrl = M33_MPU_CTRL_PRIVDEFENA_BITS | M33_MPU_CTRL_ENABLE_BITS;
     __asm volatile("dsb\n isb");

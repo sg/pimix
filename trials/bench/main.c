@@ -3,6 +3,7 @@
 
 #include <string.h>
 
+#include "core/memmap.h"
 #include "core/kprintf.h"
 #include "drivers/uart.h"
 #include "hardware/clocks.h"
@@ -183,6 +184,7 @@ static void keyboard(void)
 
 int main(void)
 {
+    memmap_init();
     uart_console_init();
     // this firmware prints more at once than the log holds, so nothing may be left to send later
     kprintf_wait();

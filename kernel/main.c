@@ -6,16 +6,16 @@
 #include "core/pmem.h"
 #include "core/sched.h"
 #include "drivers/uart.h"
-#include "hardware/psram.h"
 
 int main(void)
 {
+    memmap_init();
     uart_console_init();
     fault_init();
     banner_print("");
 
     kmem_init();
-    pmem_init(PSRAM_BASE, psram_get_size());
+    pmem_init(PSRAM_BASE, psram_size);
     kprintf("sram: %u KB for the kernel heap\n", (unsigned)(kmem_total() / 1024));
 
     sched_init();
