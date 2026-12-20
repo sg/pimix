@@ -398,6 +398,22 @@ static void test_groups(void)
     CHECK(waitpid(-a, &status, 0) == -1 && errno == ECHILD);
     CHECK(kill(-a, SIGTERM) == -1 && errno == ESRCH);
 
+    // A group whose first process has ended, and has not yet been waited for, can still be
+    // joined: a shell starts the commands of a pipeline one after another, and the first may
+    // be done before the second is started.
+    CHECK(posix_spawnattr_setpgroup(&attr, 0) == 0);
+    a = start("exit", &attr, NULL);
+    usleep(100000);
+    CHECK(posix_spawnattr_setpgroup(&attr, a) == 0);
+    b = start("sleep", &attr, NULL);
+    CHECK(getpgid(b) == a);
+    CHECK(kill(-a, SIGTERM) == 0);
+    for (int i = 0; i < 2; i++) {
+        pid_t got = waitpid(-a, &status, 0);
+
+        CHECK((got == a && WIFEXITED(status)) || (got == b && WIFSIGNALED(status)));
+    }
+
     // a group that is not there cannot be joined
     char *argv[] = { "signals", "sleep", NULL };
     pid_t pid;
@@ -593,6 +609,8 @@ static int child(const char *mode)
         sleep(60);
         return 3;
     }
+    if (strcmp(mode, "exit") == 0)
+        return 0;
     if (strcmp(mode, "spin") == 0) {
         for (volatile unsigned i = 0;; i++)
             ;

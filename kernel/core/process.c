@@ -87,8 +87,9 @@ static void group_in_session(struct process *p, void *arg)
 {
     struct session_check *c = arg;
 
-    // c->id is a group here, and found is set to the session of one of its members
-    if (p->pgid == c->id && p->state == PROC_ALIVE)
+    // c->id is a group here, and found is set to the session of one of its members; one that
+    // has ended is a member until it has been waited for
+    if (p->pgid == c->id)
         c->found = p->sid;
 }
 
