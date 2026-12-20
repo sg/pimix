@@ -93,6 +93,18 @@ struct pimix_dirent {
 #define PIMIX_OPEN_MAX      32
 #define PIMIX_ARG_MAX       32768
 
+// What a process has happen when a signal arrives. So far a signal can only end the process
+// or be ignored, and the one signal there is comes from writing to a pipe that nothing reads.
+#define PIMIX_NSIG    32
+#define PIMIX_SIG_DFL 0
+#define PIMIX_SIG_IGN 1
+
+struct pimix_sigaction {
+    uint32_t handler;
+    uint32_t mask;
+    uint32_t flags;
+};
+
 // What times() reports, in ticks of which there are this many a second: the time the
 // process has run, and that of its children that have ended and been waited for.
 #define PIMIX_CLK_TCK 100

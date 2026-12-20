@@ -73,6 +73,7 @@ __sys_\name:
     syscall setgid, SYS_setgid
     syscall uname, SYS_uname
     syscall sethostname, SYS_sethostname
+    syscall sigaction, SYS_sigaction
     syscall selftest, SYS_selftest
 
 // pid_t vfork(void)

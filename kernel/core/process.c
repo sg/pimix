@@ -290,6 +290,7 @@ static int process_create(const char *name, struct image *im, struct spawn_plan 
     p->task = t;
     p->parent = process_current();
     p->pid = pid_alloc();
+    p->sig_ignored = p->parent->sig_ignored;
     fs_context_copy(&p->fs, &p->parent->fs);
     list_add_tail(&p->parent->children, &p->sibling);
     list_add_tail(&all_processes, &p->all);
@@ -491,6 +492,7 @@ int process_vfork(void)
     p->brk = parent->brk;
     p->parent = parent;
     p->pid = pid_alloc();
+    p->sig_ignored = parent->sig_ignored;
     fs_context_copy(&p->fs, &parent->fs);
     list_add_tail(&parent->children, &p->sibling);
     list_add_tail(&all_processes, &p->all);

@@ -1,11 +1,13 @@
 // Starting programs from programs: posix_spawn() with and without changes to the new
-// process's files, pipelines, scripts, execve(), vfork() and waiting.
+// process's files, pipelines, scripts, execve(), vfork(), waiting and writing to a pipe
+// that nothing reads.
 //
 //   spawn         runs the tests
 //   spawn exec    turns into /bin/hello, for the tests to start
 
 #include <errno.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <spawn.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -366,6 +368,61 @@ static void test_times(void)
     CHECK(after.tms_utime >= before.tms_utime && clock() / (CLOCKS_PER_SEC / 100) >= after.tms_utime);
 }
 
+// Starts a program that writes more than a pipe holds to one that nothing reads, and returns
+// how it ended.
+static int write_to_nothing(void)
+{
+    posix_spawn_file_actions_t actions;
+    char *count[] = { "show", "count", "2000", NULL };
+    int fds[2], status = -1;
+    pid_t pid;
+
+    CHECK(pipe(fds) == 0);
+    fcntl(fds[0], F_SETFD, FD_CLOEXEC);
+    fcntl(fds[1], F_SETFD, FD_CLOEXEC);
+    CHECK(posix_spawn_file_actions_init(&actions) == 0);
+    CHECK(posix_spawn_file_actions_adddup2(&actions, fds[1], 1) == 0);
+    CHECK(posix_spawn(&pid, "/bin/show", &actions, NULL, count, environ) == 0);
+    posix_spawn_file_actions_destroy(&actions);
+    close(fds[1]);
+    close(fds[0]);
+    CHECK(waitpid(pid, &status, 0) == pid);
+    return status;
+}
+
+static void test_broken_pipe(void)
+{
+    struct sigaction act = { .sa_handler = SIG_IGN }, old;
+    int fds[2], status;
+
+    status = write_to_nothing();
+    CHECK(WIFSIGNALED(status) && WTERMSIG(status) == SIGPIPE);
+
+    // ignoring the signal turns it into an error, for this program and those it starts
+    CHECK(signal(SIGPIPE, SIG_IGN) == SIG_DFL);
+    status = write_to_nothing();
+    CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    CHECK(pipe(fds) == 0);
+    close(fds[0]);
+    errno = 0;
+    CHECK(write(fds[1], "x", 1) == -1 && errno == EPIPE);
+    close(fds[1]);
+    CHECK(sigaction(SIGPIPE, NULL, &old) == 0 && old.sa_handler == SIG_IGN);
+    CHECK(signal(SIGPIPE, SIG_DFL) == SIG_IGN);
+    CHECK(sigaction(SIGPIPE, NULL, &old) == 0 && old.sa_handler == SIG_DFL);
+    status = write_to_nothing();
+    CHECK(WIFSIGNALED(status) && WTERMSIG(status) == SIGPIPE);
+
+    errno = 0;
+    CHECK(sigaction(0, &act, NULL) == -1 && errno == EINVAL);
+    errno = 0;
+    CHECK(sigaction(NSIG, &act, NULL) == -1 && errno == EINVAL);
+    errno = 0;
+    CHECK(sigaction(SIGKILL, &act, NULL) == -1 && errno == EINVAL);
+    errno = 0;
+    CHECK(sigaction(SIGPIPE, (struct sigaction *)8, NULL) == -1 && errno == EFAULT);
+}
+
 int main(int argc, char **argv)
 {
     setvbuf(stdout, NULL, _IOLBF, 0);
@@ -391,6 +448,7 @@ int main(int argc, char **argv)
     test_waiting();
     test_vfork();
     test_times();
+    test_broken_pipe();
     printf("spawn: %d failures\n", failures);
     return failures != 0;
 }

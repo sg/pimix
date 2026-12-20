@@ -4,6 +4,7 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <signal.h>
 #include <stddef.h>
 #include <sys/stat.h>
 #include <sys/utsname.h>
@@ -57,6 +58,14 @@ SAME(UTIME_NOW);
 SAME(UTIME_OMIT);
 SAME(HOST_NAME_MAX);
 _Static_assert(sizeof(struct pimix_utsname) == sizeof(struct utsname), "struct utsname differs from the kernel's");
+
+SAME(NSIG);
+_Static_assert(SIG_DFL == (_sig_func_ptr)PIMIX_SIG_DFL && SIG_IGN == (_sig_func_ptr)PIMIX_SIG_IGN,
+               "SIG_DFL or SIG_IGN differs from the kernel's");
+_Static_assert(sizeof(struct pimix_sigaction) == sizeof(struct sigaction) &&
+                   offsetof(struct pimix_sigaction, mask) == offsetof(struct sigaction, sa_mask) &&
+                   offsetof(struct pimix_sigaction, flags) == offsetof(struct sigaction, sa_flags),
+               "struct sigaction differs from the kernel's");
 
 SAME(NCCS);
 SAME(VEOF);

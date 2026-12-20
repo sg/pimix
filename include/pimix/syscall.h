@@ -56,6 +56,8 @@
 #define SYS_pread         52
 #define SYS_pwrite        53
 
+#define SYS_sigaction     60
+
 #define SYS_getuid        70
 #define SYS_geteuid       71
 #define SYS_getgid        72

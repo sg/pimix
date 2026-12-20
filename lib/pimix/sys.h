@@ -65,6 +65,7 @@ long __sys_setuid(unsigned uid);
 long __sys_setgid(unsigned gid);
 long __sys_uname(struct pimix_utsname *name);
 long __sys_sethostname(const char *name, size_t len);
+long __sys_sigaction(int sig, const void *act, void *old);
 long __sys_selftest(long a, long b, long c, long d, long e, long f);
 
 // Turns a system call's result into what C callers expect: -1 with errno set on failure.

@@ -54,6 +54,9 @@ struct process {
     // whose memory it is running in and who sleeps until it has stopped doing so
     struct process *lender;
     struct fs_context fs;
+    // the signals the process has asked to have ignored, a bit for each; the processes it
+    // starts begin with the same
+    uint32_t sig_ignored;
     // ticks run by the children that have been waited for, and their children
     uint32_t child_ticks;
     // ticks run by the process itself, known here once it has ended

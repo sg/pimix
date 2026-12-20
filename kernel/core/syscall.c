@@ -230,8 +230,13 @@ SYSCALL(read)
 SYSCALL(write)
 {
     int err = read_ok(a1, a2);
+    long done = err ? err : vfs_write((int)a0, (const void *)a1, a2);
 
-    return err ? err : vfs_write((int)a0, (const void *)a1, a2);
+    // A program that goes on writing to a pipe after its reader has gone would never stop,
+    // so it is ended as SIGPIPE ends one, unless it has asked for the error instead.
+    if (done == -EPIPE && !(current_task->proc->sig_ignored & (1u << SIGPIPE)))
+        process_exit(STATUS_SIGNALED(SIGPIPE));
+    return done;
 }
 
 // pread() and pwrite() take the offset as two words, low then high.
@@ -462,6 +467,37 @@ SYSCALL(setid)
     return a0 == 0 ? 0 : -EPERM;
 }
 
+// Signals cannot yet run a function in the program: one is either left to end the process or
+// ignored.
+SYSCALL(sigaction)
+{
+    struct process *p = current_task->proc;
+    const struct pimix_sigaction *act = (const struct pimix_sigaction *)a1;
+    struct pimix_sigaction *old = (struct pimix_sigaction *)a2;
+    uint32_t bit = 1u << (a0 & 31);
+    uint32_t was = (p->sig_ignored & bit) ? PIMIX_SIG_IGN : PIMIX_SIG_DFL;
+
+    if (a0 < 1 || a0 >= PIMIX_NSIG)
+        return -EINVAL;
+    if ((act && !user_readable(act, sizeof *act)) || (old && !user_writable(old, sizeof *old)))
+        return -EFAULT;
+    if (act) {
+        if (a0 == SIGKILL || a0 == SIGSTOP)
+            return -EINVAL;
+        if (act->handler != PIMIX_SIG_DFL && act->handler != PIMIX_SIG_IGN)
+            return -ENOSYS;
+        if (act->handler == PIMIX_SIG_IGN)
+            p->sig_ignored |= bit;
+        else
+            p->sig_ignored &= ~bit;
+    }
+    if (old) {
+        memset(old, 0, sizeof *old);
+        old->handler = was;
+    }
+    return 0;
+}
+
 static char hostname[PIMIX_HOST_NAME_MAX + 1] = "pimix";
 
 SYSCALL(uname)
@@ -550,6 +586,7 @@ static const syscall_fn table[SYS_COUNT] = {
     [SYS_getegid] = sys_getid,
     [SYS_setuid] = sys_setid,
     [SYS_setgid] = sys_setid,
+    [SYS_sigaction] = sys_sigaction,
     [SYS_uname] = sys_uname,
     [SYS_sethostname] = sys_sethostname,
 #ifdef PIMIX_SELFTEST_SYSCALL

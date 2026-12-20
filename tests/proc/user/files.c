@@ -5,6 +5,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -299,7 +300,10 @@ static void test_pipes_and_devices(void)
     CHECK(FAILS(lseek(fds[0], 0, SEEK_SET), ESPIPE));
     CHECK(fcntl(fds[0], F_SETFL, O_NONBLOCK) == 0 && FAILS(read(fds[0], buf, 1), EAGAIN));
     CHECK(close(fds[1]) == 0 && read(fds[0], buf, 1) == 0 && close(fds[0]) == 0);
+    // the write would end the program if it had not asked for the error instead
+    signal(SIGPIPE, SIG_IGN);
     CHECK(pipe(fds) == 0 && close(fds[0]) == 0 && FAILS(write(fds[1], "x", 1), EPIPE) && close(fds[1]) == 0);
+    signal(SIGPIPE, SIG_DFL);
 
     int fd = open("/dev/null", O_RDWR);
     CHECK(fd >= 0 && write(fd, buf, sizeof buf) == sizeof buf && read(fd, buf, sizeof buf) == 0);
