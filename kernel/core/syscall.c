@@ -60,6 +60,8 @@ static int vector_ok(uint32_t vector)
     return 0;
 }
 
+_Static_assert(FD_MAX == PIMIX_OPEN_MAX && PROC_ARGS_MAX == PIMIX_ARG_MAX, "limits told to programs differ from the kernel's");
+
 static uint64_t pair(uint32_t low, uint32_t high)
 {
     return ((uint64_t)high << 32) | low;
@@ -192,6 +194,18 @@ SYSCALL(clock_settime)
         return -EINVAL;
     ktime_set((uint64_t)ts->sec * 1000000 + (uint32_t)ts->nsec / 1000);
     return 0;
+}
+
+SYSCALL(times)
+{
+    _Static_assert(PIMIX_CLK_TCK == HZ, "times() counts the scheduler's ticks");
+
+    if (a0) {
+        if (!user_writable((void *)a0, sizeof(struct pimix_tms)))
+            return -EFAULT;
+        process_times((struct pimix_tms *)a0);
+    }
+    return (long)(sched_ticks() & 0x7fffffff);
 }
 
 SYSCALL(openat)
@@ -496,6 +510,7 @@ static const syscall_fn table[SYS_COUNT] = {
     [SYS_nanosleep] = sys_nanosleep,
     [SYS_clock_gettime] = sys_clock_gettime,
     [SYS_clock_settime] = sys_clock_settime,
+    [SYS_times] = sys_times,
     [SYS_openat] = sys_openat,
     [SYS_close] = sys_close,
     [SYS_read] = sys_read,

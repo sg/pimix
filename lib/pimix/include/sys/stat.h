@@ -8,4 +8,9 @@
 #define UTIME_NOW  ((long)-1)
 #define UTIME_OMIT ((long)-2)
 
+// picolibc has major() and minor() and leaves this out.
+#if !defined(makedev) && defined(__make_dev)
+#define makedev(major, minor) __make_dev(major, minor)
+#endif
+
 #endif

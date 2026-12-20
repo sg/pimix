@@ -31,6 +31,7 @@ __sys_\name:
     syscall nanosleep, SYS_nanosleep
     syscall clock_gettime, SYS_clock_gettime
     syscall clock_settime, SYS_clock_settime
+    syscall times, SYS_times
     syscall openat, SYS_openat
     syscall close, SYS_close
     syscall read, SYS_read

@@ -54,6 +54,10 @@ struct process {
     // whose memory it is running in and who sleeps until it has stopped doing so
     struct process *lender;
     struct fs_context fs;
+    // ticks run by the children that have been waited for, and their children
+    uint32_t child_ticks;
+    // ticks run by the process itself, known here once it has ended
+    uint32_t ticks;
     uint32_t brk_min;
     uint32_t brk;
     struct fault_note fault;
@@ -88,6 +92,8 @@ void process_exit(int status) __attribute__((noreturn));
 // Waits for a child to end, as waitpid() does; returns its process id, 0 if WNOHANG was given
 // and none has ended, or a negative errno value.
 int process_wait(int pid, int *status, int options);
+// The ticks the calling process has run, and those of its children that have been waited for.
+void process_times(struct pimix_tms *tms);
 // Moves the end of the calling process's heap, as brk() does; returns the end, which is
 // unchanged if addr was refused.
 uint32_t process_brk(uint32_t addr);

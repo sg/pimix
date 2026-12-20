@@ -6,11 +6,13 @@
 //   show env NAME   prints the value of an environment variable
 //   show fds        prints which descriptors below 16 are open
 //   show sleep MS   sleeps, then ends with status 7
+//   show spin MS    keeps the processor busy for that long
 
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 int main(int argc, char **argv)
@@ -34,6 +36,15 @@ int main(int argc, char **argv)
     if (strcmp(what, "count") == 0) {
         for (int i = 0; i < atoi(argv[2]); i++)
             printf("line %d of the count\n", i);
+        return 0;
+    }
+    if (strcmp(what, "spin") == 0) {
+        struct timespec start, now;
+
+        clock_gettime(CLOCK_MONOTONIC, &start);
+        do
+            clock_gettime(CLOCK_MONOTONIC, &now);
+        while ((now.tv_sec - start.tv_sec) * 1000 + (now.tv_nsec - start.tv_nsec) / 1000000 < atoi(argv[2]));
         return 0;
     }
     if (strcmp(what, "env") == 0) {

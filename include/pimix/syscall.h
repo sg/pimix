@@ -20,6 +20,7 @@
 #define SYS_nanosleep     10
 #define SYS_clock_gettime 11
 #define SYS_clock_settime 12
+#define SYS_times         13
 
 #define SYS_openat        20
 #define SYS_close         21

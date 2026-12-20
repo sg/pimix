@@ -566,6 +566,7 @@ void process_exit(int status)
 
     p->state = PROC_ZOMBIE;
     p->exit_status = status;
+    p->ticks = t->run_ticks;
     p->task = NULL;
     waitq_wake_all(&p->parent->child_wait);
 
@@ -601,6 +602,7 @@ int process_wait(int pid, int *status, int options)
             result = zombie->pid;
             if (status)
                 *status = zombie->exit_status;
+            self->child_ticks += zombie->ticks + zombie->child_ticks;
             list_del(&zombie->sibling);
             list_del(&zombie->all);
             kfree(zombie);
@@ -620,6 +622,12 @@ int process_wait(int pid, int *status, int options)
     }
     preempt_enable();
     return result;
+}
+
+void process_times(struct pimix_tms *tms)
+{
+    tms->self = current_task->run_ticks;
+    tms->children = process_current()->child_ticks;
 }
 
 uint32_t process_brk(uint32_t addr)

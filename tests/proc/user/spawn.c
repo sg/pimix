@@ -11,6 +11,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/times.h>
+#include <time.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -343,6 +345,27 @@ static void test_vfork(void)
     CHECK(waitpid(-1, &status, WNOHANG) == -1 && errno == ECHILD);
 }
 
+// The time a process has run, and that of the children it has waited for.
+static void test_times(void)
+{
+    char *busy[] = { "show", "spin", "50", NULL };
+    struct tms before, after;
+    int status = -1;
+    pid_t pid;
+
+    CHECK(sysconf(_SC_CLK_TCK) == 100 && sysconf(_SC_OPEN_MAX) == 32 && sysconf(_SC_PAGESIZE) == 4096);
+    clock_t start = times(&before);
+    CHECK(start != (clock_t)-1 && before.tms_stime == 0);
+    CHECK(posix_spawn(&pid, "/bin/show", NULL, NULL, busy, environ) == 0);
+    // nothing of a child's is counted before it has been waited for
+    usleep(150000);
+    CHECK(times(&after) != (clock_t)-1 && after.tms_cutime == before.tms_cutime);
+    CHECK(waitpid(pid, &status, 0) == pid && status == 0);
+    clock_t end = times(&after);
+    CHECK(end - start >= 15 && after.tms_cutime - before.tms_cutime >= 4 && after.tms_cutime - before.tms_cutime <= 7);
+    CHECK(after.tms_utime >= before.tms_utime && clock() / (CLOCKS_PER_SEC / 100) >= after.tms_utime);
+}
+
 int main(int argc, char **argv)
 {
     setvbuf(stdout, NULL, _IOLBF, 0);
@@ -367,6 +390,7 @@ int main(int argc, char **argv)
     test_pipeline();
     test_waiting();
     test_vfork();
+    test_times();
     printf("spawn: %d failures\n", failures);
     return failures != 0;
 }

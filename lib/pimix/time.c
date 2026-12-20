@@ -1,5 +1,7 @@
 #include <sys/time.h>
+#include <sys/times.h>
 #include <time.h>
+#include <unistd.h>
 
 #include "sys.h"
 
@@ -39,4 +41,38 @@ int settimeofday(const struct timeval *tv, const struct timezone *zone)
 
     (void)zone;
     return clock_settime(CLOCK_REALTIME, &ts);
+}
+
+// All of a process's time is counted as spent in the program, none in the kernel for it.
+clock_t times(struct tms *buf)
+{
+    struct pimix_tms raw;
+    long now = __sys_times(&raw);
+
+    if (buf) {
+        buf->tms_utime = raw.self;
+        buf->tms_stime = 0;
+        buf->tms_cutime = raw.children;
+        buf->tms_cstime = 0;
+    }
+    return (clock_t)now;
+}
+
+clock_t clock(void)
+{
+    struct pimix_tms raw;
+
+    __sys_times(&raw);
+    return (clock_t)raw.self * (CLOCKS_PER_SEC / PIMIX_CLK_TCK);
+}
+
+long sysconf(int name)
+{
+    switch (name) {
+    case _SC_CLK_TCK: return PIMIX_CLK_TCK;
+    case _SC_PAGESIZE: return 4096;
+    case _SC_OPEN_MAX: return PIMIX_OPEN_MAX;
+    case _SC_ARG_MAX: return PIMIX_ARG_MAX;
+    default: return __fallback_sysconf(name);
+    }
 }

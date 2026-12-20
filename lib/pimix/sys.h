@@ -23,6 +23,7 @@ long __sys_sched_yield(void);
 long __sys_nanosleep(const struct pimix_timespec *req, struct pimix_timespec *rem);
 long __sys_clock_gettime(int clock, struct pimix_timespec *ts);
 long __sys_clock_settime(int clock, const struct pimix_timespec *ts);
+long __sys_times(struct pimix_tms *tms);
 long __sys_openat(int dirfd, const char *path, int flags, unsigned mode);
 long __sys_close(int fd);
 long __sys_read(int fd, void *buf, size_t n);
