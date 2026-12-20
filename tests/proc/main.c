@@ -135,7 +135,7 @@ static void one_pass(void)
         CHECK(status == STATUS_SIGNALED(SIGSEGV), "a read of kernel memory ended with %#x", (unsigned)status);
 
     // files that are not programs, and more arguments than a program may be given
-    static const char *const many[400] = { [0 ... 398] = "0123456789" };
+    static const char *const many[3000] = { [0 ... 2998] = "0123456789" };
     pid = process_spawn_image("short", program_hello_start, 40, hello_argv, no_env);
     CHECK(pid == -ENOEXEC, "a file cut short was started: %d", pid);
     pid = process_spawn_image("text", (const uint8_t *)"#!/bin/sh\necho no\n", 18, hello_argv, no_env);

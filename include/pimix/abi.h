@@ -91,7 +91,7 @@ struct pimix_dirent {
 #define PIMIX_HOST_NAME_MAX 64
 // how many files a process may have open, and how large its arguments and environment may be
 #define PIMIX_OPEN_MAX      32
-#define PIMIX_ARG_MAX       4096
+#define PIMIX_ARG_MAX       32768
 
 // What times() reports, in ticks of which there are this many a second: the time the
 // process has run, and that of its children that have ended and been waited for.

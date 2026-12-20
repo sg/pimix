@@ -13,7 +13,7 @@
 // what a program gets for its heap and stack when its file does not say
 #define PROC_ALLOWANCE (64 * 1024)
 // the most its argument and environment strings, and the pointers to them, may come to
-#define PROC_ARGS_MAX  4096
+#define PROC_ARGS_MAX  32768
 // brk() leaves at least this much between the heap and the stack pointer
 #define PROC_STACK_GAP 1024
 
