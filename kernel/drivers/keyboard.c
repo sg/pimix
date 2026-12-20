@@ -43,7 +43,8 @@
 #define BATTERY_LOW    10
 #define BATTERY_EMPTY  3
 
-static uint8_t ctrl, alt;
+// shift has a bit for each of the two Shift keys
+static uint8_t ctrl, alt, shift;
 static uint8_t repeating;
 
 // The bytes for a key, as the Linux console sends them, which is what TERM=linux promises;
@@ -63,8 +64,11 @@ static size_t key_bytes(uint8_t key, char out[8])
     case KEY_BREAK: out[n++] = 0x03; return n;
     case KEY_UP: seq = vt_application_keys() ? "\033OA" : "\033[A"; break;
     case KEY_DOWN: seq = vt_application_keys() ? "\033OB" : "\033[B"; break;
-    case KEY_RIGHT: seq = vt_application_keys() ? "\033OC" : "\033[C"; break;
-    case KEY_LEFT: seq = vt_application_keys() ? "\033OD" : "\033[D"; break;
+    // Shift with these two is sent as xterm sends it, since the Linux console has nothing for
+    // it; editors take it to move by a word. With the other two arrows the controller reports
+    // the keys for paging instead.
+    case KEY_RIGHT: seq = shift ? "\033[1;2C" : vt_application_keys() ? "\033OC" : "\033[C"; break;
+    case KEY_LEFT: seq = shift ? "\033[1;2D" : vt_application_keys() ? "\033OD" : "\033[D"; break;
     case KEY_HOME: seq = "\033[1~"; break;
     case KEY_INSERT: seq = "\033[2~"; break;
     case KEY_DEL: seq = "\033[3~"; break;
@@ -92,6 +96,12 @@ static size_t key_bytes(uint8_t key, char out[8])
     if (key >= 0x80)
         return 0;
     if (ctrl) {
+        // the sequence terminals send for a tab backwards, which Shift cannot make here
+        // because the controller reports Shift and Tab as the Home key
+        if (key == '\t') {
+            memcpy(out, "\033[Z", 3);
+            return 3;
+        }
         if (key >= '@' && key <= '_')
             key &= 0x1f;
         else if (key >= 'a' && key <= 'z')
@@ -131,9 +141,12 @@ static void key_event(uint8_t what, uint8_t key)
         return;
     case KEY_SHIFT_L:
     case KEY_SHIFT_R:
+        // the controller has already applied these to the keys it reports, all but the arrows
+        if (what != KBC_KEY_HELD)
+            shift = (uint8_t)(down ? shift | (key == KEY_SHIFT_L ? 1 : 2) : shift & (key == KEY_SHIFT_L ? ~1 : ~2));
+        return;
     case KEY_SYM:
     case KEY_CAPS:
-        // the controller has already applied these to the keys it reports
         return;
     default:
         break;
