@@ -2,11 +2,15 @@
 
 import os
 import re
+import shutil
 import socket
 import subprocess
+import tempfile
 import threading
 import time
 import unittest
+
+from screen import Screen
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SIM = os.environ.get("PICOCALC_SIM", os.path.join(REPO, "..", "picocalc_sim", "build", "picocalc-sim"))
@@ -23,18 +27,32 @@ class Simulator:
     """With terminal set, what the tests see is what a terminal program on the USB-C port would
     receive from then on, byte for byte except that carriage returns are dropped. Without it
     they see what picocalc-sim prints, which is everything since power-on but only whole
-    lines, so a prompt does not show until something follows it."""
+    lines, so a prompt does not show until something follows it.
 
-    def __init__(self, uf2=UF2, card=None, args=(), terminal=False):
+    With keyboard set the PicoCalc's own keyboard can be typed at and its screen read. The
+    machine then runs no faster than a real one, so that a key is down for as long as a
+    finger would hold it and is not taken for one held to repeat."""
+
+    def __init__(self, uf2=UF2, card=None, args=(), terminal=False, keyboard=False):
         for path, what in ((SIM, "picocalc-sim"), (uf2, "UF2")):
             if not os.path.exists(path):
                 raise unittest.SkipTest(f"{what} not found at {path}")
         self._port = _free_port()
         # --flash none and --no-card keep the run away from the flash and card images that
         # picocalc-sim saves under ~/.local/share for interactive use
-        command = [SIM, "--headless", "--unthrottled", "--console", "--flash", "none",
-                   "--uart0-tcp", f"127.0.0.1:{self._port}"]
+        command = [SIM, "--headless", "--console", "--flash", "none", "--uart0-tcp", f"127.0.0.1:{self._port}"]
         command += ["--card", card] if card else ["--no-card"]
+        self._dir = self._script = None
+        self._shots = 0
+        if keyboard:
+            # picocalc-sim reads its script a line at a time, so through a FIFO it can be told
+            # what to do as the test goes along
+            self._dir = tempfile.mkdtemp(prefix="pimix-sim-")
+            fifo = os.path.join(self._dir, "script")
+            os.mkfifo(fifo)
+            command += ["--script", fifo]
+        else:
+            command += ["--unthrottled"]
         command += list(args) + [uf2]
         self._proc = subprocess.Popen(command, stdin=subprocess.DEVNULL,
                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -47,10 +65,60 @@ class Simulator:
             reader = threading.Thread(target=self._drain, args=(stream, sink), daemon=True)
             reader.start()
             self._readers.append(reader)
+        if keyboard:
+            self._open_script(fifo)
         self._terminal = bytearray() if terminal else None
         if terminal:
             self._connect()
             threading.Thread(target=self._receive, daemon=True).start()
+
+    def _open_script(self, fifo):
+        deadline = time.monotonic() + 10
+        while self._script is None:
+            try:
+                # fails until picocalc-sim has opened its end, where a plain open would wait
+                # for ever if picocalc-sim never did
+                self._script = os.open(fifo, os.O_WRONLY | os.O_NONBLOCK)
+            except OSError:
+                if time.monotonic() > deadline or self._proc.poll() is not None:
+                    self.close()
+                    raise
+                time.sleep(0.02)
+
+    def script(self, line):
+        """Gives picocalc-sim one line of a script, as its --script option takes them."""
+        os.write(self._script, (line + "\n").encode())
+
+    def type(self, text):
+        """Types at the PicoCalc's keyboard; a newline is the Enter key."""
+        self.script("type " + text.replace("\\", "\\\\").replace("\n", "\\n"))
+
+    def key(self, chord):
+        """Presses keys together, as in "ctrl+c", "alt+f2" or "brk"."""
+        self.script("key " + chord)
+
+    def screen(self, font=None):
+        """What the PicoCalc's screen shows once everything typed so far has been."""
+        self._shots += 1
+        path = os.path.join(self._dir, f"screen-{self._shots}.png")
+        self.script("screenshot " + path)
+        deadline = time.monotonic() + 30
+        while f"screenshot: {path}" not in self.log:
+            if self._proc.poll() is not None or time.monotonic() > deadline:
+                raise AssertionError(f"picocalc-sim saved no picture of the screen\n{self._report()}")
+            time.sleep(0.02)
+        return Screen(path, font)
+
+    def expect_screen(self, pattern, timeout=10, font=None):
+        """Waits for the text on the screen to match a regular expression; returns the screen."""
+        deadline = time.monotonic() + timeout
+        while True:
+            screen = self.screen(font)
+            if re.search(pattern, screen.text):
+                return screen
+            if time.monotonic() > deadline:
+                raise AssertionError(f"no {pattern!r} on the screen within {timeout} s:\n{screen.text}\n{self._report()}")
+            time.sleep(0.1)
 
     def _connect(self):
         deadline = time.monotonic() + 10
@@ -84,6 +152,11 @@ class Simulator:
     def close(self):
         if self._sock:
             self._sock.close()
+        if self._script is not None:
+            os.close(self._script)
+            self._script = None
+        if self._dir:
+            shutil.rmtree(self._dir, ignore_errors=True)
         self._proc.terminate()
         try:
             self._proc.wait(timeout=5)

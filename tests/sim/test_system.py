@@ -20,17 +20,39 @@ IDLE = "sleep 20000000"
 
 class SystemTest(unittest.TestCase):
     def setUp(self):
+        self.sim = self.start()
+
+    def start(self):
+        """Starts the system and returns it with its shell waiting for a command."""
         # With --fast a byte written to the UART is sent at once. Without it picocalc-sim can
         # leave the end of a line unsent until something else is written: it misses the
         # transmit interrupt when that is asked for after the FIFO has been filled.
-        self.sim = Simulator(UF2, terminal=True, args=("--fast",))
-        self.addCleanup(self.sim.close)
+        sim = Simulator(UF2, terminal=True, args=("--fast",))
+        self.addCleanup(sim.close)
         try:
-            self.sim.expect("(?m)" + PROMPT, timeout=10)
+            sim.expect("(?m)" + PROMPT, timeout=10)
         except AssertionError:
             # the first prompt can have gone by before the terminal was connected
-            self.sim.send("\r")
-            self.sim.expect("(?m)" + PROMPT, timeout=20)
+            sim.send("\r")
+            sim.expect("(?m)" + PROMPT, timeout=20)
+        return sim
+
+    def test_stopping_the_machine(self):
+        # init is asked, and has every program end first, one that is running included
+        self.sim.send("sleep 1000 & halt\r")
+        self.sim.expect(r"The system is going down\.\n+The system has stopped\.\n")
+
+        sim = self.start()
+        sim.send("reboot\r")
+        sim.expect(r"The system is going down\.\n+Restarting\.\n")
+        sim.expect(r"(?m)Pimix \S+\n(?s:.*?)" + PROMPT, timeout=20)
+        # with -f the machine stops at once, and init is not told
+        sim.send("poweroff -f\r")
+        sim.expect(r"poweroff -f\nPower off\.\n")
+        deadline = time.monotonic() + 10
+        while "powered off by the southbridge" not in sim.log:
+            self.assertLess(time.monotonic(), deadline, sim.log)
+            time.sleep(0.05)
 
     def command(self, text, timeout=30):
         """Types a command and returns what it printed, up to the next prompt."""

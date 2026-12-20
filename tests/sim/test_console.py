@@ -1,0 +1,278 @@
+"""Uses the PicoCalc's own screen and keyboard: types at the keyboard, and reads the screen
+back from the pictures picocalc-sim saves of it."""
+
+import glob
+import os
+import re
+import time
+import unittest
+
+from screen import read_fnt
+from simulator import REPO, UF2, Simulator
+
+FONTS = os.path.join(REPO, "user", "root", "usr", "share", "fonts")
+# the prompt /etc/profile sets, as it reads on the screen and as it comes from the serial port
+PROMPT = r"(?m)^/\S* #$"
+SERIAL_PROMPT = r"(?m)^/\S* # $"
+
+
+def shown(r, g, b):
+    """A colour as it comes back from the panel, which keeps 5 bits of red, 6 of green and 5
+    of blue."""
+    r, g, b = r >> 3, g >> 2, b >> 3
+    return (r << 3 | r >> 2, g << 2 | g >> 4, b << 3 | b >> 2)
+
+
+BLACK = shown(0, 0, 0)
+GREY = shown(170, 170, 170)
+
+
+class ConsoleTest(unittest.TestCase):
+    # what picocalc-sim is started with besides the options every test here needs
+    ARGS = ()
+
+    def setUp(self):
+        # --fast for the reason given in test_system.py: the commands here go in at the serial
+        # port, and what they write to the screen's terminal is what is looked at
+        self.sim = Simulator(UF2, terminal=True, keyboard=True, args=("--fast",) + self.ARGS)
+        self.addCleanup(self.sim.close)
+        try:
+            self.sim.expect(SERIAL_PROMPT, timeout=10)
+        except AssertionError:
+            self.sim.send("\r")
+            self.sim.expect(SERIAL_PROMPT, timeout=20)
+        screen = self.sim.expect_screen(PROMPT)
+        # A picocalc-sim without the fix on its protection branch sends the high byte of every
+        # 16-bit SPI word twice, which leaves black and white as they are and no other colour.
+        self.colours_right = screen.colours(0, 1)[1] != (173, 182, 107)
+
+    def need_colours(self):
+        if not self.colours_right:
+            self.skipTest("this picocalc-sim shows the wrong colours")
+
+    def command(self, text, timeout=30):
+        """Types a command at the serial port and returns what it printed there."""
+        self.sim.send(text + "\r")
+        match = self.sim.expect("(?m)" + re.escape(text) + r"\n((?s:.*?))" + SERIAL_PROMPT[4:], timeout=timeout)
+        return match.group(1)
+
+    def draw(self, text, expect):
+        """Writes to the terminal on the screen, cleared first; text is as printf takes it.
+        Returns the screen once it shows what the regular expression describes."""
+        self.assertEqual(self.command(f"printf '\\033c{text}' > /dev/tty0"), "")
+        return self.sim.expect_screen(expect)
+
+    def test_boot(self):
+        screen = self.sim.screen()
+        self.assertEqual((screen.cols, screen.rows), (53, 40))
+        self.assertRegex(screen.lines[1], r"^Pimix \S+$")
+        for line in ("psram: 8192 KB", "Welcome to Pimix.", "/root #"):
+            self.assertIn(line, screen.lines)
+        self.assertRegex(screen.text, r"(?m)^keyboard controller: firmware \d+\.\d+$")
+        if self.colours_right:
+            self.assertEqual(screen.colours(0, 1), (BLACK, GREY))
+        self.assertEqual(self.command("stty size < /dev/tty0"), "40 53\n")
+        # what is written to the console is seen at the serial port and on the screen
+        self.assertEqual(self.command("echo to both > /dev/console"), "to both\n")
+        self.sim.expect_screen(r"(?m)^/root # to both$")
+
+    def test_keyboard(self):
+        self.sim.type("echo $TERM; tty\n")
+        self.sim.expect_screen(r"(?m)^linux\n/dev/tty0\n/root #$")
+        self.sim.type("echo abX")
+        self.sim.key("backspace")
+        self.sim.type("c\n")
+        self.sim.expect_screen(r"(?m)^abc\n/root #$")
+
+        # Ctrl and C, and Shift and Esc, which the keyboard marks Brk, both interrupt
+        self.sim.type("sleep 1000\n")
+        self.sim.key("ctrl+c")
+        self.sim.type("echo one\n")
+        self.sim.expect_screen(r"(?m)^one\n/root #$")
+        self.sim.type("sleep 1000\n")
+        self.sim.key("brk")
+        self.sim.type("echo two\n")
+        self.sim.expect_screen(r"(?m)^two\n/root #$")
+
+        self.sim.type("sleep 1000\n")
+        self.sim.key("ctrl+z")
+        self.sim.expect_screen(r"(?m)^\[1\]\+ +Stopped +sleep 1000\n/root #$")
+        # 128 and the number of SIGTERM
+        self.sim.type("kill %1; wait %1; echo $?\n")
+        self.sim.expect_screen(r"(?m)^143\n/root #$")
+
+    def test_four_terminals(self):
+        first = self.sim.screen().text
+        self.sim.key("alt+f2")
+        screen = self.sim.expect_screen(PROMPT)
+        # this one has had none of the kernel's messages, only its shell's greeting
+        self.assertEqual(screen.lines[:2], ["Welcome to Pimix.", "/root #"])
+        self.sim.type("tty\n")
+        self.sim.expect_screen(r"(?m)^/dev/tty1\n/root #$")
+        self.sim.key("alt+f4")
+        self.sim.type("tty\n")
+        self.sim.expect_screen(r"(?m)^/dev/tty3\n/root #$")
+        self.sim.key("alt+f1")
+        self.assertEqual(self.sim.expect_screen(r"firmware").text, first)
+        # what is written to a terminal that is not on the screen is there when it comes back
+        self.assertEqual(self.command("echo meanwhile > /dev/tty2"), "")
+        self.sim.key("alt+f3")
+        self.sim.expect_screen(r"(?m)^/root # meanwhile$")
+
+    def test_colours_and_attributes(self):
+        self.need_colours()
+        screen = self.draw(r"\033[5;10Hxy\033[1;31mR\033[0;44mB\033[m\033[7mV\033[m\033[4mU\033[m"
+                           r"\033[92;45mG\033[38;5;196;48;5;21mX\033[38;2;0;200;200mC", "xyRBV.GXC")
+        # the underlined one does not read as its letter, having a line through its last row
+        self.assertEqual(screen.lines[4], " " * 9 + "xyRBV?GXC")
+        self.assertEqual(screen.colours(9, 4), (BLACK, GREY))
+        # bold is shown as the brighter of the two shades of a colour
+        self.assertEqual(screen.colours(11, 4), (BLACK, shown(255, 85, 85)))
+        self.assertEqual(screen.colours(12, 4), (shown(0, 0, 170), GREY))
+        self.assertEqual(screen.colours(13, 4), (GREY, BLACK))
+        # underlining is the bottom row of pixels
+        self.assertEqual(screen.cell(14, 4)[7], [GREY] * 6)
+        self.assertEqual(screen.colours(15, 4), (shown(170, 0, 170), shown(85, 255, 85)))
+        # colours given by number or as red, green and blue become the nearest of the sixteen
+        self.assertEqual(screen.colours(16, 4), (shown(0, 0, 170), shown(255, 85, 85)))
+        self.assertEqual(screen.colours(17, 4)[1], shown(0, 170, 170))
+
+    def test_moving_and_erasing(self):
+        def lines(text, expect):
+            return self.draw(text, expect).lines
+
+        self.assertEqual(lines(r"ABCDEFGHIJ\033[1;4H\033[K", r"^ABC$")[0], "ABC")
+        self.assertEqual(lines(r"ABCDEFGHIJ\033[1;4H\033[1K", r"EFGHIJ$")[0], "    EFGHIJ")
+        self.assertEqual(lines(r"ABCDEF\033[1;3H\033[2P", r"^ABEF$")[0], "ABEF")
+        self.assertEqual(lines(r"ABCDEF\033[1;3H\033[2@", r"^AB  CDEF$")[0], "AB  CDEF")
+        self.assertEqual(lines(r"ABCDEF\033[1;3H\033[2X", r"^AB  EF$")[0], "AB  EF")
+        self.assertEqual(lines(r"ABCDEF\033[1;3H\033[4hxy\033[4lZ", r"^ABxyZDEF$")[0], "ABxyZDEF")
+        self.assertEqual(lines(r"a\tb\tc", r"^a       b       c$")[0], "a       b       c")
+        self.assertEqual(lines(r"abc\b\bX\rY", r"^YXc$")[0], "YXc")
+        self.assertEqual(lines(r"\033[3;3HA\033[AB\033[2BC\033[4DD\033[2CE\033[HF", r"(?m)^ D  E$")[:4],
+                         ["F", "   B", "  A", " D  E"])
+        self.assertEqual(lines(r"1\n2\n3\033[2;1H\033[J", r"^1$")[:3], ["1", "", ""])
+        self.assertEqual(lines(r"1\n2\n3\033[2;1H\033[1J", r"^\n\n3$")[:3], ["", "", "3"])
+        self.assertEqual(lines(r"ab\033[s\033[10;10HX\033[uc\0337\033[HY\0338d", r"^Ybcd")[0], "Ybcd")
+        # the 53 columns of a line and no more, the rest going to the next
+        wrapped = lines("w" * 60, r"(?m)^w{7}$")
+        self.assertEqual(wrapped[:2], ["w" * 53, "w" * 7])
+        self.assertEqual(lines(r"\033[?7l" + "w" * 60 + "X", r"X$")[:2], ["w" * 52 + "X", ""])
+
+    def test_scrolling_part_of_the_screen(self):
+        def lines(text, expect, count):
+            return self.draw(text, expect).lines[:count]
+
+        self.assertEqual(lines(r"1\n2\n3\n4\n5\033[2;4r\033[4;1H\nX", r"(?m)^X$", 5), ["1", "3", "4", "X", "5"])
+        self.assertEqual(lines(r"1\n2\n3\n4\n5\033[2;4r\033[2;1H\033MX", r"(?m)^X$", 5), ["1", "X", "2", "3", "5"])
+        self.assertEqual(lines(r"A\nB\nC\033[2;1H\033[L", r"(?m)^C$", 4), ["A", "", "B", "C"])
+        self.assertEqual(lines(r"A\nB\nC\033[1;1H\033[M", r"^B\nC$", 3), ["B", "C", ""])
+        self.assertEqual(lines(r"A\nB\nC\033[2S", r"^C$", 3), ["C", "", ""])
+        self.assertEqual(lines(r"A\nB\nC\033[2T", r"(?m)^C$", 5), ["", "", "A", "B", "C"])
+        # with the origin set to the part that scrolls, rows are counted from its top
+        self.assertEqual(lines(r"\033[3;6r\033[?6h\033[2;2HX\033[?6l\033[r", r"X", 4), ["", "", "", " X"])
+
+    def test_scrolling_the_whole_screen(self):
+        self.assertEqual(self.command(r"printf '\033c' > /dev/tty0; seq 1 100 > /dev/tty0"), "")
+        numbers = [str(n) for n in range(62, 101)]
+        screen = self.sim.expect_screen(r"(?m)^100$")
+        self.assertEqual(screen.lines, numbers + [""])
+        # places are where they were before anything scrolled
+        screen = self.draw_more(r"\033[1;1HTOP\033[40;1HBOTTOM", "BOTTOM")
+        self.assertEqual(screen.lines, ["TOP"] + numbers[1:] + ["BOTTOM"])
+        screen = self.draw_more(r"\033[1;1H\033M\033MUP", "UP")
+        self.assertEqual(screen.lines, ["UP", "", "TOP"] + numbers[1:38])
+        # another terminal and back, which draws the whole screen again
+        self.sim.key("alt+f2")
+        self.sim.expect_screen(r"^Welcome")
+        self.sim.key("alt+f1")
+        self.assertEqual(self.sim.expect_screen(r"^UP").lines, ["UP", "", "TOP"] + numbers[1:38])
+
+    def draw_more(self, text, expect):
+        self.assertEqual(self.command(f"printf '{text}' > /dev/tty0"), "")
+        return self.sim.expect_screen(expect)
+
+    def test_line_drawing(self):
+        # the VT100's line-drawing set, and the same characters in UTF-8
+        screen = self.draw(r"\033(0lqwk\033(B\n\033(0tqnu\n\033(0mqvj x a\033(B q\n"
+                           r"\342\224\214\342\224\200\342\224\220\342\224\202\303\251", r"q")
+        self.assertEqual(screen.codes[0][:4], [0x89, 0x96, 0x87, 0x8a])
+        self.assertEqual(screen.codes[1][:4], [0x97, 0x96, 0x8d, 0x88])
+        self.assertEqual(screen.codes[2][:8], [0x99, 0x96, 0x98, 0x9a, 0x20, 0x86, 0x20, 0x82])
+        self.assertEqual(screen.lines[2][9], "q")
+        # a character the font has no glyph for is a question mark
+        self.assertEqual(screen.codes[3][:5], [0x89, 0x96, 0x8a, 0x86, ord("?")])
+
+    def test_cursor(self):
+        self.need_colours()
+        def papers(seconds):
+            # the colour behind the place the cursor is at, over more than one blink
+            seen = set()
+            end = time.monotonic() + seconds
+            while time.monotonic() < end:
+                seen.add(self.sim.screen().colours(2, 0)[0])
+                time.sleep(0.1)
+            return seen
+
+        self.draw("ab", "^ab$")
+        self.assertEqual(papers(1.5), {BLACK, GREY})
+        self.draw(r"ab\033[?25l", "^ab$")
+        self.assertEqual(papers(1.5), {BLACK})
+        self.draw_more(r"\033[?25h", "^ab$")
+        self.assertEqual(papers(1.5), {BLACK, GREY})
+
+    def test_fonts(self):
+        for path in sorted(glob.glob(os.path.join(FONTS, "*.fnt"))):
+            name = os.path.basename(path)[:-4]
+            font = read_fnt(path)
+            width, height = font[0], font[1]
+            cols, rows = 320 // width, 320 // height
+            with self.subTest(font=name):
+                self.assertEqual(self.command(f"setfont {name}; stty size < /dev/tty0"), f"{rows} {cols}\n")
+                self.assertEqual(self.command(f"seq 1 {rows + 20} > /dev/tty0"), "")
+                screen = self.sim.expect_screen(rf"(?m)^{rows + 20}$", font=font)
+                self.assertEqual(screen.lines, [str(n) for n in range(22, rows + 21)] + [""])
+                # the pixels beside and below the characters, where there are any, stay clear
+                # however the picture has been scrolled
+                spare = [p for row in screen.pixels for p in row[cols * width:]]
+                spare += [p for row in screen.pixels[rows * height:] for p in row]
+                self.assertEqual(set(spare) - {BLACK}, set())
+        self.assertEqual(self.command("setfont -d; stty size < /dev/tty0"), "40 53\n")
+        self.assertEqual(self.command("echo back > /dev/tty0"), "")
+        self.sim.expect_screen(r"^back$")
+        self.assertIn("not a font", self.command("setfont /etc/motd"))
+
+    def test_restart_keys(self):
+        self.sim.key("ctrl+alt+del")
+        self.sim.expect(r"The system is going down\.\n(?s:.*)Restarting\.\n")
+        self.sim.expect(r"(?m)Pimix \S+\n(?s:.*)" + SERIAL_PROMPT[4:], timeout=20)
+        self.sim.expect_screen(PROMPT)
+
+
+class ControllerTest(ConsoleTest):
+    """The keyboard controller's other work: the battery and the two backlights."""
+
+    ARGS = ("--battery", "42", "--charging")
+
+    def test_battery_and_backlights(self):
+        self.assertEqual(self.command("cat /dev/battery"), "42 charging\n")
+        self.assertEqual(self.command("echo 40 > /dev/kbdlight; cat /dev/kbdlight"), "40\n")
+        self.assertEqual(self.command("echo 300 > /dev/kbdlight; echo $?"), "-sh: write error: Invalid argument\n1\n")
+
+        def brightest():
+            return max(sum(p) for row in self.sim.screen().pixels for p in row)
+
+        full = brightest()
+        self.assertEqual(self.command("echo 60 > /dev/backlight; cat /dev/backlight"), "60\n")
+        self.assertLess(brightest(), full)
+        self.assertEqual(self.command("echo 255 > /dev/backlight"), "")
+        self.assertEqual(brightest(), full)
+
+
+# the tests of the screen run once, in the class they are written in
+for name in [n for n in dir(ConsoleTest) if n.startswith("test_")]:
+    setattr(ControllerTest, name, None)
+
+
+if __name__ == "__main__":
+    unittest.main()
