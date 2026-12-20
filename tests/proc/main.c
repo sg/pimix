@@ -20,6 +20,7 @@
 #include "core/process.h"
 #include "core/sched.h"
 #include "drivers/uart.h"
+#include "fs/bootfs.h"
 #include "fs/dev.h"
 #include "fs/tmpfs.h"
 #include "fs/vfs.h"
@@ -31,6 +32,7 @@ PROGRAM(args);
 PROGRAM(regs);
 PROGRAM(heap);
 PROGRAM(crash);
+extern const uint8_t bootfs_start[], bootfs_end[];
 
 #define SPAWN(name, argv, envp) \
     process_spawn_image(#name, program_##name##_start, (size_t)(program_##name##_end - program_##name##_start), argv, envp)
@@ -139,6 +141,23 @@ static void one_pass(void)
     CHECK(pid == -ENOEXEC, "a file that is not a program was started: %d", pid);
     pid = SPAWN(hello, many, no_env);
     CHECK(pid == -E2BIG, "too many arguments were accepted: %d", pid);
+
+    // programs started from files, which test the file system calls and start others in turn
+    static const char *const path_env[] = { "PATH=/bin", NULL };
+    static const char *const files_argv[] = { "files", NULL };
+    static const char *const spawn_argv[] = { "spawn", NULL };
+    pid = process_spawn("/bin/files", files_argv, path_env, NULL, 0);
+    CHECK(pid > 0, "/bin/files did not start: %d", pid);
+    status = pid > 0 ? ended(pid) : -1;
+    CHECK(status == STATUS_EXITED(0), "files ended with %#x", (unsigned)status);
+    pid = process_spawn("/bin/spawn", spawn_argv, path_env, NULL, 0);
+    CHECK(pid > 0, "/bin/spawn did not start: %d", pid);
+    status = pid > 0 ? ended(pid) : -1;
+    CHECK(status == STATUS_EXITED(0), "spawn ended with %#x", (unsigned)status);
+    pid = process_spawn("/bin/nothing", hello_argv, no_env, NULL, 0);
+    CHECK(pid == -ENOENT, "a file that is not there was started: %d", pid);
+    pid = process_spawn("/bin/hello", many, no_env, NULL, 0);
+    CHECK(pid == -E2BIG, "too many arguments were accepted for a file: %d", pid);
 }
 
 static void board_only(int c)
@@ -162,6 +181,8 @@ static void files_init(void)
 {
     vfs_init();
     int err = vfs_mount(tmpfs_create(), "/");
+    if (!err)
+        err = bootfs_unpack(bootfs_start, (size_t)(bootfs_end - bootfs_start));
     if (!err)
         err = dev_init();
     for (int fd = 0; !err && fd < 3; fd++)

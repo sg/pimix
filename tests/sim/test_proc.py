@@ -36,6 +36,11 @@ class ProcessTest(unittest.TestCase):
             self.assertRegex(out, r"pid \d+ \(crash\) killed: UsageFault, .*division by zero")
             self.assertNotIn("crash: still running after \"write\"", out)
 
+            # the programs that test files and start other programs, run from the boot archive
+            self.assertIn("files: 0 failures", out)
+            self.assertIn("spawn: 0 failures", out)
+            self.assertRegex(out, r"hello: pid \d+, parent \d+, 1 arguments, called renamed")
+
 
 if __name__ == "__main__":
     unittest.main()

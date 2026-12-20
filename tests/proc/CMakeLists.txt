@@ -1,8 +1,9 @@
 # The firmware that tests processes and system calls: a kernel task starts the programs
 # under user/, which are carried in the image, and checks how each one ends.
 
-set(TEST_PROGRAMS hello args regs heap crash)
+set(TEST_PROGRAMS hello args regs heap crash files spawn show)
 set(TEST_PROGRAM_FILES)
+set(TEST_ARCHIVE_ADDS)
 foreach(name ${TEST_PROGRAMS})
     set(sources ${CMAKE_CURRENT_LIST_DIR}/user/${name}.c)
     if(EXISTS ${CMAKE_CURRENT_LIST_DIR}/user/${name}_asm.S)
@@ -10,11 +11,22 @@ foreach(name ${TEST_PROGRAMS})
     endif()
     pimix_program(file ${name} ${sources})
     list(APPEND TEST_PROGRAM_FILES ${file})
+    list(APPEND TEST_ARCHIVE_ADDS --add bin/${name}=${file})
 endforeach()
+
+# The same programs as files under /bin, with what is under root/, for the tests that start
+# programs by path.
+file(GLOB_RECURSE TEST_ROOT_FILES CONFIGURE_DEPENDS LIST_DIRECTORIES true ${CMAKE_CURRENT_LIST_DIR}/root/*)
+set(TEST_ARCHIVE ${CMAKE_CURRENT_BINARY_DIR}/programs/bootfs.img)
+add_custom_command(OUTPUT ${TEST_ARCHIVE}
+    COMMAND ${CMAKE_SOURCE_DIR}/tools/mkbootfs -o ${TEST_ARCHIVE} ${TEST_ARCHIVE_ADDS}
+            ${CMAKE_CURRENT_LIST_DIR}/root
+    DEPENDS ${TEST_PROGRAM_FILES} ${TEST_ROOT_FILES} ${CMAKE_SOURCE_DIR}/tools/mkbootfs
+    VERBATIM)
 
 add_executable(proc_test main.c blobs.S)
 set_source_files_properties(blobs.S PROPERTIES
-    OBJECT_DEPENDS "${TEST_PROGRAM_FILES}"
+    OBJECT_DEPENDS "${TEST_PROGRAM_FILES};${TEST_ARCHIVE}"
     COMPILE_OPTIONS "-Wa,-I${CMAKE_CURRENT_BINARY_DIR}/programs")
 pimix_kernel_image(proc_test)
 pimix_kernel_processes(proc_test)

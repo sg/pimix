@@ -16,3 +16,12 @@ program_\name\()_end:
     program regs
     program heap
     program crash
+
+    // the archive of files the test starts with, which holds the same programs under /bin
+    .section .rodata.bootfs, "a", %progbits
+    .balign 16
+    .global bootfs_start
+    .global bootfs_end
+bootfs_start:
+    .incbin "bootfs.img"
+bootfs_end:
