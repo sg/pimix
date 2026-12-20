@@ -169,6 +169,7 @@ add_dependencies(pimix pimix_bootfs)
 
 add_subdirectory(tests/kernel)
 add_subdirectory(tests/proc)
+add_subdirectory(tests/system)
 
 option(PIMIX_TRIALS "Build the phase 0 trial firmware under trials/" ON)
 if(PIMIX_TRIALS)

@@ -20,7 +20,12 @@ def _free_port():
 
 
 class Simulator:
-    def __init__(self, uf2=UF2, card=None, args=()):
+    """With terminal set, what the tests see is what a terminal program on the USB-C port would
+    receive from then on, byte for byte except that carriage returns are dropped. Without it
+    they see what picocalc-sim prints, which is everything since power-on but only whole
+    lines, so a prompt does not show until something follows it."""
+
+    def __init__(self, uf2=UF2, card=None, args=(), terminal=False):
         for path, what in ((SIM, "picocalc-sim"), (uf2, "UF2")):
             if not os.path.exists(path):
                 raise unittest.SkipTest(f"{what} not found at {path}")
@@ -42,6 +47,28 @@ class Simulator:
             reader = threading.Thread(target=self._drain, args=(stream, sink), daemon=True)
             reader.start()
             self._readers.append(reader)
+        self._terminal = bytearray() if terminal else None
+        if terminal:
+            self._connect()
+            threading.Thread(target=self._receive, daemon=True).start()
+
+    def _connect(self):
+        deadline = time.monotonic() + 10
+        while not self._sock:
+            try:
+                self._sock = socket.create_connection(("127.0.0.1", self._port), timeout=5)
+            except OSError:
+                if time.monotonic() > deadline or self._proc.poll() is not None:
+                    raise
+                time.sleep(0.02)
+        self._sock.settimeout(None)
+
+    def _receive(self):
+        try:
+            while chunk := self._sock.recv(4096):
+                self._terminal.extend(chunk.replace(b"\r", b""))
+        except OSError:
+            pass
 
     @staticmethod
     def _drain(stream, sink):
@@ -70,7 +97,8 @@ class Simulator:
     @property
     def output(self):
         """Everything the firmware has sent on UART0 so far."""
-        return self._uart.decode("utf-8", "replace")
+        source = self._uart if self._terminal is None else self._terminal
+        return bytes(source).decode("utf-8", "replace")
 
     @property
     def log(self):
@@ -100,8 +128,11 @@ class Simulator:
     def send(self, text):
         """Send text to UART0 as a terminal program on the USB-C port would."""
         if not self._sock:
-            self._sock = socket.create_connection(("127.0.0.1", self._port), timeout=5)
+            self._connect()
         self._sock.sendall(text.encode())
 
     def _report(self):
-        return f"--- UART0 ---\n{self.output}\n--- picocalc-sim ---\n{self.log}"
+        report = f"--- UART0 ---\n{self.output}\n--- picocalc-sim ---\n{self.log}"
+        if self._terminal is not None:
+            report += f"\n--- UART0 since power-on ---\n{self._uart.decode('utf-8', 'replace')}"
+        return report
