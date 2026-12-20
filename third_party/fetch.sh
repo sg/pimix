@@ -45,7 +45,9 @@ fetch_commit() {
 }
 
 # sbase has no releases either. The patch is the little that its tools need changed to build
-# for Pimix; one that is already applied no longer applies, and is left alone.
+# for Pimix, and two faults put right: od's -t refused a type with a size, as in x1, and ls
+# printed device numbers wrongly. One that is already applied no longer applies, and is left
+# alone.
 fetch_commit sbase https://git.suckless.org/sbase c546c3a5724c81cee9a11d816a38ccdf17472129
 if git -C sbase apply --check ../patches/sbase.patch 2>/dev/null; then
     git -C sbase apply ../patches/sbase.patch

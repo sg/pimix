@@ -1,3 +1,30 @@
+diff --git a/ls.c b/ls.c
+index f6ff434..b8e6563 100644
+--- a/ls.c
++++ b/ls.c
+@@ -202,7 +202,7 @@ output(const struct entry *ent)
+ 	printf("%s %4ld %-8.8s %-8.8s ", mode, (long)ent->nlink, pwname, grname);
+ 
+ 	if (S_ISBLK(ent->mode) || S_ISCHR(ent->mode))
+-		printf("%4u, %4u ", major(ent->rdev), minor(ent->rdev));
++		printf("%4u, %4u ", (unsigned)major(ent->rdev), (unsigned)minor(ent->rdev));
+ 	else if (hflag)
+ 		printf("%10s ", humansize(ent->size));
+ 	else
+diff --git a/od.c b/od.c
+index d0ff13f..45d67c8 100644
+--- a/od.c
++++ b/od.c
+@@ -282,6 +282,9 @@ main(int argc, char *argv[])
+ 					}
+ 				}
+ 				addtype(*s, len);
++				/* the size is not a type of its own */
++				if (*(s+1) && strchr("123456789CSIL", *(s+1)))
++					s++;
+ 				break;
+ 			default:
+ 				usage();
 diff --git a/touch.c b/touch.c
 index 637a7d5..aac8af7 100644
 --- a/touch.c
