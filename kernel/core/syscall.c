@@ -94,6 +94,11 @@ SYSCALL(spawn)
     return process_spawn((const char *)a0, (const char *const *)a1, (const char *const *)a2, actions, a4);
 }
 
+SYSCALL(vfork)
+{
+    return process_vfork();
+}
+
 SYSCALL(execve)
 {
     int err = path_ok(a0);
@@ -481,6 +486,7 @@ SYSCALL(selftest)
 static const syscall_fn table[SYS_COUNT] = {
     [SYS_exit] = sys_exit,
     [SYS_spawn] = sys_spawn,
+    [SYS_vfork] = sys_vfork,
     [SYS_execve] = sys_execve,
     [SYS_waitpid] = sys_waitpid,
     [SYS_getpid] = sys_getpid,

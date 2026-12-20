@@ -12,6 +12,7 @@
 #include "core/kmem.h"
 #include "core/kprintf.h"
 #include "core/pmem.h"
+#include "core/uaccess.h"
 
 #define PID_MAX         32767
 #define EXC_RETURN_TASK 0xfffffffdu
@@ -190,6 +191,34 @@ static void image_install(struct process *p, struct task *t, const struct image 
     t->uregs.psp = im->sp;
     t->uregs.exc_return = EXC_RETURN_TASK;
     t->ustack_limit = p->brk;
+}
+
+static void set_brk(struct process *p, uint32_t brk)
+{
+    p->brk = brk;
+    // the processor faults the program if its stack pointer goes below this
+    p->task->ustack_limit = (brk + 7) & ~7u;
+}
+
+// Gives up the memory a process runs in. Its own is freed; one made by vfork() hands its
+// parent's back, with the heap as large as the child made it, and wakes the parent.
+static void memory_release(struct process *p)
+{
+    struct process *lender = p->lender;
+
+    if (lender) {
+        if (p->brk > lender->brk)
+            set_brk(lender, p->brk);
+        p->lender = NULL;
+        waitq_wake_all(&lender->child_wait);
+    } else {
+        pmem_free(p->block);
+        pmem_free(p->text_copy);
+        pmem_free(p->file_copy);
+    }
+    p->block = NULL;
+    p->text_copy = NULL;
+    p->file_copy = NULL;
 }
 
 // A copy in kernel memory of the actions spawn() was given, with the paths they refer to
@@ -416,6 +445,68 @@ int process_spawn(const char *path, const char *const argv[], const char *const 
     return err;
 }
 
+static void vfork_child_start(void *arg)
+{
+    (void)arg;
+    user_return();
+}
+
+int process_vfork(void)
+{
+    struct task *t = current_task;
+    struct process *parent = t->proc;
+    uint32_t *frame = (uint32_t *)t->uregs.psp;
+    // with the registers of the FPU in it if the program has used that
+    size_t frame_size = ((t->uregs.exc_return & 0x10) ? 8 : 26) * sizeof *frame;
+    uint32_t saved[26];
+
+    if (!user_writable(frame, frame_size))
+        return -EFAULT;
+    struct process *p = kzalloc(sizeof *p);
+    if (!p)
+        return -ENOMEM;
+    memcpy(p->name, parent->name, sizeof p->name);
+    list_init(&p->children);
+    list_init(&p->child_wait.tasks);
+
+    preempt_disable();
+    struct task *child = kthread_create(p->name, vfork_child_start, NULL, PRIO_USER, KSTACK_SIZE);
+    if (!child) {
+        preempt_enable();
+        kfree(p);
+        return -ENOMEM;
+    }
+    // The child goes back to the program through the frame this system call left on the
+    // stack and then uses the stack as its own, so the parent keeps a copy to put back.
+    memcpy(saved, frame, frame_size);
+    frame[0] = 0;
+    child->uregs = t->uregs;
+    child->ustack_limit = t->ustack_limit;
+    child->proc = p;
+    p->task = child;
+    p->lender = parent;
+    p->block = parent->block;
+    p->block_size = parent->block_size;
+    p->brk_min = parent->brk_min;
+    p->brk = parent->brk;
+    p->parent = parent;
+    p->pid = pid_alloc();
+    fs_context_copy(&p->fs, &parent->fs);
+    list_add_tail(&parent->children, &p->sibling);
+    list_add_tail(&all_processes, &p->all);
+    int pid = p->pid;
+
+    // the child cannot be reaped by anyone else, so it is still there to look at
+    uint32_t state = irq_save();
+    while (p->lender)
+        waitq_sleep(&parent->child_wait, 0);
+    irq_restore(state);
+    preempt_enable();
+
+    memcpy(frame, saved, frame_size);
+    return pid;
+}
+
 int process_exec(const char *path, const char *const argv[], const char *const envp[])
 {
     struct task *t = current_task;
@@ -429,9 +520,7 @@ int process_exec(const char *path, const char *const argv[], const char *const e
         return err;
     memset(p->name, 0, sizeof p->name);
     strncpy(p->name, base_name(path), sizeof p->name - 1);
-    pmem_free(p->block);
-    pmem_free(p->text_copy);
-    pmem_free(p->file_copy);
+    memory_release(p);
     image_install(p, t, &im);
     fs_context_exec(&p->fs);
     return 0;
@@ -462,12 +551,7 @@ void process_exit(int status)
 
     preempt_disable();
     fs_context_release(&p->fs);
-    pmem_free(p->block);
-    pmem_free(p->text_copy);
-    pmem_free(p->file_copy);
-    p->block = NULL;
-    p->text_copy = NULL;
-    p->file_copy = NULL;
+    memory_release(p);
 
     // children that outlive their parent are waited for by init
     struct process *heir = init ? init : &process0;
@@ -543,11 +627,8 @@ uint32_t process_brk(uint32_t addr)
     struct task *t = current_task;
     struct process *p = t->proc;
 
-    if (addr >= p->brk_min && addr <= t->uregs.psp && t->uregs.psp - addr >= PROC_STACK_GAP) {
-        p->brk = addr;
-        // the processor faults the program if its stack pointer goes below this
-        t->ustack_limit = (addr + 7) & ~7u;
-    }
+    if (addr >= p->brk_min && addr <= t->uregs.psp && t->uregs.psp - addr >= PROC_STACK_GAP)
+        set_brk(p, addr);
     return p->brk;
 }
 

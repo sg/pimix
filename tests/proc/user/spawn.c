@@ -1,5 +1,5 @@
 // Starting programs from programs: posix_spawn() with and without changes to the new
-// process's files, pipelines, scripts, execve() and waiting.
+// process's files, pipelines, scripts, execve(), vfork() and waiting.
 //
 //   spawn         runs the tests
 //   spawn exec    turns into /bin/hello, for the tests to start
@@ -259,6 +259,90 @@ static void test_waiting(void)
     CHECK(posix_spawn(&c, "/bin/spawn", NULL, NULL, exec_argv, environ) == 0 && waitpid(c, &status, 0) == c);
 }
 
+static int shared;
+
+// A child made by vfork() runs in this process's memory and on its stack until it runs
+// another program or ends, and this process does not run until then.
+static void test_vfork(void)
+{
+    char *show[] = { "show", "from", "a child", NULL };
+    volatile int local = 1;
+    volatile double number = 1.5;
+    int fds[2], status = -1;
+    char buf[64];
+    pid_t self = getpid(), pid;
+
+    // the child ends without running anything; what it changed in memory stays changed
+    shared = 1;
+    pid = vfork();
+    if (pid == 0) {
+        shared = getppid() == self && getpid() != self ? 2 : -1;
+        local = 2;
+        _exit(42);
+    }
+    CHECK(pid > 0 && shared == 2 && local == 2 && number == 1.5);
+    CHECK(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 42);
+
+    // the child changes its own files, which are not the parent's, and runs a program
+    CHECK(pipe(fds) == 0);
+    number *= 3;
+    pid = vfork();
+    if (pid == 0) {
+        dup2(fds[1], 1);
+        close(fds[0]);
+        close(fds[1]);
+        execve("/bin/show", show, environ);
+        _exit(127);
+    }
+    CHECK(pid > 0 && number == 4.5 && close(fds[1]) == 0);
+    ssize_t got = read(fds[0], buf, sizeof buf - 1);
+    CHECK(got > 0);
+    buf[got > 0 ? got : 0] = 0;
+    CHECK(strcmp(buf, "show|from|a child\n") == 0 && read(fds[0], buf, sizeof buf) == 0 && close(fds[0]) == 0);
+    CHECK(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    CHECK(fcntl(1, F_GETFD) >= 0);
+
+    // a program that cannot be run leaves the child running, to say so with its status
+    pid = vfork();
+    if (pid == 0) {
+        execve("/bin/nothing", show, environ);
+        _exit(errno == ENOENT ? 126 : 125);
+    }
+    CHECK(pid > 0 && waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 126);
+
+    // memory the child took for its heap is the parent's heap too
+    void *before = sbrk(0);
+    pid = vfork();
+    if (pid == 0) {
+        void *block = malloc(20000);
+
+        memset(block, 0x5a, 20000);
+        _exit(block ? 0 : 1);
+    }
+    CHECK(pid > 0 && waitpid(pid, &status, 0) == pid && status == 0 && sbrk(0) >= before);
+    void *block = malloc(30000);
+    CHECK(block != NULL);
+    memset(block, 0xa5, 30000);
+    free(block);
+
+    // a child killed for what it did gives the memory back all the same
+    pid = vfork();
+    if (pid == 0) {
+        *(volatile int *)0x30000000 = 1;
+        _exit(0);
+    }
+    CHECK(pid > 0 && waitpid(pid, &status, 0) == pid && WIFSIGNALED(status));
+
+    // many in a row, each waited for, leave nothing behind
+    for (volatile int i = 0; i < 20; i++) {
+        pid = vfork();
+        if (pid == 0)
+            _exit(i);
+        CHECK(pid > 0 && waitpid(pid, &status, 0) == pid && WEXITSTATUS(status) == i);
+    }
+    CHECK(waitpid(-1, &status, WNOHANG) == -1 && errno == ECHILD);
+}
+
 int main(int argc, char **argv)
 {
     setvbuf(stdout, NULL, _IOLBF, 0);
@@ -282,6 +366,7 @@ int main(int argc, char **argv)
     test_files();
     test_pipeline();
     test_waiting();
+    test_vfork();
     printf("spawn: %d failures\n", failures);
     return failures != 0;
 }

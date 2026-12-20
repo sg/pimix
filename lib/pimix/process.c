@@ -11,6 +11,12 @@ void _exit(int code)
     __sys_exit(code);
 }
 
+// Where vfork() goes with the kernel's refusal; there is no child to share the stack with.
+pid_t __vfork_failed(long error)
+{
+    return (pid_t)__result(error);
+}
+
 pid_t getpid(void)
 {
     return (pid_t)__sys_getpid();

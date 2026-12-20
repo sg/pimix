@@ -50,6 +50,9 @@ struct process {
     void *text_copy;
     // the whole executable file in PSRAM, for one whose bytes are not in flash
     void *file_copy;
+    // for a process made by vfork() that has not yet run a program of its own: the parent,
+    // whose memory it is running in and who sleeps until it has stopped doing so
+    struct process *lender;
     struct fs_context fs;
     uint32_t brk_min;
     uint32_t brk;
@@ -71,6 +74,10 @@ int process_spawn_image(const char *name, const uint8_t *image, size_t size, con
 // negative errno value. An action that fails ends the new process with status 127.
 int process_spawn(const char *path, const char *const argv[], const char *const envp[],
                   const struct pimix_spawn_action *actions, unsigned count);
+// Makes a child that runs in the caller's memory, as vfork() does, and returns its process id
+// once the child has run another program or ended. The child starts as if returning from
+// the same system call with 0.
+int process_vfork(void);
 // Replaces the calling process's program, as execve() does; returns only on failure.
 int process_exec(const char *path, const char *const argv[], const char *const envp[]);
 // Makes a process the one that inherits the children of processes that end, and that must

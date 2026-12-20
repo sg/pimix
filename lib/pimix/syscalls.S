@@ -73,3 +73,19 @@ __sys_\name:
     syscall uname, SYS_uname
     syscall sethostname, SYS_sethostname
     syscall selftest, SYS_selftest
+
+// pid_t vfork(void)
+//
+// Not a C function, because parent and child both return from it on the same stack, and
+// whatever the first to run left there the second would find changed.
+    .section .text.vfork, "ax", %progbits
+    .global vfork
+    .type vfork, %function
+    .thumb_func
+vfork:
+    mov     r12, #SYS_vfork
+    svc     0
+    cmn     r0, #4096
+    bhi     __vfork_failed
+    bx      lr
+    .size vfork, . - vfork
