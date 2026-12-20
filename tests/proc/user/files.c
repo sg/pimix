@@ -231,8 +231,8 @@ static void test_pipes_and_devices(void)
     memset(buf, 'x', sizeof buf);
     CHECK(read(fd, buf, sizeof buf) == sizeof buf && buf[0] == 0 && buf[63] == 0 && close(fd) == 0);
     CHECK(FAILS(open("/dev/nothing", O_RDONLY), ENOENT));
-    // the standard output of these tests is the kernel log, a device and so taken for a terminal
-    CHECK(isatty(1) && !isatty(fds[0]));
+    // the standard output of these tests is the kernel log, which is a device but no terminal
+    CHECK(FAILS(isatty(1) ? 0 : -1, ENOTTY) && FAILS(isatty(fds[0]) ? 0 : -1, EBADF));
 }
 
 static void test_time(void)
