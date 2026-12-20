@@ -1,0 +1,8 @@
+# The terminals init keeps a login shell on, and what TERM is set to in each: the serial
+# port on the USB-C connector, then the PicoCalc's own screen and keyboard, where Alt with
+# F1 to F4 chooses between four.
+ttyS0  vt100
+tty0   linux
+tty1   linux
+tty2   linux
+tty3   linux

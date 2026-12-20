@@ -23,3 +23,6 @@ for item; do
 done
 # made here because CMake cannot carry a file called [ in a list of dependencies
 ln -s test "$STAGE/bin/["
+# one program that goes by what it is called as
+ln -s reboot "$STAGE/bin/halt"
+ln -s reboot "$STAGE/bin/poweroff"

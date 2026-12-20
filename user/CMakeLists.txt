@@ -6,6 +6,15 @@ file(GLOB SH_HEADERS CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/sh/*.h)
 pimix_program(SH_FILE sh ${SH_SOURCES} HEADERS ${SH_HEADERS})
 pimix_program(INIT_FILE init ${CMAKE_CURRENT_LIST_DIR}/init/init.c)
 
+# Pimix's own small programs, each of one source file.
+file(GLOB BIN_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/bin/*.c)
+set(BIN_FILES)
+foreach(source ${BIN_SOURCES})
+    get_filename_component(name ${source} NAME_WE)
+    pimix_program(file ${name} ${source})
+    list(APPEND BIN_FILES ${file})
+endforeach()
+
 # The shell needs more room than most programs for the commands it has read and the depth to
 # which they nest. tools/chmem changes the file in place, so it works on a copy of its own.
 set(SH_SIZED ${CMAKE_CURRENT_BINARY_DIR}/sized/sh)
@@ -42,9 +51,9 @@ set(PIMIX_BOOTFS ${CMAKE_CURRENT_BINARY_DIR}/bootfs.img)
 set(EMPTY_DIRECTORIES --dir dev --dir mnt --dir root=700 --dir tmp=1777)
 add_custom_command(OUTPUT ${PIMIX_BOOTFS}
     COMMAND ${CMAKE_CURRENT_LIST_DIR}/stage.sh ${STAGE} ${CMAKE_CURRENT_LIST_DIR}/root
-            ${SBASE_DIR}/bin ${SH_SIZED} ${INIT_FILE}
+            ${SBASE_DIR}/bin ${SH_SIZED} ${INIT_FILE} ${BIN_FILES}
     COMMAND ${CMAKE_SOURCE_DIR}/tools/mkbootfs -o ${PIMIX_BOOTFS} ${EMPTY_DIRECTORIES} ${STAGE}
-    DEPENDS ${SH_SIZED} ${INIT_FILE} ${SBASE_STAMP} ${ROOT_FILES} ${CMAKE_CURRENT_LIST_DIR}/stage.sh
+    DEPENDS ${SH_SIZED} ${INIT_FILE} ${BIN_FILES} ${SBASE_STAMP} ${ROOT_FILES} ${CMAKE_CURRENT_LIST_DIR}/stage.sh
             ${CMAKE_SOURCE_DIR}/tools/mkbootfs
     VERBATIM)
 add_custom_target(pimix_bootfs DEPENDS ${PIMIX_BOOTFS})
