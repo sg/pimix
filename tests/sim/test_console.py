@@ -242,6 +242,48 @@ class ConsoleTest(unittest.TestCase):
         self.sim.expect_screen(r"^back$")
         self.assertIn("not a font", self.command("setfont /etc/motd"))
 
+    def test_editor(self):
+        self.sim.type("kilo /tmp/t.c\n")
+        screen = self.sim.expect_screen(r"F1 Save F2 Quit F3 Find F4 Mark$")
+        self.assertRegex(screen.lines[38], r"^/tmp/t\.c +1/0")
+        self.sim.type("int main(void) {\n")
+        self.sim.key("tab")
+        self.sim.type("return 42; // answer\n}")
+        self.sim.key("up")
+        self.sim.key("home")
+        self.sim.type("X")
+        self.sim.key("end")
+        self.sim.type("Y")
+        screen = self.sim.expect_screen(r"(?m)answerY$")
+        self.assertEqual(screen.lines[:4], ["int main(void) {", "X return 42; // answerY", "  }", "~"])
+        self.assertRegex(screen.lines[38], r"^/tmp/t\.c \(modified\) +2/3")
+        if self.colours_right:
+            # words the language keeps, numbers and comments each have a colour
+            inks = [screen.colours(col, 1)[1] for col in (2, 9, 13)]
+            self.assertEqual(inks, [shown(255, 255, 85), shown(255, 85, 85), shown(0, 170, 170)])
+        # found text is shown where it is, and Esc goes back to where the search began
+        self.sim.key("f3")
+        self.sim.type("main")
+        screen = self.sim.expect_screen(r"(?m)^Search: main")
+        self.sim.key("enter")
+        self.sim.type("Z")
+        self.sim.expect_screen(r"(?m)^int Zmain")
+        self.sim.key("f1")
+        self.sim.expect_screen(r"(?m)^/tmp/t\.c  +1/3")
+        self.sim.key("f2")
+        self.sim.expect_screen(r"^/root #$")
+        self.assertEqual(self.command("cat /tmp/t.c"), "int Zmain(void) {\nX\treturn 42; // answerY\n\t}\n")
+        # the terminal is as it was before the editor, which takes its keys as they are typed
+        self.assertIn(" icanon iexten echo ", self.command("stty < /dev/tty0"))
+
+        # at the serial port, where Ctrl with S, F and Q do what the function keys do
+        self.sim.send("kilo /tmp/t.c\r")
+        self.sim.expect(r"Zmain\((?s:.*)F4")
+        self.sim.send("\x1b[B\x1b[4~ end\x13\x11")
+        # the prompt follows the sequences that clear the screen
+        self.sim.expect(r"\x1b\[H/root # $")
+        self.assertEqual(self.command("sed -n 2p /tmp/t.c; stty size"), "X\treturn 42; // answerY end\n24 80\n")
+
     def test_restart_keys(self):
         self.sim.key("ctrl+alt+del")
         self.sim.expect(r"The system is going down\.\n(?s:.*)Restarting\.\n")

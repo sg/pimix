@@ -6,6 +6,16 @@ file(GLOB SH_HEADERS CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/sh/*.h)
 pimix_program(SH_FILE sh ${SH_SOURCES} HEADERS ${SH_HEADERS})
 pimix_program(INIT_FILE init ${CMAKE_CURRENT_LIST_DIR}/init/init.c)
 
+# The editor holds the whole of the file being edited in its heap.
+pimix_program(KILO_FILE kilo ${CMAKE_CURRENT_LIST_DIR}/kilo/kilo.c)
+set(KILO_SIZED ${CMAKE_CURRENT_BINARY_DIR}/sized/kilo)
+add_custom_command(OUTPUT ${KILO_SIZED}
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/sized
+    COMMAND ${CMAKE_COMMAND} -E copy ${KILO_FILE} ${KILO_SIZED}
+    COMMAND ${CMAKE_SOURCE_DIR}/tools/chmem 1M ${KILO_SIZED}
+    DEPENDS ${KILO_FILE} ${CMAKE_SOURCE_DIR}/tools/chmem
+    VERBATIM)
+
 # Pimix's own small programs, each of one source file.
 file(GLOB BIN_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/bin/*.c)
 set(BIN_FILES)
@@ -51,9 +61,9 @@ set(PIMIX_BOOTFS ${CMAKE_CURRENT_BINARY_DIR}/bootfs.img)
 set(EMPTY_DIRECTORIES --dir dev --dir mnt --dir root=700 --dir tmp=1777)
 add_custom_command(OUTPUT ${PIMIX_BOOTFS}
     COMMAND ${CMAKE_CURRENT_LIST_DIR}/stage.sh ${STAGE} ${CMAKE_CURRENT_LIST_DIR}/root
-            ${SBASE_DIR}/bin ${SH_SIZED} ${INIT_FILE} ${BIN_FILES}
+            ${SBASE_DIR}/bin ${SH_SIZED} ${KILO_SIZED} ${INIT_FILE} ${BIN_FILES}
     COMMAND ${CMAKE_SOURCE_DIR}/tools/mkbootfs -o ${PIMIX_BOOTFS} ${EMPTY_DIRECTORIES} ${STAGE}
-    DEPENDS ${SH_SIZED} ${INIT_FILE} ${BIN_FILES} ${SBASE_STAMP} ${ROOT_FILES} ${CMAKE_CURRENT_LIST_DIR}/stage.sh
+    DEPENDS ${SH_SIZED} ${KILO_SIZED} ${INIT_FILE} ${BIN_FILES} ${SBASE_STAMP} ${ROOT_FILES} ${CMAKE_CURRENT_LIST_DIR}/stage.sh
             ${CMAKE_SOURCE_DIR}/tools/mkbootfs
     VERBATIM)
 add_custom_target(pimix_bootfs DEPENDS ${PIMIX_BOOTFS})
