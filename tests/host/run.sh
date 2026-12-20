@@ -10,8 +10,18 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 flags="-std=c11 -Wall -Wextra -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=undefined"
-flags="$flags -DPIMIX_HOST_TEST -I$repo/kernel -I$here"
+flags="$flags -D_DEFAULT_SOURCE -DPIMIX_HOST_TEST -I$repo/kernel -I$repo/include -I$here"
 status=0
+
+# a small tree for the boot archive that the file layer's test unpacks
+mkdir -p "$work/root/etc" "$work/root/bin"
+printf 'about this system\n' > "$work/root/readme"
+printf 'welcome\n' > "$work/root/etc/motd"
+ln -s motd "$work/root/etc/rc"
+printf '#!/bin/sh\n' > "$work/root/bin/tool"
+chmod 755 "$work/root/bin/tool"
+printf 'an added file\n' > "$work/added"
+"$repo/tools/mkbootfs" -o "$work/boot.img" --mtime 1234567890 --add bin/added="$work/added" "$work/root"
 
 # each test is listed with the kernel sources it needs
 while read -r name sources; do
@@ -20,10 +30,11 @@ while read -r name sources; do
         paths="$paths $repo/kernel/$source"
     done
     ${CC:-cc} $flags -o "$work/$name" "$here/$name.c" "$here/stubs.c" $paths
-    "$work/$name" || status=1
+    "$work/$name" "$work/boot.img" || status=1
 done <<LIST
 test_heap core/heap.c
 test_pmem core/pmem.c
 test_timer core/timer.c
+test_vfs core/pmem.c fs/vfs.c fs/tmpfs.c fs/dev.c fs/pipe.c fs/bootfs.c
 LIST
 exit $status
