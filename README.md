@@ -17,12 +17,14 @@ utilities. What exists so far:
   `/dev`, pipes, symbolic links.
 - A C library for programs (picolibc plus Pimix's own layer) and `tools/pimix-cc` to build them.
 - A terminal layer on UART0.
-- `init`, a shell, and the utilities of [sbase](https://core.suckless.org/sbase/).
+- Signals, process groups and sessions: Ctrl-C ends the program in the foreground, Ctrl-\\ does
+  so less politely, and Ctrl-Z stops it until `fg` or `bg` continues it.
+- `init`, a shell with job control, and the utilities of
+  [sbase](https://core.suckless.org/sbase/).
 
 Not yet: the PicoCalc's own keyboard and screen, the SD card, the network, a compiler on the
-device. Nothing typed at the terminal can stop a running program yet (Ctrl-C comes with
-signals, in the next phase), so one that will not end means a reset. What is in memory is lost
-at power-off, which until the SD card is supported is every file that has been written.
+device. What is in memory is lost at power-off, which until the SD card is supported is every
+file that has been written.
 
 ## Building
 
@@ -113,15 +115,36 @@ full-screen editor does, turns this off for as long as it runs (`IXON` in `termi
 here-documents, variables and their `${...}` forms, `$(...)`, `$((...))`, `if`, `while`, `until`,
 `for`, `case`, functions, `&` and `wait`, `set -e -u -x -f`. Where it differs:
 
-- The last command of a pipeline runs in the shell itself, so `echo a b | read x y` sets `x` and
-  `y`.
+- In a script, the last command of a pipeline runs in the shell itself, so `echo a b | read x y`
+  sets `x` and `y`. At the prompt it does not: there every command of a pipeline is a process of
+  its own, so that Ctrl-Z can stop the whole of it.
 - `echo` prints backslashes as they are; use `printf` for `\n` and the like.
 - `local`, `$((i++))` and prompts that expand variables (`PS1='$PWD # '`) are there although
   POSIX does not ask for them.
-- Not there yet: job control, `trap`, `kill`, history and line editing beyond backspace and
-  Ctrl-U, `getopts`, aliases.
+- Not there yet: history and line editing beyond backspace and Ctrl-U, `getopts`, aliases.
 
 It reads `/etc/profile` and `~/.profile` when started by `init`. `/etc/rc` is run once at start.
+
+### Stopping, continuing and ending programs
+
+| Key or command | What it does |
+| --- | --- |
+| Ctrl-C | Ends what is in the foreground, or gives up the line being typed |
+| Ctrl-\\ | The same, for a program that takes no notice of Ctrl-C |
+| Ctrl-Z | Stops what is in the foreground and brings back the prompt |
+| `command &` | Starts a command in the background |
+| `jobs` | Lists what is stopped or in the background, each with a number |
+| `fg %1`, `bg %1` | Continues job 1 in the foreground, or in the background |
+| `kill %1`, `kill 23` | Asks job 1, or process 23, to end; `kill -9` does not ask |
+| `wait %1` | Waits for job 1 and gives its exit status |
+| `trap 'commands' INT` | Runs the commands when the shell itself gets a signal; `trap ... EXIT` when it ends |
+
+A program in the background that tries to read from the terminal is stopped until `fg` puts it
+in the foreground. One that only writes carries on.
+
+Signals have the numbers they have on Linux, so `kill -9`, `kill -19` and the exit status of a
+command ended by a signal (128 plus the number) are what they would be there. `kill -l` lists
+the names.
 
 ## Layout
 
