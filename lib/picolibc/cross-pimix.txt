@@ -1,0 +1,17 @@
+# The code generation flags are part of the compiler command so that every file of the
+# library, assembly included, is built exactly as Pimix programs are.
+[binaries]
+c = ['arm-none-eabi-gcc', '-mcpu=cortex-m33', '-mthumb', '-mfloat-abi=softfp', '-mfpu=fpv5-sp-d16', '-fPIE', '-msingle-pic-base', '-mpic-register=r9', '-mno-pic-data-is-text-relative', '-fno-short-enums']
+ar = 'arm-none-eabi-ar'
+as = 'arm-none-eabi-as'
+nm = 'arm-none-eabi-nm'
+strip = 'arm-none-eabi-strip'
+
+[host_machine]
+system = 'none'
+cpu_family = 'arm'
+cpu = 'cortex-m33'
+endian = 'little'
+
+[properties]
+skip_sanity_check = true

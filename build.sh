@@ -1,0 +1,43 @@
+#!/bin/sh
+set -e
+
+cd "$(dirname "$0")"
+PICOCALC_DIR=$(cd .. && pwd)
+
+# all of these can be overridden from the environment
+PICO_SDK_PATH=${PICO_SDK_PATH:-$PICOCALC_DIR/pico-sdk}
+# the SDK clones and builds its matching picotool here once, instead of in every build dir
+PICOTOOL_FETCH_FROM_GIT_PATH=${PICOTOOL_FETCH_FROM_GIT_PATH:-$PICOCALC_DIR/picotool}
+BUILD_DIR=${BUILD_DIR:-build}
+
+usage() {
+    echo "Usage: $0 [build|clean|test]"
+    echo ""
+    echo "  build  - configure if needed and build $BUILD_DIR/pimix.uf2 (the default)"
+    echo "  clean  - remove $BUILD_DIR"
+    echo "  test   - build, then run the host tests and the simulator tests"
+    echo ""
+    echo "Set DEPLOY to a directory to have the UF2 copied there after a build."
+    exit 1
+}
+
+build() {
+    if [ ! -f "$BUILD_DIR/Makefile" ]; then
+        PICO_SDK_PATH="$PICO_SDK_PATH" cmake \
+            -DPICOTOOL_FETCH_FROM_GIT_PATH="$PICOTOOL_FETCH_FROM_GIT_PATH" \
+            -B "$BUILD_DIR" -S .
+    fi
+    make -j"$(nproc)" -C "$BUILD_DIR"
+    if [ -n "$DEPLOY" ]; then
+        mkdir -p "$DEPLOY"
+        cp "$BUILD_DIR/pimix.uf2" "$DEPLOY/pimix.uf2"
+        echo "copied to $DEPLOY/pimix.uf2"
+    fi
+}
+
+case "${1:-build}" in
+    build) build ;;
+    clean) rm -rf "$BUILD_DIR" ;;
+    test)  build; tests/host/run.sh; python3 -m unittest discover -s tests/sim -v ;;
+    *)     usage ;;
+esac

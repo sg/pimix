@@ -1,0 +1,156 @@
+cmake_minimum_required(VERSION 3.13)
+
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+set(PICO_BOARD pimoroni_pico_plus2_w_rp2350 CACHE STRING "Board type")
+
+include(pico_sdk_import.cmake)
+
+project(pimix C CXX ASM)
+
+pico_sdk_init()
+
+# a tagged checkout reads v0.1.0, later commits v0.1.0-5-g9e11580 and local edits add a +
+set(PIMIX_VERSION "" CACHE STRING "version shown in the boot banner")
+if(NOT PIMIX_VERSION)
+    execute_process(COMMAND git describe --tags --always --dirty=+
+        WORKING_DIRECTORY ${CMAKE_CURRENT_LIST_DIR}
+        OUTPUT_VARIABLE PIMIX_VERSION OUTPUT_STRIP_TRAILING_WHITESPACE
+        ERROR_QUIET)
+endif()
+if(NOT PIMIX_VERSION)
+    set(PIMIX_VERSION "unversioned")
+endif()
+
+# Without this the image runs with flash as the boot ROM or a boot loader left it, which on
+# the board was a 25 MHz clock. With it, the SDK's start-up code puts flash into the quad
+# read mode and clock divisor given in the board's header.
+option(PIMIX_XIP_SETUP "Set the flash read mode at start instead of inheriting it" ON)
+
+# The kernel core of phase 1, so that the test and trial firmware can be built from the same
+# parts as the kernel.
+set(PIMIX_KERNEL_SOURCES
+    ${CMAKE_SOURCE_DIR}/kernel/core/banner.c
+    ${CMAKE_SOURCE_DIR}/kernel/core/fault.c
+    ${CMAKE_SOURCE_DIR}/kernel/core/fault_entry.S
+    ${CMAKE_SOURCE_DIR}/kernel/core/heap.c
+    ${CMAKE_SOURCE_DIR}/kernel/core/irq.c
+    ${CMAKE_SOURCE_DIR}/kernel/core/kmem.c
+    ${CMAKE_SOURCE_DIR}/kernel/core/kprintf.c
+    ${CMAKE_SOURCE_DIR}/kernel/core/pmem.c
+    ${CMAKE_SOURCE_DIR}/kernel/core/sched.c
+    ${CMAKE_SOURCE_DIR}/kernel/core/switch.S
+    ${CMAKE_SOURCE_DIR}/kernel/core/timer.c
+    ${CMAKE_SOURCE_DIR}/kernel/drivers/uart.c
+)
+
+# What runs programs: processes, system calls and memory protection.
+set(PIMIX_PROCESS_SOURCES
+    ${CMAKE_SOURCE_DIR}/kernel/core/elf.c
+    ${CMAKE_SOURCE_DIR}/kernel/core/mpu.c
+    ${CMAKE_SOURCE_DIR}/kernel/core/process.c
+    ${CMAKE_SOURCE_DIR}/kernel/core/syscall.c
+    ${CMAKE_SOURCE_DIR}/kernel/core/uaccess.c
+    ${CMAKE_SOURCE_DIR}/kernel/core/user_entry.S
+)
+
+function(pimix_kernel_image target)
+    target_sources(${target} PRIVATE ${PIMIX_KERNEL_SOURCES})
+    target_include_directories(${target} PRIVATE ${CMAKE_SOURCE_DIR}/kernel ${CMAKE_SOURCE_DIR}/include)
+    target_compile_options(${target} PRIVATE -Wall -Wextra)
+    target_compile_definitions(${target} PRIVATE
+        PIMIX_VERSION="${PIMIX_VERSION}"
+        PICO_PANIC_FUNCTION=kpanic
+        # reading the chip's ID avoids the SDK's fixed-size start-up path, which can hard fault
+        # after a warm reset (pico-sdk issue 3335)
+        PICO_AUTO_DETECT_PSRAM_SIZE=1
+        # the stack the SDK sets up becomes the stack of every interrupt handler
+        PICO_STACK_SIZE=0x1000
+        # kernel messages have no use for floating point, and without it nothing in the kernel
+        # does arithmetic on doubles
+        PICO_PRINTF_SUPPORT_FLOAT=0
+        PICO_PRINTF_SUPPORT_EXPONENTIAL=0
+    )
+    if(PIMIX_XIP_SETUP)
+        target_compile_definitions(${target} PRIVATE PICO_EMBED_XIP_SETUP=1)
+    endif()
+    # The SDK's own double routines use the RP2350's double coprocessor, whose state the
+    # context switch does not save.
+    pico_set_double_implementation(${target} compiler)
+    target_link_libraries(${target}
+        pico_runtime
+        hardware_clocks
+        hardware_gpio
+        hardware_irq
+        hardware_psram
+        hardware_sync
+        hardware_timer
+        hardware_uart
+    )
+    pico_add_extra_outputs(${target})
+endfunction()
+
+# Adds the parts that run programs to an image made with pimix_kernel_image().
+function(pimix_kernel_processes target)
+    target_sources(${target} PRIVATE ${PIMIX_PROCESS_SOURCES})
+endfunction()
+
+add_executable(pimix kernel/main.c)
+pimix_kernel_image(pimix)
+pimix_kernel_processes(pimix)
+add_custom_command(TARGET pimix POST_BUILD
+    COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/memreport.py $<TARGET_FILE:pimix>
+    VERBATIM)
+
+pico_set_program_name(pimix "Pimix")
+pico_set_program_version(pimix "${PIMIX_VERSION}")
+
+# The C library for Pimix programs, with its headers, in a directory laid out like /usr.
+set(PIMIX_SYSROOT ${CMAKE_BINARY_DIR}/sysroot)
+if(NOT EXISTS ${CMAKE_SOURCE_DIR}/third_party/picolibc/meson.build)
+    message(FATAL_ERROR "third_party/picolibc is missing; run third_party/fetch.sh")
+endif()
+add_custom_command(OUTPUT ${PIMIX_SYSROOT}/lib/libc.a
+    COMMAND ${CMAKE_COMMAND} -E env BUILD_DIR=${CMAKE_BINARY_DIR}
+            ${CMAKE_SOURCE_DIR}/lib/picolibc/build.sh
+    DEPENDS ${CMAKE_SOURCE_DIR}/lib/picolibc/build.sh
+            ${CMAKE_SOURCE_DIR}/lib/picolibc/cross-pimix.txt
+    COMMENT "Building picolibc for Pimix programs")
+add_custom_target(pimix_libc DEPENDS ${PIMIX_SYSROOT}/lib/libc.a)
+
+# The Pimix part of the C library, and the programs built with it.
+file(GLOB PIMIX_LIB_SOURCES CONFIGURE_DEPENDS
+    ${CMAKE_SOURCE_DIR}/lib/pimix/*.c ${CMAKE_SOURCE_DIR}/lib/pimix/*.S ${CMAKE_SOURCE_DIR}/lib/pimix/*.h
+    ${CMAKE_SOURCE_DIR}/lib/pimix/pimix.ld ${CMAKE_SOURCE_DIR}/include/pimix/*.h)
+add_custom_command(OUTPUT ${PIMIX_SYSROOT}/lib/libpimix.a
+    COMMAND ${CMAKE_COMMAND} -E env BUILD_DIR=${CMAKE_BINARY_DIR}
+            ${CMAKE_SOURCE_DIR}/lib/pimix/build.sh
+    DEPENDS ${PIMIX_LIB_SOURCES} ${CMAKE_SOURCE_DIR}/lib/pimix/build.sh ${PIMIX_SYSROOT}/lib/libc.a
+    COMMENT "Building the Pimix C library layer")
+add_custom_target(pimix_lib DEPENDS ${PIMIX_SYSROOT}/lib/libpimix.a)
+
+# pimix_program(<variable> <name> <source>...) builds a Pimix program from C and assembly
+# sources with tools/pimix-cc and puts the path of the executable in <variable>. The file
+# that goes into an image has no symbols; <name>.elf beside it keeps them for a debugger.
+function(pimix_program variable name)
+    set(output ${CMAKE_CURRENT_BINARY_DIR}/programs/${name})
+    add_custom_command(OUTPUT ${output}
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/programs
+        COMMAND ${CMAKE_COMMAND} -E env PIMIX_SYSROOT=${PIMIX_SYSROOT}
+                ${CMAKE_SOURCE_DIR}/tools/pimix-cc -Os -Wall -Wextra -o ${output}.elf ${ARGN}
+        COMMAND arm-none-eabi-strip -o ${output} ${output}.elf
+        DEPENDS ${ARGN} ${PIMIX_SYSROOT}/lib/libpimix.a ${PIMIX_SYSROOT}/lib/libc.a
+                ${CMAKE_SOURCE_DIR}/tools/pimix-cc
+        VERBATIM)
+    set(${variable} ${output} PARENT_SCOPE)
+endfunction()
+
+add_subdirectory(tests/kernel)
+add_subdirectory(tests/proc)
+
+option(PIMIX_TRIALS "Build the phase 0 trial firmware under trials/" ON)
+if(PIMIX_TRIALS)
+    add_subdirectory(trials/pic)
+    add_subdirectory(trials/bench)
+endif()

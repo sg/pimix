@@ -1,0 +1,54 @@
+#!/bin/sh
+# Clones the third-party sources Pimix builds from, each at a fixed release.
+#
+#   third_party/fetch.sh            what the build needs
+#   third_party/fetch.sh tinycc     also the C compiler tried in trial B of PLAN.md, built to
+#                                   run on this machine; trials/pic uses it when it is there
+set -e
+
+cd "$(dirname "$0")"
+
+fetch() {
+    name=$1 url=$2 tag=$3 commit=$4
+    if [ ! -d "$name" ]; then
+        git clone --quiet --depth 1 --branch "$tag" "$url" "$name"
+    fi
+    found=$(git -C "$name" rev-parse HEAD)
+    if [ "$found" != "$commit" ]; then
+        echo "$name is at $found, expected $commit ($tag)" >&2
+        exit 1
+    fi
+    echo "$name $tag"
+}
+
+fetch picolibc https://github.com/picolibc/picolibc.git 1.8.12 2ae376c6cdf4fef90ca2388ecf7a07457fa63cff
+
+# picolibc is built with meson; the system's is used when there is one
+if ! command -v meson >/dev/null; then
+    fetch meson https://github.com/mesonbuild/meson.git 1.12.1 70598bb7825f0f804fb31ec2795de5e79e7692a0
+fi
+
+# The fork has no releases, so it is held to the commit that trial B was run with.
+fetch_commit() {
+    name=$1 url=$2 commit=$3
+    if [ ! -d "$name" ]; then
+        git init --quiet "$name"
+        git -C "$name" fetch --quiet --depth 1 "$url" "$commit"
+        git -C "$name" checkout --quiet FETCH_HEAD
+    fi
+    found=$(git -C "$name" rev-parse HEAD)
+    if [ "$found" != "$commit" ]; then
+        echo "$name is at $found, expected $commit" >&2
+        exit 1
+    fi
+    echo "$name $commit"
+}
+
+if [ "$1" = tinycc ]; then
+    fetch_commit tinycc https://github.com/matgla/tinycc.git c79fd485c2daab3c70707d5b20f49447d809d3e0
+    if [ ! -x tinycc/armv8m-tcc ]; then
+        # it does not build outside its own source directory
+        (cd tinycc && ./configure --enable-cross >/dev/null && make cross >/dev/null)
+    fi
+    echo "tinycc/armv8m-tcc built"
+fi
