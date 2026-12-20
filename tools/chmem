@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+"""Shows or sets how much memory a Pimix program asks for beyond its data.
+
+    chmem PROGRAM...          show it for each program
+    chmem BYTES PROGRAM...    set it; BYTES may end in K or M, and 0 means the kernel's default
+
+The kernel gives a process one block of memory: the program's data, then this allowance, which
+the heap takes from the bottom and the stack from the top. The default is 64 KB.
+"""
+
+import struct
+import sys
+
+PT_GNU_STACK = 0x6474E551
+DEFAULT = 64 * 1024
+
+
+def stack_header(data, path):
+    """The offset in the file of the program header that carries the allowance."""
+    if data[:6] != b"\x7fELF\x01\x01":
+        sys.exit(f"chmem: {path}: not a 32-bit little-endian ELF file")
+    phoff, = struct.unpack_from("<I", data, 28)
+    phentsize, phnum = struct.unpack_from("<HH", data, 42)
+    for i in range(phnum):
+        at = phoff + i * phentsize
+        if struct.unpack_from("<I", data, at)[0] == PT_GNU_STACK:
+            return at
+    sys.exit(f"chmem: {path}: not a Pimix program (it was not linked by pimix-cc)")
+
+
+def parse_size(text):
+    scale = {"K": 1024, "M": 1024 * 1024}.get(text[-1:].upper(), 1)
+    digits = text[:-1] if scale > 1 else text
+    return int(digits, 0) * scale
+
+
+def main():
+    args = sys.argv[1:]
+    size = None
+    if args and args[0][:1].isdigit():
+        try:
+            size = parse_size(args[0])
+        except ValueError:
+            sys.exit(f"chmem: {args[0]}: not a size")
+        args = args[1:]
+    if not args:
+        sys.exit(__doc__.strip())
+
+    for path in args:
+        with open(path, "r+b" if size is not None else "rb") as f:
+            data = bytearray(f.read())
+            at = stack_header(data, path)
+            if size is not None:
+                # p_memsz is the sixth word of a program header
+                struct.pack_into("<I", data, at + 20, size)
+                f.seek(0)
+                f.write(data)
+            memsz, = struct.unpack_from("<I", data, at + 20)
+        print(f"{path}: {memsz} bytes" if memsz else f"{path}: {DEFAULT} bytes (the default)")
+
+
+if __name__ == "__main__":
+    main()
