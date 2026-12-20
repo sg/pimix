@@ -1,0 +1,9 @@
+# What "mount -a" mounts when the system starts: device, directory, type, options.
+# The SD card's second partition holds /usr, /home, /var and, if it has one, /etc; its first
+# is the FAT partition that a PC and the boot loader read.
+/dev/sd0p2    /mnt/sd   auto  nofail
+/dev/sd0p1    /mnt/fat  auto  nofail
+/mnt/sd/usr   /usr      none  bind,nofail
+/mnt/sd/home  /home     none  bind,nofail
+/mnt/sd/var   /var      none  bind,nofail
+/mnt/sd/etc   /etc      none  bind,nofail

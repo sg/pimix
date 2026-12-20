@@ -1,6 +1,9 @@
 #!/bin/sh
 # Run once by init when the system starts, before the first shell.
 
+# before the hostname is read, since the card may have an /etc of its own
+mount -a
+
 if [ -f /etc/hostname ] && read name < /etc/hostname; then
     hostname "$name"
 fi

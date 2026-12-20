@@ -70,6 +70,39 @@ class SystemTest(unittest.TestCase):
         self.assertEqual(self.command("cd /tmp; pwd"), "/tmp\n")
         self.assertEqual(self.command("seq 1 2000 | sort -rn | sed -n 3p > f; cat f; rm f"), "1998\n")
 
+    def test_mounting(self):
+        at_start = "none on / type tmpfs (rw)\nnone on /dev type tmpfs (rw)\nnone on /proc type proc (rw)\n"
+        self.assertEqual(self.command("mount"), at_start)
+        self.assertEqual(self.command("cat /proc/mounts"), "none / tmpfs rw 0 0\nnone /dev tmpfs rw 0 0\nnone /proc proc rw 0 0\n")
+        # with no card in, the file systems /etc/fstab lists for it are passed over
+        self.assertEqual(self.command("mount -a; echo $?"), "0\n")
+        self.assertEqual(self.command("mount /dev/sd0p2 /mnt/sd"),
+                         "mount: /dev/sd0p2 on /mnt/sd: No such device or address\n")
+        self.assertEqual(self.command("mount /dev/null /mnt/sd"), "mount: /dev/null on /mnt/sd: Block device required\n")
+        self.assertEqual(self.command("mount -t nosuch none /mnt/sd"), "mount: nosuch: no such kind of file system\n")
+
+        self.assertEqual(self.command("mount -t tmpfs none /mnt/sd && echo in memory > /mnt/sd/f && mkdir /mnt/sd/usr"), "")
+        self.assertRegex(self.command("df /mnt/sd/f"), r"^Filesystem +1K-blocks +Used +Available +Use% +Mounted on\n"
+                                                         r"none +8192 +\d+ +\d+ +\d+% /mnt/sd\n$")
+        # a directory mounted a second time has two names, and each leads back the way it came
+        self.assertEqual(self.command("ls /usr"), "share\n")
+        self.assertEqual(self.command("mount -o bind /mnt/sd/usr /usr; ls /usr; echo new > /usr/file; cat /mnt/sd/usr/file"),
+                         "new\n")
+        self.assertEqual(self.command("cd /usr; pwd; cd ..; pwd; cd /mnt/sd/usr; pwd; cd ..; pwd; cd"),
+                         "/usr\n/\n/mnt/sd/usr\n/mnt/sd\n")
+        self.assertEqual(self.command("mount | tail -n 2"),
+                         "none on /mnt/sd type tmpfs (rw)\n/mnt/sd/usr on /usr type tmpfs (bind)\n")
+        self.assertEqual(self.command("umount /mnt/sd"), "umount: /mnt/sd: Device or resource busy\n")
+        self.assertEqual(self.command("umount /usr; ls /usr"), "share\n")
+
+        self.assertEqual(self.command("mount -o remount,ro /mnt/sd; touch /mnt/sd/x"),
+                         "touch: open /mnt/sd/x: Read-only file system\n")
+        self.assertEqual(self.command("mount -o remount,rw /mnt/sd; touch /mnt/sd/x; echo $?"), "0\n")
+        self.assertEqual(self.command("cd /mnt/sd; umount /mnt/sd; cd"), "umount: /mnt/sd: Device or resource busy\n")
+        self.assertEqual(self.command("umount /mnt/sd; ls /mnt/sd; umount /mnt/sd"),
+                         "umount: /mnt/sd: nothing is mounted there\n")
+        self.assertEqual(self.command("mount"), at_start)
+
     def test_library_calls_that_start_a_shell(self):
         self.assertEqual(self.command("calls"),
                          "WRITTEN TO A COMMAND\ncalls: 0 failures\nleft second\nleft first\n")
