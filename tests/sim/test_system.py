@@ -137,7 +137,7 @@ class SystemTest(unittest.TestCase):
         self.typed("cat\r", r"cat\n")
         self.typed("one\r", r"one\none\n")
         self.typed("\x1a", stopped.format("cat"))
-        self.assertEqual(self.command("echo $(($? > 128))"), "1\n")
+        self.assertEqual(self.command("echo $?"), "148\n")
         self.assertRegex(self.command("jobs"), r"^\[1\]\+  Stopped +cat\n$")
         self.typed("fg\r", r"fg\ncat\n")
         self.typed("two\r", r"two\ntwo\n")
@@ -153,6 +153,17 @@ class SystemTest(unittest.TestCase):
         self.assertRegex(self.command("jobs"), rf"^\[1\]\+  Running +{re.escape(job)}\n$")
         self.typed("fg %1\r", r"fg %1\n" + re.escape(job) + r"\n")
         self.typed("\x03", r"\^C\n/\S* # $")
+        self.assertEqual(self.command("jobs"), "")
+
+        # signals have the numbers Linux gives them, of which 19 stops and 18 continues
+        self.assertRegex(self.command(f"{IDLE} &"), r"^\[1\] \d+\n$")
+        self.typed("kill -19 %1\r", "(?m)" + PROMPT)
+        time.sleep(0.3)
+        self.assertRegex(self.command("jobs"), rf"^\[1\]\+  Stopped +{IDLE}\n$")
+        self.typed("kill -18 %1\r", "(?m)" + PROMPT)
+        time.sleep(0.3)
+        self.assertRegex(self.command("jobs"), rf"^\[1\]\+  Running +{IDLE}\n$")
+        self.assertEqual(self.command("kill -10 %1; wait %1; echo $?; kill -l 138"), "138\nUSR1\n")
         self.assertEqual(self.command("jobs"), "")
 
         # what reads the terminal from the background is stopped until it is in the foreground

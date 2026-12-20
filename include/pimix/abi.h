@@ -93,28 +93,39 @@ struct pimix_dirent {
 #define PIMIX_OPEN_MAX      32
 #define PIMIX_ARG_MAX       32768
 
-// Signals. A set of them is a word with bit n for signal n.
+// Signals, numbered as Linux numbers them. A set of them is a word with bit n for signal n.
 #define PIMIX_NSIG      32
 #define PIMIX_SIGHUP    1
 #define PIMIX_SIGINT    2
 #define PIMIX_SIGQUIT   3
 #define PIMIX_SIGILL    4
+#define PIMIX_SIGTRAP   5
 #define PIMIX_SIGABRT   6
+#define PIMIX_SIGBUS    7
 #define PIMIX_SIGFPE    8
 #define PIMIX_SIGKILL   9
-#define PIMIX_SIGBUS    10
+#define PIMIX_SIGUSR1   10
 #define PIMIX_SIGSEGV   11
+#define PIMIX_SIGUSR2   12
 #define PIMIX_SIGPIPE   13
 #define PIMIX_SIGALRM   14
 #define PIMIX_SIGTERM   15
-#define PIMIX_SIGURG    16
-#define PIMIX_SIGSTOP   17
-#define PIMIX_SIGTSTP   18
-#define PIMIX_SIGCONT   19
-#define PIMIX_SIGCHLD   20
+#define PIMIX_SIGSTKFLT 16
+#define PIMIX_SIGCHLD   17
+#define PIMIX_SIGCONT   18
+#define PIMIX_SIGSTOP   19
+#define PIMIX_SIGTSTP   20
 #define PIMIX_SIGTTIN   21
 #define PIMIX_SIGTTOU   22
+#define PIMIX_SIGURG    23
+#define PIMIX_SIGXCPU   24
+#define PIMIX_SIGXFSZ   25
+#define PIMIX_SIGVTALRM 26
+#define PIMIX_SIGPROF   27
 #define PIMIX_SIGWINCH  28
+#define PIMIX_SIGIO     29
+#define PIMIX_SIGPWR    30
+#define PIMIX_SIGSYS    31
 
 // What a process has happen when a signal arrives: handler is one of these or the address of a
 // function, which is called with the signal's number and returns to restorer, code in the C

@@ -144,6 +144,21 @@ static void other(int sig)
     CHECK(calls == 0);
 }
 
+static void test_names(void)
+{
+    char name[SIG2STR_MAX];
+    int sig = 0;
+
+    // the numbers are the ones Linux has, where they differ from picolibc's own
+    CHECK(SIGBUS == 7 && SIGUSR1 == 10 && SIGUSR2 == 12 && SIGCHLD == 17 && SIGCONT == 18);
+    CHECK(SIGSTOP == 19 && SIGTSTP == 20 && SIGURG == 23 && SIGIO == 29 && SIGSYS == 31);
+    CHECK(!strcmp(strsignal(SIGBUS), "Bus error") && !strcmp(strsignal(SIGUSR1), "User defined signal 1"));
+    CHECK(!strcmp(strsignal(SIGTSTP), "Stopped") && !strcmp(strsignal(77), "Unknown signal 77"));
+    CHECK(sig2str(SIGCHLD, name) == 0 && !strcmp(name, "CHLD") && sig2str(0, name) < 0 && sig2str(32, name) < 0);
+    CHECK(str2sig("CONT", &sig) == 0 && sig == SIGCONT && str2sig("19", &sig) == 0 && sig == SIGSTOP);
+    CHECK(str2sig("SIGCONT", &sig) < 0 && str2sig("32", &sig) < 0 && str2sig("", &sig) < 0);
+}
+
 static void test_nesting(void)
 {
     struct sigaction act = { .sa_handler = other };
@@ -621,6 +636,7 @@ int main(int argc, char **argv)
         return child(argv[1]);
 
     test_handler();
+    test_names();
     test_nesting();
     test_kill();
     test_interrupted_calls();

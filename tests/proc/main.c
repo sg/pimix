@@ -7,9 +7,7 @@
 // program.
 
 #include <errno.h>
-#include <signal.h>
 #include <string.h>
-#include <sys/wait.h>
 
 #include "core/banner.h"
 #include "core/fault.h"
@@ -76,7 +74,7 @@ static int crash(const char *what)
 // answered at the address gets the other, and which it is depends on what enforces it.
 static int bad_address(int status)
 {
-    return status == STATUS_SIGNALED(SIGSEGV) || status == STATUS_SIGNALED(SIGBUS);
+    return status == STATUS_SIGNALED(PIMIX_SIGSEGV) || status == STATUS_SIGNALED(PIMIX_SIGBUS);
 }
 
 static void one_pass(void)
@@ -109,7 +107,7 @@ static void one_pass(void)
         regs_pid[i] = SPAWN(regs, argv, no_env);
         CHECK(regs_pid[i] > 0, "regs %u did not start: %d", i, regs_pid[i]);
     }
-    CHECK(process_wait(regs_pid[0], &status, WNOHANG) == 0, "a process that had just started was reported ended");
+    CHECK(process_wait(regs_pid[0], &status, PIMIX_WNOHANG) == 0, "a process that had just started was reported ended");
     for (unsigned i = 0; i < 4; i++) {
         status = ended(regs_pid[i]);
         CHECK(status == STATUS_EXITED(0), "regs %u ended with %#x", i, (unsigned)status);
@@ -125,15 +123,15 @@ static void one_pass(void)
     status = crash("stack-pointer");
     CHECK(bad_address(status), "a system call with a bad stack pointer ended with %#x", (unsigned)status);
     status = crash("undefined");
-    CHECK(status == STATUS_SIGNALED(SIGILL), "an undefined instruction ended with %#x", (unsigned)status);
+    CHECK(status == STATUS_SIGNALED(PIMIX_SIGILL), "an undefined instruction ended with %#x", (unsigned)status);
     status = crash("divide");
-    CHECK(status == STATUS_SIGNALED(SIGFPE), "a division by zero ended with %#x", (unsigned)status);
+    CHECK(status == STATUS_SIGNALED(PIMIX_SIGFPE), "a division by zero ended with %#x", (unsigned)status);
 
     status = crash("kernel-read");
     if (status == STATUS_EXITED(0))
         kprintf("kernel memory is NOT protected from programs (expected in picocalc-sim only)\n");
     else
-        CHECK(status == STATUS_SIGNALED(SIGSEGV), "a read of kernel memory ended with %#x", (unsigned)status);
+        CHECK(status == STATUS_SIGNALED(PIMIX_SIGSEGV), "a read of kernel memory ended with %#x", (unsigned)status);
 
     // files that are not programs, and more arguments than a program may be given
     static const char *const many[3000] = { [0 ... 2998] = "0123456789" };
@@ -172,12 +170,12 @@ static void board_only(int c)
     if (c == 'o') {
         int status = crash("overflow");
 
-        CHECK(status == STATUS_SIGNALED(SIGSEGV), "a stack overflow ended with %#x", (unsigned)status);
+        CHECK(status == STATUS_SIGNALED(PIMIX_SIGSEGV), "a stack overflow ended with %#x", (unsigned)status);
         kprintf("stack overflow test: status %#x\n", (unsigned)status);
     } else if (c == 'k') {
         int status = crash("kernel-write");
 
-        CHECK(status == STATUS_SIGNALED(SIGSEGV), "a write to kernel memory ended with %#x", (unsigned)status);
+        CHECK(status == STATUS_SIGNALED(PIMIX_SIGSEGV), "a write to kernel memory ended with %#x", (unsigned)status);
         kprintf("kernel write test: status %#x\n", (unsigned)status);
     }
 }
