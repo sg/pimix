@@ -1,0 +1,33 @@
+#include "core/banner.h"
+
+#include "core/kprintf.h"
+#include "hardware/clocks.h"
+#include "hardware/psram.h"
+#include "hardware/structs/qmi.h"
+#include "pico/platform.h"
+
+void banner_print(const char *name)
+{
+    static const char *const widths[] = { "serial", "dual", "quad", "?" };
+    uint32_t mhz = clock_get_hz(clk_sys) / 1000000;
+
+    kprintf("\nPimix %s%s\n", name, PIMIX_VERSION);
+    // the ROM version tells A3 from A4, which rp2350_chip_version() reports as the same number
+    kprintf("cpu: RP2350 A%u at %lu MHz\n", rp2350_rom_version(), (unsigned long)mhz);
+
+    // Code runs straight from flash, so how flash is read sets the cost of every instruction
+    // that is not in the cache.
+    for (unsigned chip = 0; chip < 2; chip++) {
+        uint32_t format = qmi_hw->m[chip].rfmt, timing = qmi_hw->m[chip].timing;
+        uint32_t divisor = (timing & QMI_M0_TIMING_CLKDIV_BITS) >> QMI_M0_TIMING_CLKDIV_LSB;
+
+        kprintf("%s: %s read, command %02lx, %lu MHz\n", chip ? "psram bus" : "flash",
+                widths[(format & QMI_M0_RFMT_DATA_WIDTH_BITS) >> QMI_M0_RFMT_DATA_WIDTH_LSB],
+                (unsigned long)(qmi_hw->m[chip].rcmd & QMI_M0_RCMD_PREFIX_BITS),
+                (unsigned long)(mhz / (divisor ? divisor : 256)));
+    }
+
+    if (!psram_is_available())
+        kpanic("no PSRAM found; Pimix needs the Pimoroni Pico Plus 2 W");
+    kprintf("psram: %u KB\n", (unsigned)(psram_get_size() / 1024));
+}
