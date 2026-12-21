@@ -201,6 +201,9 @@ add_custom_command(OUTPUT ${PIMIX_SYSROOT}/lib/libpimix.a
     DEPENDS ${PIMIX_LIB_SOURCES} ${CMAKE_SOURCE_DIR}/lib/pimix/build.sh ${PIMIX_SYSROOT}/lib/libc.a
     COMMENT "Building the Pimix C library layer")
 add_custom_target(pimix_lib DEPENDS ${PIMIX_SYSROOT}/lib/libpimix.a)
+# Both targets have a rule for libc.a, and a parallel make would otherwise run the two at once
+# in one picolibc build directory, which meson refuses.
+add_dependencies(pimix_lib pimix_libc)
 
 # pimix_program(<variable> <name> <source>... [HEADERS <header>...]) builds a Pimix program
 # from C and assembly sources with tools/pimix-cc and puts the path of the executable in
