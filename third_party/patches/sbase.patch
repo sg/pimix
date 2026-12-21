@@ -49,6 +49,50 @@ index d0ff13f..45d67c8 100644
  				break;
  			default:
  				usage();
+diff --git a/sleep.c b/sleep.c
+index 00ea268..73a72cc 100644
+--- a/sleep.c
++++ b/sleep.c
+@@ -1,4 +1,6 @@
+ /* See LICENSE file for copyright and license details. */
++#include <errno.h>
++#include <time.h>
+ #include <unistd.h>
+ 
+ #include "util.h"
+@@ -12,18 +14,28 @@ usage(void)
+ int
+ main(int argc, char *argv[])
+ {
+-	unsigned seconds;
++	struct timespec left = { 0, 0 };
++	const char *p;
++	long scale = 100000000;
+ 
+ 	ARGBEGIN {
+ 	default:
+ 		usage();
+ 	} ARGEND
+ 
+-	if (argc != 1)
++	if (argc != 1 || !*argv[0])
+ 		usage();
+ 
+-	seconds = estrtonum(argv[0], 0, UINT_MAX);
+-	while ((seconds = sleep(seconds)) > 0)
++	/* seconds, and after a point as many digits of a fraction as there are */
++	for (p = argv[0]; *p >= '0' && *p <= '9'; p++)
++		left.tv_sec = left.tv_sec * 10 + (*p - '0');
++	if (*p == '.') {
++		for (p++; *p >= '0' && *p <= '9'; p++, scale /= 10)
++			left.tv_nsec += (*p - '0') * scale;
++	}
++	if (*p)
++		usage();
++	while (nanosleep(&left, &left) < 0 && errno == EINTR)
+ 		;
+ 
+ 	return 0;
 diff --git a/touch.c b/touch.c
 index 637a7d5..aac8af7 100644
 --- a/touch.c
