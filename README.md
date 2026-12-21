@@ -8,7 +8,8 @@ The design, the reasons for it, and the order of work are in [PLAN.md](PLAN.md).
 ## Status
 
 Under construction. `build/pimix.uf2` boots to a shell on the PicoCalc's own screen and keyboard
-and to another on the serial port, with a hundred programs. What exists so far:
+and to another on the serial port, with a hundred programs, and keeps files on the SD card.
+What exists so far:
 
 - A kernel core: preemptive scheduler, timers, memory allocators, fault reports.
 - Processes that run C programs in place from flash, with system calls, memory protection and
@@ -24,9 +25,12 @@ and to another on the serial port, with a hundred programs. What exists so far:
   so less politely, and Ctrl-Z stops it until `fg` or `bg` continues it.
 - `init`, a shell with job control, the utilities of
   [sbase](https://core.suckless.org/sbase/), and the kilo editor.
+- The SD card: the card and its partitions as devices, with a cache that writes behind; the
+  ext2 file system; `mount`, `umount` and `df`; files sent and received over the serial port
+  with XMODEM.
 
-Not yet: the SD card, the network, a compiler on the device. What is in memory is lost at
-power-off, which until the SD card is supported is every file that has been written.
+Not yet: FAT, making and checking file systems on the device, the network, a compiler on the
+device. What is written anywhere but the SD card is in memory, and is lost at power-off.
 
 ## Building
 
@@ -184,6 +188,79 @@ off is done by the keyboard controller, whose firmware has been able to since it
 (Pimix prints the version at start); with an older one `poweroff` stops the system and leaves
 the power on.
 
+## The SD card
+
+The card is `/dev/sd0` and the four partitions its partition table can hold are `/dev/sd0p1`
+to `/dev/sd0p4`; a card with a GUID partition table, or partitions inside an extended one, is
+seen as a card with none. The kernel says what it finds when it starts and whenever a card is
+put in or taken out:
+
+    sd0: SDHC card, 30436 MB
+    sd0p1: 30000 MB, FAT32
+    sd0p2: 435 MB, Linux
+
+Pimix keeps its files in an **ext2** file system, which is what Linux's `mke2fs -t ext2`
+makes: ext3 and ext4 as Linux makes them now have features it does not read, and it says so.
+FAT, which the PicoCalc's boot loader and a PC want the first partition to be, is not read
+yet. When the system starts, `/etc/rc` runs `mount -a`, which mounts what `/etc/fstab` lists:
+
+| What | Where | Unless |
+| --- | --- | --- |
+| the second partition | `/mnt/sd` | there is no card |
+| its `home`, `usr`, `var` and `etc` directories | `/home`, `/usr`, `/var` and `/etc` | the card has no such directory |
+| the first partition | `/mnt/fat` | always, until FAT is read; `mount` says so at each start |
+
+So a card with a `home` directory makes `/home` last, and one without is still there at
+`/mnt/sd`. To have `/etc` last too, copy it once (`cp -r /etc /mnt/sd/etc`); the card's copy
+is then the one in use from the next start on, new firmware or not. A `usr` on the card hides
+the `/usr` the firmware comes with, which holds the fonts.
+
+| Command | What it does |
+| --- | --- |
+| `mount` | lists what is mounted |
+| `mount /dev/sd0p2 /mnt/sd` | mounts a file system; `-r` or `-o ro` so that it cannot be written, `-t ext2` to say what kind it is |
+| `mount -o bind /mnt/sd/src /src` | makes a directory appear in a second place |
+| `mount -o remount,ro /mnt/sd` | changes one that is mounted |
+| `mount -a`, `mount /mnt/sd` | everything in `/etc/fstab`, or the one line of it for that place |
+| `umount /mnt/sd`, `umount -a` | takes one off, or all of them; "busy" means a program is still in it, or a directory of it is mounted somewhere else |
+| `df`, `df -h` | how full each file system is |
+| `sync` | writes what is waiting to the card |
+
+What is written goes to the card within five seconds, and at once with `sync`. **Take the
+card out only after `umount`, or after `halt`, `reboot` or the power key have stopped the
+machine**: those leave the file system marked as clean. One that was not unmounted is still
+mounted the next time, with the message `sd0p2: was not unmounted cleanly; check it with
+fsck.ext2`, and stays so marked until it has been checked, which for now means `e2fsck` on a
+PC. A fault found in the file system while it is in use makes it read-only and says so.
+
+To make a card on a PC, give it a partition table (`fdisk`, `gparted`) with a FAT32 partition
+first and a Linux partition second, and then, with the card's own device in place of `sdX`:
+
+    sudo mke2fs -t ext2 /dev/sdX2
+
+For the simulator, `./build.sh card` makes `build/card.img` with both partitions, to be given
+to `picocalc-sim --card`; `tools/mkcard` makes one of another size or with a directory's files
+in it.
+
+### Sending and receiving files over the serial port
+
+`rx` receives a file and `sx` sends one with XMODEM, over the terminal they are run from, so
+from the shell on the serial port. With picocom, which runs lrzsz's programs for the PC's side
+(`apt install lrzsz`):
+
+    picocom -b 115200 --flow n --send-cmd "sx -vv" --receive-cmd "rx -vv" /dev/ttyUSB0
+
+| To | On Pimix | Then in picocom |
+| --- | --- | --- |
+| send a file to Pimix | `rx -t hello.c` | Ctrl-A Ctrl-S and the file's name on the PC |
+| fetch a file from Pimix | `sx hello.c` | Ctrl-A Ctrl-R and a name for it on the PC |
+
+XMODEM does not say how long a file is: the receiver gets it filled up to a whole number of
+blocks of 128 bytes with the character 0x1a. `rx -t` takes those off again and is the one to
+use for text; without `-t` the file is kept as it came, which is right for a program (the extra
+bytes after its end do no harm) and for anything else that must not lose a 0x1a of its own.
+`sx -k` sends blocks of 1024 bytes, which is quicker.
+
 ## The editor
 
 `kilo FILE` edits a file. It is Salvatore Sanfilippo's kilo as PicoCalc Lua extended it, here
@@ -248,11 +325,11 @@ the names.
 
 | Directory | Contents |
 |---|---|
-| `kernel` | the kernel: `core`, `fs`, `tty`, `drivers` |
+| `kernel` | the kernel: `core`, `fs`, `block`, `tty`, `drivers` |
 | `include/pimix` | what the kernel and programs share: system call numbers, structures |
 | `lib` | the C library for programs |
 | `user` | `init`, the shell, the editor, Pimix's own small programs (`bin`), how sbase's utilities are built, and the files the system starts with |
-| `tools` | tools for the build machine: `pimix-cc`, `mkbootfs`, `chmem` |
+| `tools` | tools for the build machine: `pimix-cc`, `mkbootfs`, `mkcard`, `chmem` |
 | `tests` | tests for the build machine (`host`, `sh`), the simulator (`sim`) and the firmware they run |
 | `trials` | experiments that settled design questions in PLAN.md |
 | `third_party` | `fetch.sh`, which clones what Pimix builds from but does not contain |
