@@ -24,9 +24,37 @@ printf 'an added file\n' > "$work/added"
 "$repo/tools/mkbootfs" -o "$work/boot.img" --mtime 1234567890 --add bin/added="$work/added" \
     --dir tmp=1777 --dir var/empty "$work/root"
 
+# FAT volumes for the FAT driver's test: empty ones from mkfs.fat, the third with clusters of
+# 16 KB that do not begin where the block cache's pieces do, and a card from the simulator's
+# tool that has files on it. Without dosfstools that test is left out; without the tool, the
+# part of it that reads the card is.
+PATH=$PATH:/usr/sbin:/sbin
+mkcard=${PICOCALC_MKCARD:-$(dirname "${PICOCALC_SIM:-$repo/../picocalc_sim/build/picocalc-sim}")/tools/mkcard/picocalc-sim-mkcard}
+fat=0
+if command -v mkfs.fat > /dev/null && command -v fsck.fat > /dev/null; then
+    fat=1
+    mkfs.fat -F 16 -s 4 -C "$work/fat16.img" 10240 > /dev/null
+    mkfs.fat -F 32 -s 1 -C "$work/fat32.img" 36000 > /dev/null
+    mkfs.fat -F 16 -s 32 -a -R 3 -C "$work/fat16big.img" 70000 > /dev/null
+    if [ -x "$mkcard" ]; then
+        mkdir -p "$work/card/sub"
+        printf 'hello\n' > "$work/card/hello.txt"
+        printf 'long\n' > "$work/card/A long file name.text"
+        printf 'x\n' > "$work/card/sub/inner.c"
+        python3 -c 'import sys; sys.stdout.buffer.write(bytes((i * 131 + (i >> 8) * 7 + 4) & 255 for i in range(200000)))' \
+            > "$work/card/sub/pattern.bin"
+        "$mkcard" "$work/card.img" -s 64 "$work/card" > /dev/null
+    fi
+else
+    echo "fat: left out, since mkfs.fat and fsck.fat (dosfstools) are not installed"
+fi
+
 # each test is listed with the kernel sources it needs; one with @ is a source of the tests'.
 # Each is given the boot archive and a directory to keep files of its own in.
 while read -r name sources; do
+    if [ "$name" = test_fat ] && [ $fat = 0 ]; then
+        continue
+    fi
     paths=""
     for source in $sources; do
         case $source in
@@ -43,6 +71,7 @@ test_timer core/timer.c
 test_vfs @fs_stubs.c core/pmem.c fs/vfs.c fs/tmpfs.c fs/dev.c fs/pipe.c fs/bootfs.c block/block.c block/bcache.c
 test_block @fs_stubs.c core/pmem.c fs/vfs.c fs/tmpfs.c fs/dev.c fs/pipe.c block/block.c block/bcache.c
 test_ext2 @fs_stubs.c core/pmem.c fs/vfs.c fs/tmpfs.c fs/dev.c fs/pipe.c block/block.c block/bcache.c fs/ext2.c
+test_fat @fs_stubs.c core/pmem.c fs/vfs.c fs/tmpfs.c fs/dev.c fs/pipe.c fs/fat.c block/block.c block/bcache.c
 test_tty tty/tty.c
 LIST
 exit $status
