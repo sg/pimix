@@ -335,14 +335,17 @@ class ControllerTest(ConsoleTest):
 
     def test_battery_and_backlights(self):
         self.assertEqual(self.command("cat /dev/battery"), "42 charging\n")
-        self.assertEqual(self.command("echo 40 > /dev/kbdlight; cat /dev/kbdlight"), "40\n")
+        # the controller's firmware 1.6 rounds the keyboard's light down to a step of 32
+        self.assertEqual(self.command("echo 40 > /dev/kbdlight; cat /dev/kbdlight"), "32\n")
         self.assertEqual(self.command("echo 300 > /dev/kbdlight; echo $?"), "-sh: write error: Invalid argument\n1\n")
 
         def brightest():
             return max(sum(p) for row in self.sim.screen().pixels for p in row)
 
+        # and the screen's to a step of 16, no higher than 240
+        self.assertEqual(self.command("echo 255 > /dev/backlight; cat /dev/backlight"), "240\n")
         full = brightest()
-        self.assertEqual(self.command("echo 60 > /dev/backlight; cat /dev/backlight"), "60\n")
+        self.assertEqual(self.command("echo 60 > /dev/backlight; cat /dev/backlight"), "48\n")
         self.assertLess(brightest(), full)
         self.assertEqual(self.command("echo 255 > /dev/backlight"), "")
         self.assertEqual(brightest(), full)

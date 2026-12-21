@@ -164,9 +164,10 @@ class ChipTest(DeviceCase):
         self.assertRegex(reading, r"^329\d\n$")
 
     def test_the_lights_and_the_battery(self):
-        self.assertEqual(self.command("backlight; backlight 100; backlight; cat /dev/backlight"), "255\n100\n100\n")
-        self.assertEqual(self.command("backlight -k 7; backlight -k; backlight 300; echo $?"),
-                         "7\nusage: backlight [-k] [LEVEL]      LEVEL is 0 to 255\n2\n")
+        # the simulator starts the light at 255, and the controller's firmware 1.6 rounds levels to steps
+        self.assertEqual(self.command("backlight; backlight 96; backlight; cat /dev/backlight"), "255\n96\n96\n")
+        self.assertEqual(self.command("backlight -k 64; backlight -k; backlight 300; echo $?"),
+                         "64\nusage: backlight [-k] [LEVEL]      LEVEL is 0 to 255\n2\n")
         self.assertRegex(self.command("battery"), r"^battery: \d+%, (dis)?charging\nsupply:  (4\.9|5\.0)\d V\n$")
 
     def test_the_button(self):
