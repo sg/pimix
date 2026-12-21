@@ -8,7 +8,7 @@ The design, the reasons for it, and the order of work are in [PLAN.md](PLAN.md).
 ## Status
 
 Under construction. `build/pimix.uf2` boots to a shell on the PicoCalc's own screen and keyboard
-and to another on the serial port, with a hundred programs, and keeps files on the SD card.
+and to another on the serial port, with more than a hundred programs, and keeps files on the SD card.
 What exists so far:
 
 - A kernel core: preemptive scheduler, timers, memory allocators, fault reports.
@@ -29,6 +29,10 @@ What exists so far:
   ext2 and FAT file systems; `mount`, `umount` and `df`; `fdisk`, `mkfs.fat`, `mkfs.ext2` and
   `fsck.ext2`; files sent and received over the serial port with XMODEM.
 - `/proc`, and `ps`, `free` and `dmesg`, which read it.
+- The rest of the hardware as files under `/dev`: the header's pins as inputs and outputs,
+  square waves, an I2C bus and a second serial port; the converter for voltages; sound; the
+  screen's pixels and the keyboard's keys as they go down and up; the clock, random numbers
+  and the watchdog; and the mainboard's PSRAM as a second disk.
 
 Not yet: the network, a compiler on the device. What is written anywhere but the SD card is in
 memory, and is lost at power-off.
@@ -170,6 +174,9 @@ only in the font the system starts with; in the others they are `+`, `-` and `|`
 | `/dev/kbdlight` | the keyboard's brightness, 0 to 255 | sets it |
 | `/dev/battery` | the charge in percent and `charging` or `discharging` | |
 
+`backlight 80` and `backlight -k 80` set the two, and print them when given no number.
+`battery` prints the charge and the voltage that reaches the processor's board.
+
 At 10% the kernel logs a warning, and at 3% it has the system shut down as the power key does.
 Neither happens until the battery has been seen charging or above 10%, so that a PicoCalc run
 from USB with no cells in it stays on.
@@ -296,6 +303,136 @@ use for text; without `-t` the file is kept as it came, which is right for a pro
 bytes after its end do no harm) and for anything else that must not lose a 0x1a of its own.
 `sx -k` sends blocks of 1024 bytes, which is quicker.
 
+## The hardware as files
+
+Everything below is read and written with the ordinary commands, so a shell script can use it.
+`ls /dev` lists what there is.
+
+### The pins of the header
+
+Six of the processor's pins are on the PicoCalc's right-hand header: 2, 3, 4, 5, 21 and 28.
+Each can be put to one use at a time, and `cat /proc/pins` shows which has which. A use that
+finds its pin taken fails with "Device or resource busy".
+
+| Use | Files | Pins |
+| --- | --- | --- |
+| an input or an output | `/dev/gpio/N` | any |
+| a square wave | `/dev/pwm/N` | any, but see below |
+| I2C | `/dev/i2c0` | 4 (SDA) and 5 (SCL), while a program has it open |
+| a serial port | `/dev/ttyS1` | 4 (transmit) and 5 (receive), while a program has it open |
+| the mainboard's PSRAM | `/dev/ram0` | 2, 3 and 21, while it is open or mounted |
+| a voltage | `/dev/adc/2` | 28, which can be anything else at the same time |
+
+**Inputs and outputs.** Reading `/dev/gpio/N` gives `0` or `1`. Writing `in`, `up` or `down`
+makes the pin an input, plain or with a pull up or down; `out`, `0` or `1` makes it an output.
+The `gpio` command does the same and is shorter:
+
+```sh
+gpio                    # every pin: how it is set and its level
+gpio 4 1                # pin 4 an output, high
+gpio 28 up; gpio 28     # pin 28 an input pulled up, then its level
+gpio 28 wait fall 10    # waits up to 10 seconds for it to go low; exit status 1 if it does not
+gpio 4 in               # gives pin 4 up
+```
+
+A pin stays as it was set after the command has ended, and stays taken until it is `in` again.
+This blinks pin 4 until pin 28 is joined to ground:
+
+```sh
+gpio 28 up
+while [ $(gpio 28) = 1 ]; do gpio 4 1; sleep 0.2; gpio 4 0; sleep 0.2; done
+gpio 4 in; gpio 28 in
+```
+
+On the first RP2350s (revision A2, which Pimix prints at start) a pin pulled down is read
+correctly but an edge on it is noticed up to a hundredth of a second late.
+
+**Square waves.** `echo 1000 25 > /dev/pwm/4` puts 1000 Hz on pin 4, high for 25% of each wave
+(50% if no second number is given); `echo off > /dev/pwm/4` stops it. From 10 Hz to 1 MHz. Pins
+2 and 3 share a counter and so must have the same frequency, as must 4 and 5; pin 21 is the
+same output as pin 5, so only one of those two can be a wave at a time.
+
+**I2C.** `i2c scan` lists the addresses at which something answers, `i2c get 0x48 0 2` reads
+two bytes from register 0 of the device at 0x48, `i2c write 0x48 1 0x60` writes bytes to it and
+`i2c read 0x48 4` reads without writing first. `-s 400000` sets the speed, which is 100000 bits
+a second otherwise. Programs use `ioctl` on `/dev/i2c0`; see `include/pimix/abi.h`.
+
+**The second serial port.** `/dev/ttyS1` is 115200 baud, 8 data bits, no parity until told
+otherwise, and passes bytes as they are, with no echo and no editing of lines:
+
+```sh
+stty 9600 < /dev/ttyS1          # the speed is kept until the next restart
+cat /dev/ttyS1 &                # what arrives
+echo hello > /dev/ttyS1         # what is sent
+```
+
+`stty 9600` with no file changes the speed of the terminal it is typed at, the USB-C port
+included, so the terminal program on the PC must change with it.
+
+### Voltages, the button and the processor's temperature
+
+| File | What reading it gives |
+| --- | --- |
+| `/dev/adc/2` | the voltage on pin 28 of the header, in millivolts, 0 to 3300 |
+| `/dev/adc/vsys` | the voltage that reaches the processor's board, in millivolts |
+| `/dev/adc/temp` | the processor's temperature in degrees Celsius, such as `31.4` |
+| `/dev/button` | `1` while the button marked BOOT on the processor's board is held down |
+
+### Sound
+
+`beep` plays a tone, 440 Hz for a fifth of a second unless told otherwise: `beep -f 880 -l 500`.
+`play` plays WAV files that are not compressed, or samples alone when told their rate:
+
+```sh
+play tune.wav
+play -r 22050 -b 16 -c 2 samples.raw
+```
+
+What is written to `/dev/audio` is played as 8000 samples a second, 8 bits each without a sign,
+until a program asks otherwise with `ioctl`: 4000 to 48000 a second, 8 or 16 bits, one channel
+or two. One program has it at a time. The first sound after the system starts begins a fifth
+of a second late, while the output is brought up slowly so as not to thump.
+
+### The screen's pixels and the keys
+
+`/dev/fb0` is the screen as 320 rows of 320 pixels, two bytes each, the low byte first: 5 bits
+of red, 6 of green and 5 of blue. While a program has it open the screen is that program's, and
+the terminals draw nothing; when the last closes it they are drawn again with whatever was
+written to them meanwhile. `dd if=picture.raw of=/dev/fb0` shows a picture for as long as `dd`
+runs, so a script keeps it open: `(cat picture.raw; sleep 5) > /dev/fb0`.
+
+`/dev/kbd` gives two bytes for everything a key does: 1 for pressed, 2 for held or 3 for let
+go, then the key. While a program has it open the keys type nothing at the terminals. The power
+key, Ctrl+Alt+Del and Alt with F1 to F4 work as always. The codes of the keys are in
+`include/pimix/abi.h`.
+
+### The clock, random numbers and the watchdog
+
+The time is set with `date` (`date 122114302026` is 14:30 on 21 December 2026) and is kept
+through a restart, but not through the power being off: the PicoCalc has no clock battery, and
+a system that has been off starts at the beginning of 2026. `/dev/rtc` is the same clock as a
+number of seconds since 1970, to read or to write.
+
+`/dev/random` and `/dev/urandom` are the same: bytes from the processor's hardware source of
+random numbers.
+
+`/dev/watchdog` restarts the PicoCalc unless it is written to at least every 8 seconds, from
+the first write on. Writing `V` and closing it stops it again; closing it any other way leaves
+it running, so that a program that dies is noticed.
+
+### The mainboard's PSRAM
+
+`/dev/ram0` is the 8 MB of PSRAM soldered to the PicoCalc's mainboard, as a disk. It keeps what
+is on it through a restart, and loses it when the power goes off.
+
+```sh
+mkfs.ext2 /dev/ram0             # once after each power-on
+mount /dev/ram0 /mnt/ram
+```
+
+It has pins 2, 3 and 21 of the header while it is open or mounted, and gives them back when it
+is not. A line in `/etc/fstab` that mounts it at start is there with a `#` in front.
+
 ## The editor
 
 `kilo FILE` edits a file. It is Salvatore Sanfilippo's kilo as PicoCalc Lua extended it, here
@@ -364,6 +501,7 @@ the names.
 | `free` | memory in KB: the 8 MB of PSRAM that programs get, and the kernel's own SRAM |
 | `dmesg` | what the kernel has said since it started |
 | `cat /proc/mounts`, `/proc/programs`, `/proc/uptime`, `/proc/version` | what `mount` lists; the programs read from the card that are held in memory; seconds since the start; the kernel's version |
+| `cat /proc/pins`, `/proc/gpio` | which use has each of the processor's pins; how the header's pins are set |
 
 A program run from the card is read into memory once however many processes run it, and is
 kept there after the last has ended, until its file changes or the memory is wanted.
