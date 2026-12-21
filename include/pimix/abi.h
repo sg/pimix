@@ -289,6 +289,53 @@ struct pimix_winsize {
 // writes what is waiting to be written, and forgets what has been read
 #define PIMIX_BLKFLSBUF    0x4204
 
+// What a read of /dev/kbd gives, any number of them at a time: what a key of the PicoCalc's
+// keyboard did and which key. While a program has the device open the keys type nothing at
+// the terminals; the power key, Ctrl+Alt+Del and Alt with F1 to F4 still do what they do.
+// A key that types a character has that character for its code, with Shift already applied
+// to it, and the others have the codes below.
+#define PIMIX_KEY_PRESSED  1
+#define PIMIX_KEY_HELD     2
+#define PIMIX_KEY_RELEASED 3
+
+struct pimix_key_event {
+    uint8_t what;
+    uint8_t key;
+};
+
+#define PIMIX_KEY_BACKSPACE 0x08
+#define PIMIX_KEY_TAB       0x09
+#define PIMIX_KEY_ENTER     0x0a
+#define PIMIX_KEY_F1        0x81
+#define PIMIX_KEY_F2        0x82
+#define PIMIX_KEY_F3        0x83
+#define PIMIX_KEY_F4        0x84
+#define PIMIX_KEY_F5        0x85
+#define PIMIX_KEY_F6        0x86
+#define PIMIX_KEY_F7        0x87
+#define PIMIX_KEY_F8        0x88
+#define PIMIX_KEY_F9        0x89
+#define PIMIX_KEY_F10       0x90
+#define PIMIX_KEY_POWER     0x91
+#define PIMIX_KEY_ALT       0xa1
+#define PIMIX_KEY_SHIFT_L   0xa2
+#define PIMIX_KEY_SHIFT_R   0xa3
+#define PIMIX_KEY_SYM       0xa4
+#define PIMIX_KEY_CTRL      0xa5
+#define PIMIX_KEY_ESC       0xb1
+#define PIMIX_KEY_LEFT      0xb4
+#define PIMIX_KEY_UP        0xb5
+#define PIMIX_KEY_DOWN      0xb6
+#define PIMIX_KEY_RIGHT     0xb7
+#define PIMIX_KEY_CAPS      0xc1
+#define PIMIX_KEY_BREAK     0xd0
+#define PIMIX_KEY_INSERT    0xd1
+#define PIMIX_KEY_HOME      0xd2
+#define PIMIX_KEY_DEL       0xd4
+#define PIMIX_KEY_END       0xd5
+#define PIMIX_KEY_PAGE_UP   0xd6
+#define PIMIX_KEY_PAGE_DOWN 0xd7
+
 // The requests ioctl() takes on /dev/i2c0, the I2C bus on pins 4 (SDA) and 5 (SCL) of the
 // header. PIMIX_I2C_TRANSFER writes bytes to the device at a 7-bit address and then reads
 // bytes from it, either part left out if its count is 0; the read follows the write with a

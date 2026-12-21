@@ -218,6 +218,22 @@ class ScreenTest(DeviceCase):
             time.sleep(0.05)
         self.assertEqual(after.text, before.text + " behind the picture")
 
+    def test_keys_as_they_are_pressed_and_let_go(self):
+        before = self.sim.expect_screen(r"(?m)^/\S* #$").text
+        self.sim.send("dd if=/dev/kbd bs=2 count=4 2>/dev/null | od -A n -t x1\r")
+        time.sleep(0.3)
+        self.sim.key("a")
+        self.sim.key("shift+b")
+        # each key is pressed (1) and let go (3), and Shift is a key like any other
+        events = self.sim.expect(r"(?m)od -A n -t x1\n((?s:.*?))" + PROMPT).group(1).split()
+        self.assertEqual(events[:4], ["1", "61", "3", "61"], events)
+        self.assertEqual(events[4], "1", events)
+        self.assertIn(events[5], ("a2", "a3"), events)
+        # none of it was typed at the terminal, as keys are again once the device is closed
+        self.assertEqual(self.sim.screen().text, before)
+        self.sim.type("echo typed\n")
+        self.sim.expect_screen(r"(?m)^typed$")
+
 
 def sounds(path):
     """The sounds in a recording picocalc-sim made, each as the pitch on the left, the pitch

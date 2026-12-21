@@ -2,12 +2,16 @@
 // times a second because the controller has no way to say that something happened, and turns
 // each key into the bytes a terminal sends for it.
 
+#include <errno.h>
 #include <string.h>
 
+#include "core/arch.h"
 #include "core/kprintf.h"
 #include "core/sched.h"
 #include "core/signal.h"
 #include "drivers/kbc.h"
+#include "fs/dev.h"
+#include "pimix/abi.h"
 #include "tty/vt.h"
 
 #define KEY_ALT       0xa1
@@ -46,6 +50,67 @@
 // shift has a bit for each of the two Shift keys
 static uint8_t ctrl, alt, shift;
 static uint8_t repeating;
+
+// What the keys have done, for programs that have /dev/kbd open: while any has, the keys go
+// to them and type nothing at a terminal. When the queue is full the oldest is dropped.
+#define RAW_EVENTS 64
+static struct pimix_key_event raw[RAW_EVENTS];
+static unsigned raw_head, raw_count, raw_opens;
+static struct waitq raw_wait = WAITQ_INIT(raw_wait);
+
+static void raw_put(uint8_t what, uint8_t key)
+{
+    if (raw_count == RAW_EVENTS) {
+        raw_head = (raw_head + 1) % RAW_EVENTS;
+        raw_count--;
+    }
+    raw[(raw_head + raw_count++) % RAW_EVENTS] = (struct pimix_key_event){ what, key };
+    waitq_wake_all(&raw_wait);
+}
+
+static int raw_open(struct file *f)
+{
+    (void)f;
+    if (!raw_opens++) {
+        raw_head = raw_count = 0;
+        repeating = 0;
+    }
+    return 0;
+}
+
+static void raw_close(struct file *f)
+{
+    (void)f;
+    raw_opens--;
+}
+
+static long raw_read(struct file *f, void *buf, size_t n)
+{
+    struct pimix_key_event *out = buf;
+    size_t events = n / sizeof *out, done = 0;
+
+    if (!events)
+        return n ? -EINVAL : 0;
+    while (!raw_count) {
+        if (f->flags & PIMIX_O_NONBLOCK)
+            return -EAGAIN;
+
+        uint32_t state = irq_save();
+        int err = raw_count ? 0 : waitq_sleep_signal(&raw_wait, 0);
+
+        irq_restore(state);
+        if (err == -EINTR)
+            return -EINTR;
+    }
+    while (done < events && raw_count) {
+        out[done++] = raw[raw_head];
+        raw_head = (raw_head + 1) % RAW_EVENTS;
+        raw_count--;
+    }
+    return (long)(done * sizeof *out);
+}
+
+static const struct file_ops raw_ops = { .open = raw_open, .close = raw_close, .read = raw_read };
 
 // The bytes for a key, as the Linux console sends them, which is what TERM=linux promises;
 // returns how many, which is 0 for a key that types nothing.
@@ -130,6 +195,8 @@ static void key_event(uint8_t what, uint8_t key)
 {
     int down = what == KBC_KEY_PRESSED;
 
+    if (raw_opens)
+        raw_put(what, key);
     switch (key) {
     case KEY_CTRL:
         if (what != KBC_KEY_HELD)
@@ -158,7 +225,7 @@ static void key_event(uint8_t what, uint8_t key)
         return;
     }
     if (what == KBC_KEY_HELD) {
-        if (key != KEY_POWER)
+        if (key != KEY_POWER && !raw_opens)
             repeating = key;
         return;
     }
@@ -171,7 +238,7 @@ static void key_event(uint8_t what, uint8_t key)
         signal_post(1, PIMIX_SIGINT);
     } else if (alt && key >= KEY_F1 && key < KEY_F1 + VT_COUNT) {
         vt_switch(key - KEY_F1);
-    } else {
+    } else if (!raw_opens) {
         type(key);
     }
 }
@@ -238,5 +305,7 @@ static void keyboard_task(void *arg)
 
 void keyboard_init(void)
 {
+    if (dev_register("kbd", &raw_ops, 0444, NULL) < 0)
+        kprintf("keyboard: no room for /dev/kbd\n");
     kthread_create("keyboard", keyboard_task, NULL, PRIO_KERNEL, KSTACK_SIZE);
 }
