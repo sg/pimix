@@ -228,6 +228,15 @@ endfunction()
 
 # The files the system starts with, which the kernel image carries.
 add_subdirectory(user)
+
+# The compiler that runs on Pimix, with the headers and libraries it needs, laid out in
+# build/card as they go on the SD card. It is 1.8 MB, which the kernel image has no room for.
+add_custom_target(pimix_card_tree
+    COMMAND ${CMAKE_COMMAND} -E env PIMIX_SYSROOT=${PIMIX_SYSROOT}
+            ${CMAKE_SOURCE_DIR}/user/cc/build.sh ${CMAKE_BINARY_DIR}/cc ${CMAKE_BINARY_DIR}/card
+    DEPENDS pimix_lib pimix_libc
+    COMMENT "Building the C compiler for the SD card"
+    VERBATIM)
 set_source_files_properties(kernel/bootfs_image.S PROPERTIES
     OBJECT_DEPENDS "${PIMIX_BOOTFS}"
     COMPILE_OPTIONS "-Wa,-I${CMAKE_BINARY_DIR}/user")

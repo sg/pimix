@@ -1,0 +1,25 @@
+diff --git a/source/driver/libtcc.c b/source/driver/libtcc.c
+index 06243e2..2299e3d 100644
+--- a/source/driver/libtcc.c
++++ b/source/driver/libtcc.c
+@@ -4915,7 +4915,6 @@ PUB_FUNC int tcc_parse_args(TCCState *s, int *pargc, char ***pargv, int optind)
+       s->march_str = optarg;
+       break;
+     case TCC_OPTION_mpic_data_is_text_relative:
+-      printf("Setting text and data separation to: 1\n");
+       s->text_and_data_separation = 1;
+       break;
+     case TCC_OPTION_slow_memory:
+diff --git a/source/include/tcc.h b/source/include/tcc.h
+index 30c9848..75aa208 100644
+--- a/source/include/tcc.h
++++ b/source/include/tcc.h
+@@ -221,7 +221,7 @@ static inline unsigned tcc_getclock_us(void)
+ #define TCC_TARGET_YAFF 1
+ 
+ /* only native compiler supports -run */
+-#if defined _WIN32 == defined TCC_TARGET_PE && defined __APPLE__ == defined TCC_TARGET_MACHO
++#if defined _WIN32 == defined TCC_TARGET_PE && defined __APPLE__ == defined TCC_TARGET_MACHO && !defined __pimix__
+ #if defined __i386__ && defined TCC_TARGET_I386 && !defined TCC_IS_NATIVE
+ #define TCC_IS_NATIVE
+ #elif defined __x86_64__ && defined TCC_TARGET_X86_64 && !defined TCC_IS_NATIVE

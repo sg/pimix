@@ -1,9 +1,9 @@
 #!/bin/sh
-# Clones the third-party sources Pimix builds from, each at a fixed release.
+# Clones the third-party sources Pimix builds from, each at a fixed release: picolibc, sbase for
+# the utilities, and the C compiler that runs on Pimix, which is also built to run on this
+# machine, for the parts of it that are compiled with it.
 #
-#   third_party/fetch.sh            what the build needs: picolibc, and sbase for the utilities
-#   third_party/fetch.sh tinycc     also the C compiler tried in trial B of PLAN.md, built to
-#                                   run on this machine; trials/pic uses it when it is there
+#   third_party/fetch.sh
 set -e
 
 cd "$(dirname "$0")"
@@ -53,11 +53,14 @@ if git -C sbase apply --check ../patches/sbase.patch 2>/dev/null; then
     git -C sbase apply ../patches/sbase.patch
 fi
 
-if [ "$1" = tinycc ]; then
-    fetch_commit tinycc https://github.com/matgla/tinycc.git c79fd485c2daab3c70707d5b20f49447d809d3e0
-    if [ ! -x tinycc/armv8m-tcc ]; then
-        # it does not build outside its own source directory
-        (cd tinycc && ./configure --enable-cross >/dev/null && make cross >/dev/null)
-    fi
-    echo "tinycc/armv8m-tcc built"
+# The compiler's patch lets it be built as a Pimix program, which cannot run what it compiles
+# in its own memory, and silences a message it printed on every compile.
+fetch_commit tinycc https://github.com/matgla/tinycc.git c79fd485c2daab3c70707d5b20f49447d809d3e0
+if git -C tinycc apply --check ../patches/tinycc.patch 2>/dev/null; then
+    git -C tinycc apply ../patches/tinycc.patch
 fi
+if [ ! -x tinycc/armv8m-tcc ] || [ tinycc/source/driver/libtcc.c -nt tinycc/armv8m-tcc ]; then
+    # it does not build outside its own source directory
+    (cd tinycc && ./configure --enable-cross >/dev/null && make cross >/dev/null)
+fi
+echo "tinycc/armv8m-tcc built"
