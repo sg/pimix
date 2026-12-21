@@ -1,7 +1,9 @@
-// ftpd: lets other machines read and write the files here with an FTP client.
+// ftpd: lets the users of this machine read and write their files from another with an FTP
+// client. Each connection is served by a copy of this program started for it, which becomes
+// the user once the password has been given, so that it can do only what the user could.
 //
-// It asks for no password and everyone who connects is root, so it is for a network on which
-// everyone is trusted. Each connection is served by a copy of this program started for it.
+// Passwords and files cross the network as they are, so it is for a network on which nobody
+// is listening who should not.
 
 #include <dirent.h>
 #include <fcntl.h>
@@ -15,6 +17,7 @@
 #include <sys/wait.h>
 #include <time.h>
 
+#include "account.h"
 #include "netutil.h"
 
 // How long a client is waited for: to send its next command, and to connect for a transfer.
@@ -27,6 +30,9 @@ static FILE *control;
 // where the client is to connect for the next transfer, or -1
 static int passive = -1;
 static char renaming[1024];
+// the name given by USER, and whether its password has been given since
+static char user[64];
+static int logged_in;
 
 static void reply(const char *format, ...)
 {
@@ -180,6 +186,30 @@ static void transfer(const char *path, int storing, int appending)
         reply("226 Done");
 }
 
+// Checks the password for the name given before it, and becomes that user.
+static void log_in(const char *password)
+{
+    char hash[HASH_MAX];
+    const struct passwd *pw = user[0] ? getpwnam(user) : NULL;
+
+    // an account without a password is open only at a terminal of this machine
+    if (!pw || account_hash(user, hash, sizeof hash) < 0 || !account_check(hash, password)) {
+        sleep(2);
+        reply("530 That name and password do not go together");
+        return;
+    }
+    if (account_become(pw) < 0) {
+        reply("530 Could not become %s: %s", user, strerror(errno));
+        return;
+    }
+    if (chdir(pw->pw_dir) < 0 && chdir("/") < 0) {
+        reply("530 No directory to start in");
+        return;
+    }
+    logged_in = 1;
+    reply("230 Welcome, %s", user);
+}
+
 // Serves the one client whose connection is the standard input.
 static int session(void)
 {
@@ -204,9 +234,22 @@ static int session(void)
             arg = line + strlen(line);
 
         if (!strcasecmp(line, "USER")) {
-            reply("230 Anyone may come in");
+            if (logged_in) {
+                reply("530 Connect again to be someone else");
+            } else {
+                snprintf(user, sizeof user, "%s", arg);
+                reply("331 And the password?");
+            }
         } else if (!strcasecmp(line, "PASS")) {
-            reply("230 No password is needed");
+            if (logged_in)
+                reply("230 Already in");
+            else
+                log_in(arg);
+        } else if (!strcasecmp(line, "QUIT")) {
+            reply("221 Goodbye");
+            return 0;
+        } else if (!logged_in) {
+            reply("530 Give a name and a password first");
         } else if (!strcasecmp(line, "SYST")) {
             reply("215 UNIX Type: L8");
         } else if (!strcasecmp(line, "FEAT")) {
@@ -267,9 +310,6 @@ static int session(void)
             else
                 reply("250 Renamed");
             renaming[0] = 0;
-        } else if (!strcasecmp(line, "QUIT")) {
-            reply("221 Goodbye");
-            return 0;
         } else {
             reply("502 %s is not something this server does", line);
         }

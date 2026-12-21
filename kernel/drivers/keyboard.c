@@ -313,7 +313,7 @@ static void keyboard_task(void *arg)
 
 void keyboard_init(void)
 {
-    if (dev_register("kbd", &raw_ops, 0444, NULL) < 0)
+    if (dev_register("kbd", &raw_ops, 0440, NULL) < 0)
         kprintf("keyboard: no room for /dev/kbd\n");
     kthread_create("keyboard", keyboard_task, NULL, PRIO_KERNEL, KSTACK_SIZE);
 }

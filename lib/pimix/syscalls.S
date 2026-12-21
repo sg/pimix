@@ -132,3 +132,5 @@ vfork:
     syscall setsockopt, SYS_setsockopt
     syscall getsockopt, SYS_getsockopt
     syscall resolve, SYS_resolve
+    syscall setgroups, SYS_setgroups
+    syscall getgroups, SYS_getgroups

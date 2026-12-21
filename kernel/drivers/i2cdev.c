@@ -97,5 +97,5 @@ static const struct file_ops i2c_dev_ops = { .open = i2c_dev_open, .close = i2c_
 
 int i2c_dev_init(void)
 {
-    return dev_register("i2c0", &i2c_dev_ops, 0666, NULL);
+    return dev_register("i2c0", &i2c_dev_ops, 0660, NULL);
 }

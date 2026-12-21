@@ -1,7 +1,7 @@
-// telnetd: gives whoever connects a shell on a terminal of their own.
+// telnetd: gives whoever connects a terminal of their own, on which login asks who they are.
 //
-// It asks for no password and every shell it starts is root's, so it is for a network on
-// which everyone is trusted.
+// Everything typed, passwords included, crosses the network as it is, so it is for a network
+// on which nobody is listening who should not.
 
 #include <fcntl.h>
 #include <poll.h>
@@ -9,12 +9,13 @@
 #include <signal.h>
 #include <spawn.h>
 #include <stdlib.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 
 #include "netutil.h"
 
 #define SESSIONS 4
-#define SHELL    "/bin/sh"
+#define LOGIN    "/bin/login"
 
 // The bytes of the protocol that are not what was typed.
 enum { SE = 240, SB = 250, WILL = 251, WONT = 252, DO = 253, DONT = 254, IAC = 255 };
@@ -179,11 +180,14 @@ static void begin(int sock)
 
     posix_spawn_file_actions_t actions;
     posix_spawnattr_t attr;
-    // the name's dash has the shell read /etc/profile, as one that init starts does
-    char *argv[] = { "-sh", NULL };
-    char *environment[] = { "HOME=/root", "PATH=/bin:/usr/bin", "SHELL=" SHELL, "USER=root", "LOGNAME=root", "TERM=vt100", NULL };
+    // -r has login refuse an account that has no password
+    char *argv[] = { "login", "-r", NULL };
+    char *environment[] = { "PATH=/bin:/usr/bin", "TERM=vt100", NULL };
     int err;
 
+    // the terminal may have been left as its last user's
+    if (chown(terminal, 0, 0) < 0 || chmod(terminal, 0620) < 0)
+        perror(terminal);
     posix_spawn_file_actions_init(&actions);
     posix_spawnattr_init(&attr);
     // opened by the shell itself, as the leader of a new session, the terminal becomes the
@@ -192,7 +196,7 @@ static void begin(int sock)
     posix_spawn_file_actions_adddup2(&actions, 0, 1);
     posix_spawn_file_actions_adddup2(&actions, 0, 2);
     posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSID);
-    err = posix_spawn(&s->shell, SHELL, &actions, &attr, argv, environment);
+    err = posix_spawn(&s->shell, LOGIN, &actions, &attr, argv, environment);
     posix_spawn_file_actions_destroy(&actions);
     posix_spawnattr_destroy(&attr);
     close(slave);

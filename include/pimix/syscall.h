@@ -101,6 +101,9 @@
 // for testing have it.
 #define SYS_selftest      99
 
-#define SYS_COUNT         103
+#define SYS_setgroups     103
+#define SYS_getgroups     104
+
+#define SYS_COUNT         105
 
 #endif

@@ -14,12 +14,14 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/reboot.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
 #define SHELL "/bin/sh"
 #define TTYS  "/etc/ttys"
+#define LOGIN "/bin/login"
 #define CLOCK_FILE "/var/lib/clock"
 
 #define TERMINALS 8
@@ -33,6 +35,8 @@
 struct terminal {
     char device[5 + 16];
     char term[5 + 16];
+    // whoever comes to the terminal is asked who they are, where otherwise they get root's shell
+    int asks;
     pid_t shell;
     time_t started;
     time_t not_before;
@@ -61,7 +65,8 @@ static time_t now(void)
     return t.tv_sec;
 }
 
-// Each line gives a terminal's device under /dev and what TERM is to be for its shell.
+// Each line gives a terminal's device under /dev, what TERM is to be for its shell, and
+// "login" if the terminal is to ask for a name and password.
 static void read_terminals(void)
 {
     FILE *f = fopen(TTYS, "r");
@@ -73,10 +78,12 @@ static void read_terminals(void)
     while (n < TERMINALS && fgets(line, sizeof line, f)) {
         char *device = strtok(line, " \t\n");
         char *term = device ? strtok(NULL, " \t\n") : NULL;
+        char *how = term ? strtok(NULL, " \t\n") : NULL;
 
         if (!device || *device == '#')
             continue;
         memset(&terminals[n], 0, sizeof terminals[n]);
+        terminals[n].asks = how && !strcmp(how, "login");
         snprintf(terminals[n].device, sizeof terminals[n].device, "/dev/%s", device);
         snprintf(terminals[n].term, sizeof terminals[n].term, "TERM=%s", term ? term : "dumb");
         n++;
@@ -88,7 +95,7 @@ static void read_terminals(void)
 
 // Starts a shell: on a terminal, as one that someone has logged in to, or to run the script
 // that argv gives with the console init itself has.
-static pid_t start(char *const argv[], const struct terminal *on)
+static pid_t start(const char *program, char *const argv[], const struct terminal *on)
 {
     char *environment[] = {
         "HOME=/root", "PATH=/bin:/usr/bin", "SHELL=" SHELL, "USER=root", "LOGNAME=root", on ? (char *)on->term : NULL, NULL,
@@ -104,6 +111,9 @@ static pid_t start(char *const argv[], const struct terminal *on)
             posix_spawn_file_actions_destroy(&actions);
     }
     if (!err && on) {
+        // the terminal may have been left as the last user's
+        if (chown(on->device, 0, 0) < 0 || chmod(on->device, 0620) < 0)
+            say(on->device, strerror(errno));
         // The shell gets a session of its own, and the first terminal a session's leader
         // opens becomes the session's, which is what makes the interrupt key work there.
         err = posix_spawn_file_actions_addopen(&actions, 0, on->device, O_RDWR, 0);
@@ -115,12 +125,12 @@ static pid_t start(char *const argv[], const struct terminal *on)
             err = posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSID);
     }
     if (!err) {
-        err = posix_spawn(&pid, SHELL, &actions, &attr, argv, environment);
+        err = posix_spawn(&pid, program, &actions, &attr, argv, environment);
         posix_spawn_file_actions_destroy(&actions);
         posix_spawnattr_destroy(&attr);
     }
     if (err) {
-        say(on ? on->device : SHELL, strerror(err));
+        say(on ? on->device : program, strerror(err));
         return -1;
     }
     return pid;
@@ -221,7 +231,7 @@ int main(void)
 {
     catch_signals();
     if (access("/etc/rc", R_OK) == 0) {
-        pid_t rc = start((char *[]){ "sh", "/etc/rc", NULL }, NULL);
+        pid_t rc = start(SHELL, (char *[]){ "sh", "/etc/rc", NULL }, NULL);
 
         if (rc > 0)
             wait_for(rc);
@@ -240,7 +250,10 @@ int main(void)
                 continue;
             if (t >= term->not_before) {
                 // the dash makes it read /etc/profile, as a shell someone has logged in to does
-                term->shell = start((char *[]){ "-sh", NULL }, term);
+                if (term->asks)
+                    term->shell = start(LOGIN, (char *[]){ "login", NULL }, term);
+                else
+                    term->shell = start(SHELL, (char *[]){ "-sh", NULL }, term);
                 term->started = t;
                 if (term->shell > 0)
                     continue;

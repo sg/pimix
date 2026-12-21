@@ -97,6 +97,8 @@ long __sys_getpeername(int fd, void *address, uint32_t *size);
 long __sys_setsockopt(int fd, int level, int option, const void *value, unsigned size);
 long __sys_getsockopt(int fd, int level, int option, void *value, uint32_t *size);
 long __sys_resolve(const char *name, uint32_t *address);
+long __sys_setgroups(unsigned count, const uint32_t *groups);
+long __sys_getgroups(unsigned room, uint32_t *groups);
 
 static inline long __result(long r)
 {

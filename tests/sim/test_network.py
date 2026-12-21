@@ -29,6 +29,7 @@ STAGE = os.path.join(REPO, "build", "user", "stage")
 PROMPT = r"^/\S* # $"
 NETWORK = "Home"
 KEY = "secret99"
+ROOT_PASSWORD = "open-sesame"
 IAC, DONT, DO, WONT, WILL, SB, SE = 255, 254, 253, 252, 251, 250, 240
 
 
@@ -69,6 +70,15 @@ class NetworkCase(unittest.TestCase):
 
     def join(self):
         self.assertEqual(self.command(f"wifi join -n {NETWORK} {KEY}"), "")
+
+    def give_root_a_password(self):
+        """Without one, root gets in at the machine's own terminals and nowhere else."""
+        self.sim.send("passwd\r")
+        self.sim.expect(r"New password: $", timeout=20)
+        self.sim.send(ROOT_PASSWORD + "\r")
+        self.sim.expect(r"Again: $", timeout=20)
+        self.sim.send(ROOT_PASSWORD + "\r")
+        self.sim.expect(r"(?m)^the password of root is changed\n" + PROMPT, timeout=30)
 
     def serve(self, command):
         """Starts a server on Pimix and gives it time to be listening."""
@@ -246,6 +256,14 @@ class TelnetTest(NetworkCase):
         conn.settimeout(0.5)
         return conn
 
+    def log_in(self, conn, password=ROOT_PASSWORD):
+        """Answers login's two questions; returns all that came up to the shell's prompt."""
+        text = self.read_until(conn, rb"login: $")
+        conn.sendall(b"root\r\n")
+        text += self.read_until(conn, rb"Password: $")
+        conn.sendall(password.encode() + b"\r\n")
+        return text + self.read_until(conn, rb"/root # $")
+
     def read_until(self, conn, pattern, timeout=20):
         """Reads until what has come matches; returns it all, or fails the test."""
         text = b""
@@ -265,17 +283,30 @@ class TelnetTest(NetworkCase):
     def test_a_shell_from_outside(self):
         self.join()
         self.serve("telnetd")
+        # an account without a password cannot be entered from the network
+        conn = self.session()
+        self.read_until(conn, rb"login: $")
+        conn.sendall(b"root\r\n")
+        self.read_until(conn, rb"Password: $")
+        conn.sendall(b"\r\n")
+        self.read_until(conn, rb"Login incorrect\r\n\r\npimix login: $")
+        conn.close()
+        time.sleep(1.0)
+
+        self.give_root_a_password()
         conn = self.session()
         # the client says how large its window is, and refuses what it is offered that it lacks
         conn.sendall(bytes([IAC, WILL, 31, IAC, SB, 31, 0, 100, 0, 30, IAC, SE, IAC, WILL, 24]))
-        greeting = self.read_until(conn, rb"/root # $")
+        greeting = self.log_in(conn)
+        # what was typed for the password was not sent back
+        self.assertNotIn(ROOT_PASSWORD.encode(), greeting)
         self.assertTrue(greeting.startswith(bytes([IAC, WILL, 1, IAC, WILL, 3, IAC, DO, 3, IAC, DO, 31])), greeting)
         self.assertIn(bytes([IAC, DONT, 24]), greeting)
         self.assertIn(b"Welcome to Pimix.\r\n", greeting)
 
         conn.sendall(b"tty; stty size; echo $TERM\r\n")
         self.assertIn(b"\r\n/dev/pts/0\r\n30 100\r\nvt100\r\n", self.read_until(conn, rb"vt100\r\n/root # $"))
-        self.assertRegex(self.command("ps | grep pts"), r"^ *\d+ +\d+ +\d+ S +pts/0 +\d+ +\S+ sh\n$")
+        self.assertRegex(self.command("ps | grep pts"), r"^root +\d+ +\d+ +\d+ S +pts/0 +\d+ +\S+ sh\n$")
         # the interrupt key reaches the program in the terminal's foreground
         conn.sendall(b"sleep 100\r\n")
         self.read_until(conn, rb"sleep 100\r\n$")
@@ -297,26 +328,32 @@ class TelnetTest(NetworkCase):
 
     def test_a_connection_that_is_dropped(self):
         self.join()
+        self.give_root_a_password()
         self.serve("telnetd")
         # one at a time, so that the first is certain to be the one that gets pts/0
         first = self.session()
-        self.read_until(first, rb"/root # $")
+        self.log_in(first)
         second = self.session()
-        self.read_until(second, rb"/root # $")
+        self.log_in(second)
         first.sendall(b"sleep 300\r\n")
         self.read_until(first, rb"sleep 300\r\n$")
         self.assertEqual(self.command("ps | grep -c pts"), "3\n")
         first.close()
         time.sleep(1.5)
         # the shell and what it was running went with their terminal, and the other stayed
-        self.assertRegex(self.command("ps | grep pts"), r"^ *\d+ +\d+ +\d+ S +pts/1 +\d+ +\S+ sh\n$")
+        self.assertRegex(self.command("ps | grep pts"), r"^root +\d+ +\d+ +\d+ S +pts/1 +\d+ +\S+ sh\n$")
         second.sendall(b"echo still $((6 * 7))\r\n")
         self.read_until(second, rb"still 42\r\n/root # $")
 
     def test_telnet_to_itself(self):
+        self.give_root_a_password()
         self.serve("telnetd")
         self.sim.send("telnet 127.0.0.1\r")
-        self.sim.expect(r"Connected to 127.0.0.1. Ctrl and \] together end the connection.\n(?s:.*)# $", timeout=20)
+        self.sim.expect(r"Connected to 127.0.0.1. Ctrl and \] together end the connection.\n(?s:.*)login: $", timeout=20)
+        self.sim.send("root\r")
+        self.sim.expect(r"Password: $", timeout=20)
+        self.sim.send(ROOT_PASSWORD + "\r")
+        self.sim.expect(r"Welcome to Pimix\.\r?\n(?s:.*)# $", timeout=20)
         self.sim.send("tty; echo inside $((6 * 7))\r")
         self.sim.expect(r"/dev/pts/0\r?\n+inside 42\r?\n+(?s:.*)# $", timeout=20)
         self.sim.send("\x1d")
@@ -410,15 +447,21 @@ class FtpTest(NetworkCase):
     FORWARD = (21,)
 
     def test_ftp_to_itself(self):
+        self.give_root_a_password()
         self.serve("ftpd")
         self.assertEqual(self.command("mkdir /tmp/there /tmp/here; cp /bin/sh /tmp/there/sh.bin; echo one > /tmp/there/note"), "")
-        script = r"cd /tmp/there\npwd\nget sh.bin\ncat note\nput sh.bin copy.bin\nmkdir d\nmv note d/note2\nrm nothing\nls d\nquit\n"
+        # with its commands coming from a script, the password it asks for is the script's first line
+        script = ROOT_PASSWORD + r"\ncd /tmp/there\npwd\nget sh.bin\ncat note\nput sh.bin copy.bin\nmkdir d\nmv note d/note2\nrm nothing\nls d\nquit\n"
         self.assertRegex(self.command(f"cd /tmp/here; printf '{script}' | ftp 127.0.0.1; echo $?; cd", timeout=120),
-                         r'^257 "/tmp/there"\none\nftp: rm nothing: the server refused \(550\)\n'
+                         r'^Password: 257 "/tmp/there"\none\nftp: rm nothing: the server refused \(550\)\n'
                          r"-rw-r--r-- +1 0 +0 +4 \w+ \d+ \d+:\d+ note2\n1\n$")
         self.assertEqual(self.command("cmp /tmp/here/sh.bin /bin/sh && cmp /tmp/there/copy.bin /bin/sh; echo $?; ls /tmp/there"),
                          "0\ncopy.bin\nd\nsh.bin\n")
         self.assertRegex(self.command("ftp 127.0.0.1 99; echo $?"), r"^ftp: 127.0.0.1 port 99: Connection refused\n1\n$")
+        self.assertEqual(self.command("echo not-it | ftp 127.0.0.1; echo $?", timeout=60),
+                         "Password: ftp: 127.0.0.1 does not let root in (530)\n1\n")
+        self.assertEqual(self.command("echo | ftp -u anonymous 127.0.0.1; echo $?", timeout=60),
+                         "ftp: 127.0.0.1 does not let anonymous in (530)\n1\n")
 
     def test_ftpd_from_outside(self):
         self.join()
@@ -430,7 +473,13 @@ class FtpTest(NetworkCase):
         ftp.connect("127.0.0.1", self.ports[21], timeout=30)
         self.addCleanup(ftp.close)
         self.assertEqual(ftp.getwelcome(), "220 Pimix ftpd")
-        ftp.login()
+        # nothing is done for someone who has not said who they are, nor for root without a password
+        with self.assertRaises(ftplib.error_perm):
+            ftp.pwd()
+        with self.assertRaises(ftplib.error_perm):
+            ftp.login("root", "")
+        self.give_root_a_password()
+        self.assertEqual(ftp.login("root", ROOT_PASSWORD), "230 Welcome, root")
         ftp.cwd("/tmp/there")
         self.assertEqual(ftp.pwd(), "/tmp/there")
         lines = []

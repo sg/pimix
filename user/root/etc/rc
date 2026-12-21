@@ -32,6 +32,11 @@ if [ -f /var/lib/clock ] && read saved < /var/lib/clock && read now < /dev/rtc &
 fi
 [ -d /var/lib ] || mkdir -p /var/lib
 
+# The hardware that a user could spy or play tricks with is for root and the group hw, which
+# "adduser NAME hw" puts a user in: the keys as they are pressed, the screen's pixels, sound,
+# the header's pins and the lights.
+chgrp hw /dev/kbd /dev/fb0 /dev/audio /dev/i2c0 /dev/gpio/* /dev/pwm/* /dev/backlight /dev/kbdlight /dev/led 2> /dev/null
+
 # The network that "wifi join" remembered is joined while the system goes on starting.
 if [ -f /etc/wifi.conf ]; then
     sh /etc/rc.network &

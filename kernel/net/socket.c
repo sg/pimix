@@ -1,6 +1,7 @@
 #include "net/socket.h"
 #include <errno.h>
 #include <string.h>
+#include "core/cred.h"
 #include "core/arch.h"
 #include "core/kmem.h"
 #include "core/sched.h"
@@ -193,6 +194,9 @@ int sock_create(int domain, int type, int protocol)
         kind = NETCONN_RAW;
         icmp = 1;
     } else if (type == PIMIX_SOCK_RAW && protocol > 0 && protocol < 256) {
+        // such a socket sends whatever it is given under any protocol's number
+        if (!cred_root())
+            return -EPERM;
         kind = NETCONN_RAW;
     } else {
         return -EPROTONOSUPPORT;
@@ -249,6 +253,9 @@ int sock_bind(int fd, const struct pimix_sockaddr_in *address, size_t size)
     if (!s)
         return no_socket(fd);
     err = address_in(address, size, &addr, &port);
+    // the ports of the well-known services are root's, so that no user can stand in for one
+    if (!err && port && port < 1024 && !cred_root())
+        err = -EACCES;
     return err ? err : error_of(netconn_bind(s->conn, &addr, port));
 }
 
@@ -534,6 +541,9 @@ static long send_datagram(struct sock *s, const void *buf, size_t n, const struc
         return -EDESTADDRREQ;
     if (n > 0xffff)
         return -EMSGSIZE;
+    // all that anyone but root sends by ICMP is the request that ping makes
+    if (s->icmp && !cred_root() && (n < 8 || ((const uint8_t *)buf)[0] != 8))
+        return -EPERM;
     nb = netbuf_new();
     if (!nb || (n && !netbuf_alloc(nb, (u16_t)n))) {
         if (nb)

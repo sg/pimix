@@ -252,7 +252,7 @@ int gpio_dev_init(void)
 
         pins[i].wait = (struct waitq)WAITQ_INIT(pins[i].wait);
         snprintf(name, sizeof name, "gpio/%u", pins[i].number);
-        err = dev_register(name, &gpio_ops, 0666, &pins[i]);
+        err = dev_register(name, &gpio_ops, 0660, &pins[i]);
     }
     return err;
 }

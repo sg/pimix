@@ -318,8 +318,8 @@ static int read_only(const struct vnode *v)
     return (v->mount->flags & PIMIX_MS_RDONLY) != 0;
 }
 
-// Whether the user and group given may do what `want` asks of a file. Root may do anything
-// but run a file that nobody may run.
+// Whether the user and group given, with the caller's other groups, may do what `want` asks
+// of a file. Root may do anything but run a file that nobody may run.
 static int may_as(const struct vnode *v, unsigned want, uint32_t uid, uint32_t gid)
 {
     unsigned have;
@@ -328,7 +328,7 @@ static int may_as(const struct vnode *v, unsigned want, uint32_t uid, uint32_t g
         return (want & VFS_MAY_RUN) && S_ISREG(v->mode) && !(v->mode & 0111) ? -EACCES : 0;
     if (uid == v->uid)
         have = v->mode >> 6;
-    else if (gid == v->gid)
+    else if (gid == v->gid || cred_in_group(cred_current(), v->gid))
         have = v->mode >> 3;
     else
         have = v->mode;
@@ -1641,9 +1641,10 @@ int vfs_chownat(int dirfd, const char *path, uint32_t uid, uint32_t gid, uint32_
         return -EROFS;
     }
     // A file cannot be given away, or a user could leave files for another to answer for. Its
-    // owner may only move it to the group the owner is acting in.
+    // owner may only move it to a group the owner is in.
     if (!cred_root() && (!is_owner(v) || (uid != UINT32_MAX && uid != v->uid) ||
-                         (gid != UINT32_MAX && gid != v->gid && gid != cred_current()->egid))) {
+                         (gid != UINT32_MAX && gid != v->gid && gid != cred_current()->egid &&
+                          !cred_in_group(cred_current(), gid)))) {
         vnode_put(v);
         return -EPERM;
     }

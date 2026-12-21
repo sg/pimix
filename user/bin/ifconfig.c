@@ -58,6 +58,10 @@ static int show(int fd)
 int main(int argc, char **argv)
 {
     int fd = open("/dev/wlan0", O_RDWR);
+
+    // anyone but root may only look
+    if (fd < 0 && errno == EACCES)
+        fd = open("/dev/wlan0", O_RDONLY);
     struct pimix_net_if a = { 0 };
     uint32_t *part[] = { &a.addr, &a.mask, &a.gateway, &a.dns[0] };
 

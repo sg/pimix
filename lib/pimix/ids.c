@@ -1,3 +1,7 @@
+#include <grp.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include <sys/types.h>
 #include <unistd.h>
 
@@ -31,4 +35,40 @@ int setuid(uid_t uid)
 int setgid(gid_t gid)
 {
     return (int)__result(__sys_setgid(gid));
+}
+
+int setgroups(int count, const gid_t *groups)
+{
+    return (int)__result(__sys_setgroups((unsigned)count, (const uint32_t *)groups));
+}
+
+int getgroups(int room, gid_t groups[])
+{
+    return (int)__result(__sys_getgroups((unsigned)room, (uint32_t *)groups));
+}
+
+// Puts the process in every group that /etc/group lists the user in, besides the one given.
+int initgroups(const char *user, gid_t group)
+{
+    gid_t groups[8];
+    size_t count = 0, len = strlen(user);
+    FILE *f = fopen("/etc/group", "r");
+    char line[512];
+
+    while (f && fgets(line, sizeof line, f)) {
+        // name:password:number:member,member
+        char *number = strchr(line, ':'), *members;
+
+        if (!number || !(number = strchr(number + 1, ':')) || !(members = strchr(number + 1, ':')))
+            continue;
+        gid_t gid = (gid_t)strtoul(number + 1, NULL, 10);
+
+        for (char *m = strtok(members + 1, ",\n"); m; m = strtok(NULL, ",\n")) {
+            if (strlen(m) == len && !strcmp(m, user) && gid != group && count < sizeof groups / sizeof groups[0])
+                groups[count++] = gid;
+        }
+    }
+    if (f)
+        fclose(f);
+    return setgroups((int)count, groups);
 }

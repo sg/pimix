@@ -377,5 +377,5 @@ int audio_init(void)
     err = irq_attach(DMA_IRQ_1, interrupt, NULL, "audio");
     if (err)
         return err;
-    return dev_register("audio", &audio_ops, 0666, NULL);
+    return dev_register("audio", &audio_ops, 0660, NULL);
 }

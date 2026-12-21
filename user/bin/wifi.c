@@ -171,6 +171,10 @@ static int remembered(struct pimix_wifi_join *want)
 int main(int argc, char **argv)
 {
     int fd = open("/dev/wlan0", O_RDWR);
+
+    // anyone but root may only look
+    if (fd < 0 && errno == EACCES)
+        fd = open("/dev/wlan0", O_RDONLY);
     struct pimix_wifi_join want = { .timeout_ms = 30000 };
     int keep = 1, opt;
 

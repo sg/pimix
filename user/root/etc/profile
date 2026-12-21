@@ -2,5 +2,10 @@
 
 export PATH=/bin:/usr/bin
 umask 022
-PS1='$PWD # '
+# the prompt ends in # for root and in $ for everyone else
+if [ "$(id -u)" = 0 ]; then
+    PS1='$PWD # '
+else
+    PS1='$PWD $ '
+fi
 [ -f /etc/motd ] && cat /etc/motd

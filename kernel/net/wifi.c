@@ -392,11 +392,14 @@ static int set_addresses(const struct pimix_net_if *a)
 
 static int wlan_ioctl(struct file *f, unsigned long request, void *arg)
 {
-    (void)f;
     int err = wait_for_start();
 
     if (err)
         return err;
+    // anyone may look; changing anything takes a file opened for writing, which is root's to open
+    if ((request == PIMIX_WIFI_JOIN || request == PIMIX_WIFI_LEAVE || request == PIMIX_NET_SETIF) &&
+        (f->flags & PIMIX_O_ACCMODE) == PIMIX_O_RDONLY)
+        return -EPERM;
     if (request == PIMIX_WIFI_STATUS)
         return status(arg);
     if (!working)
@@ -460,8 +463,8 @@ static const struct file_ops led_ops = { .read = led_read, .write = led_write };
 void net_init(void)
 {
     tcpip_init(NULL, NULL);
-    dev_register("wlan0", &wlan_ops, 0600, NULL);
-    dev_register("led", &led_ops, 0644, NULL);
+    dev_register("wlan0", &wlan_ops, 0644, NULL);
+    dev_register("led", &led_ops, 0664, NULL);
     if (!kthread_create("radio", radio_task, NULL, PRIO_KERNEL, 4096))
         kprintf("wlan0: no memory for the radio's task\n");
 }

@@ -165,3 +165,4 @@ SAME_FIELD(ospeed, c_ospeed);
 _Static_assert(sizeof(struct pimix_winsize) == sizeof(struct winsize) &&
                    offsetof(struct pimix_winsize, col) == offsetof(struct winsize, ws_col),
                "struct winsize differs from the kernel's");
+_Static_assert(sizeof(gid_t) == 4 && sizeof(uid_t) == 4, "the group calls pass these to the kernel as 32-bit numbers");

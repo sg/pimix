@@ -577,6 +577,36 @@ SYSCALL(setgid)
     return 0;
 }
 
+SYSCALL(setgroups)
+{
+    struct cred *c = &current_task->proc->cred;
+
+    if (c->euid != 0)
+        return -EPERM;
+    if (a0 > CRED_GROUPS_MAX)
+        return -EINVAL;
+    if (read_ok(a1, a0 * sizeof(uint32_t)))
+        return -EFAULT;
+    memcpy(c->groups, (const void *)a1, a0 * sizeof(uint32_t));
+    c->group_count = a0;
+    return 0;
+}
+
+// With room for none, says how many there are.
+SYSCALL(getgroups)
+{
+    const struct cred *c = cred_current();
+
+    if (a0 == 0)
+        return (long)c->group_count;
+    if (a0 < c->group_count)
+        return -EINVAL;
+    if (write_ok(a1, c->group_count * sizeof(uint32_t)))
+        return -EFAULT;
+    memcpy((void *)a1, c->groups, c->group_count * sizeof(uint32_t));
+    return (long)c->group_count;
+}
+
 // Signals cannot yet run a function in the program: one is either left to end the process or
 // ignored.
 SYSCALL(sigaction)
@@ -851,6 +881,8 @@ static const syscall_fn table[SYS_COUNT] = {
     [SYS_getsockopt] = sys_getsockopt,
     [SYS_resolve] = sys_resolve,
 #endif
+    [SYS_setgroups] = sys_setgroups,
+    [SYS_getgroups] = sys_getgroups,
     [SYS_getdents] = sys_getdents,
     [SYS_chdir] = sys_chdir,
     [SYS_fchdir] = sys_fchdir,

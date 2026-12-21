@@ -122,9 +122,9 @@ int kbc_init(void)
     version = reply[1];
     kprintf("keyboard controller: firmware %u.%u\n", version >> 4, version & 15);
 
-    err = dev_register("backlight", &light_ops, 0666, (void *)KBC_REG_BACKLIGHT);
+    err = dev_register("backlight", &light_ops, 0664, (void *)KBC_REG_BACKLIGHT);
     if (!err)
-        err = dev_register("kbdlight", &light_ops, 0666, (void *)KBC_REG_KBDLIGHT);
+        err = dev_register("kbdlight", &light_ops, 0664, (void *)KBC_REG_KBDLIGHT);
     if (!err)
         err = dev_register("battery", &battery_ops, 0444, NULL);
     return err;

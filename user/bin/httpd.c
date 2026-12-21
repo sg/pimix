@@ -5,6 +5,8 @@
 
 #include <dirent.h>
 #include <fcntl.h>
+#include <grp.h>
+#include <pwd.h>
 #include <signal.h>
 #include <stdlib.h>
 #include <strings.h>
@@ -175,6 +177,16 @@ int main(int argc, char **argv)
     listener = net_listen("httpd", port);
     if (listener < 0)
         return 1;
+    // Root was needed only to listen on a port below 1024. What is read from the network
+    // from here on is read by a user who can do nothing but read what everyone may.
+    if (geteuid() == 0) {
+        const struct passwd *nobody = getpwnam("nobody");
+
+        if (!nobody || setgroups(0, NULL) < 0 || setgid(nobody->pw_gid) < 0 || setuid(nobody->pw_uid) < 0) {
+            fprintf(stderr, "httpd: cannot become the user nobody, and will not serve as root\n");
+            return 1;
+        }
+    }
     signal(SIGPIPE, SIG_IGN);
     for (;;) {
         // a browser that connects and then says nothing is not waited for for ever

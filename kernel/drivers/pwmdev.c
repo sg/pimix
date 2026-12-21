@@ -150,7 +150,7 @@ int pwm_dev_init(void)
         char name[12];
 
         snprintf(name, sizeof name, "pwm/%u", pins[i].number);
-        err = dev_register(name, &pwm_ops, 0666, &pins[i]);
+        err = dev_register(name, &pwm_ops, 0660, &pins[i]);
     }
     return err;
 }

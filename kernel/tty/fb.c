@@ -125,5 +125,5 @@ static const struct file_ops fb_ops = {
 
 int fb_init(void)
 {
-    return dev_register("fb0", &fb_ops, 0666, NULL);
+    return dev_register("fb0", &fb_ops, 0660, NULL);
 }

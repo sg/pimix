@@ -220,7 +220,8 @@ static int obey(char *line)
 
 int main(int argc, char **argv)
 {
-    const char *user = "anonymous", *password = "pimix@";
+    // the name is the one logged in here unless another is given, as it most often is the same
+    const char *user = getenv("USER"), *password = NULL;
     char line[1024], asked[128];
     int opt, sock, code, failures = 0;
 
@@ -228,11 +229,16 @@ int main(int argc, char **argv)
         if (opt != 'u')
             goto usage;
         user = optarg;
-        password = NULL;
+    }
+    if (!user || !strcmp(user, "anonymous")) {
+        user = "anonymous";
+        password = "pimix@";
     }
     if (argc - optind < 1 || argc - optind > 2) {
     usage:
-        fprintf(stderr, "usage: ftp [-u USER] HOST [PORT]      then \"help\" lists the commands\n");
+        fprintf(stderr, "usage: ftp [-u USER] HOST [PORT]      then \"help\" lists the commands; the user is\n"
+                        "                                      the one logged in here unless -u gives another,\n"
+                        "                                      and the password is asked for\n");
         return 2;
     }
     server = argv[optind];

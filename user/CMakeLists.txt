@@ -75,7 +75,9 @@ file(GLOB_RECURSE ROOT_FILES CONFIGURE_DEPENDS LIST_DIRECTORIES true ${CMAKE_CUR
 set(PIMIX_BOOTFS ${CMAKE_CURRENT_BINARY_DIR}/bootfs.img)
 # git keeps no empty directories, so these are made when the archive is
 set(EMPTY_DIRECTORIES --dir dev --dir home --dir mnt/fat --dir mnt/ram --dir mnt/sd --dir proc=555 --dir root=700 --dir tmp=1777
-    --dir usr --dir var)
+    --dir usr --dir var
+    # only root reads the passwords, and these two programs act as root for whoever runs them
+    --mode etc/shadow=600 --mode bin/su=4755 --mode bin/passwd=4755)
 add_custom_command(OUTPUT ${PIMIX_BOOTFS}
     COMMAND ${CMAKE_CURRENT_LIST_DIR}/stage.sh ${STAGE} ${CMAKE_CURRENT_LIST_DIR}/root
             ${SBASE_DIR}/bin ${SH_SIZED} ${KILO_SIZED} ${INIT_FILE} ${BIN_FILES}

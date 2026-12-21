@@ -908,7 +908,7 @@ void process_show(struct proc_text *t)
 {
     struct list *at;
 
-    proc_printf(t, "pid ppid pgid sid state tty kb ticks name\n");
+    proc_printf(t, "pid ppid pgid sid state tty kb ticks uid name\n");
     for (at = all_processes.next; at != &all_processes; at = at->next) {
         const struct process *p = list_entry(at, struct process, all);
         // a process that has borrowed its parent's memory has none of its own to show
@@ -917,9 +917,9 @@ void process_show(struct proc_text *t)
 
         if (p == &process0)
             continue;
-        proc_printf(t, "%d %d %d %d %c %s %u %u %s\n", p->pid, p->parent ? p->parent->pid : 0, p->pgid, p->sid, state,
+        proc_printf(t, "%d %d %d %d %c %s %u %u %u %s\n", p->pid, p->parent ? p->parent->pid : 0, p->pgid, p->sid, state,
                     p->ctty && p->ctty->name[0] ? p->ctty->name : "-", kb,
-                    (unsigned)(p->task ? p->task->run_ticks : p->ticks), p->name);
+                    (unsigned)(p->task ? p->task->run_ticks : p->ticks), (unsigned)p->cred.euid, p->name);
     }
 }
 
