@@ -1,0 +1,117 @@
+#!/usr/bin/env python3
+"""Makes an SD card image for Pimix, for picocalc-sim's --card or to copy to a card.
+
+    mkcard [-s MEGABYTES] [-f MEGABYTES] [--label NAME] IMAGE [DIRECTORY]
+
+The image has a partition table with two partitions: a FAT32 one of -f megabytes (half the
+card unless given), which is where the PicoCalc's boot loader looks for programs and which a
+PC reads, and an ext2 one that takes the rest, which Pimix mounts at /mnt/sd. The files of
+DIRECTORY go into the ext2 partition; without one it gets empty home and var directories,
+which Pimix then uses as /home and /var. As in the archive mkbootfs makes, everything is
+owned by root, and a file that anyone may execute gets mode 755 and any other 644, whatever
+else its mode says here.
+
+Needs mkfs.fat (dosfstools 4.2 or later) and mke2fs and debugfs (e2fsprogs), which are looked
+for in /usr/sbin and /sbin as well as on PATH. An image is written to a card with, for example,
+"dd if=IMAGE of=/dev/sdX bs=1M conv=fsync", which destroys what the card held.
+"""
+
+import argparse
+import os
+import shutil
+import stat
+import struct
+import subprocess
+import sys
+import tempfile
+
+SECTOR = 512
+# where partitioning tools put the first partition, and what they start the others on
+ALIGN = 2048
+
+
+def fail(message):
+    sys.exit(f"mkcard: {message}")
+
+
+def tool(name):
+    path = shutil.which(name, path=os.environ.get("PATH", "") + os.pathsep + "/usr/sbin" + os.pathsep + "/sbin")
+    if not path:
+        fail(f"{name} is not installed")
+    return path
+
+
+def run(command):
+    done = subprocess.run(command, capture_output=True, text=True)
+    if done.returncode:
+        fail(f"{os.path.basename(command[0])} failed:\n{done.stdout}{done.stderr}".rstrip())
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="mkcard", description="Makes an SD card image for Pimix.")
+    parser.add_argument("-s", "--size", type=int, default=128, metavar="MEGABYTES", help="the size of the card (128)")
+    parser.add_argument("-f", "--fat", type=int, metavar="MEGABYTES", help="the size of the FAT32 partition (half the card)")
+    parser.add_argument("--label", default="PIMIX", help="the name of the FAT32 partition, and of the ext2 one in small letters")
+    parser.add_argument("image")
+    parser.add_argument("directory", nargs="?", help="what the ext2 partition is to hold")
+    args = parser.parse_args()
+
+    fat_megabytes = args.fat if args.fat is not None else args.size // 2
+    # FAT32 needs 65525 clusters, which at one sector each and with its tables is 33 MB
+    if fat_megabytes < 34:
+        fail("the FAT32 partition must be 34 MB or more")
+    if args.size - fat_megabytes < 3:
+        fail("the card must be at least 3 MB larger than its FAT32 partition, and 1 MB more for the partition table")
+    if args.directory and not os.path.isdir(args.directory):
+        fail(f"{args.directory} is not a directory")
+
+    sectors = args.size * 2048
+    first = (ALIGN, fat_megabytes * 2048)
+    second_start = first[0] + first[1]
+    second = (second_start, sectors - second_start)
+    if second[1] < 2 * 2048:
+        fail("no room is left for the ext2 partition")
+
+    table = bytearray(SECTOR)
+    for i, (kind, (start, count)) in enumerate(((0x0c, first), (0x83, second))):
+        # the addresses in cylinders, heads and sectors are left as "too large to say"
+        table[446 + 16 * i:462 + 16 * i] = struct.pack("<B3sB3sII", 0, b"\xfe\xff\xff", kind, b"\xfe\xff\xff", start, count)
+    table[510:512] = b"\x55\xaa"
+    with open(args.image, "wb") as image:
+        image.write(table)
+        image.truncate(sectors * SECTOR)
+
+    run([tool("mkfs.fat"), "-F", "32", "-n", args.label.upper()[:11], "-h", str(first[0]), f"--offset={first[0]}",
+         args.image, str(first[1] // 2)])
+    with tempfile.TemporaryDirectory() as empty:
+        tree = args.directory
+        if not tree:
+            tree = empty
+            os.mkdir(os.path.join(tree, "home"))
+            os.mkdir(os.path.join(tree, "var"))
+        run([tool("mke2fs"), "-q", "-F", "-t", "ext2", "-L", args.label.lower()[:16], "-E",
+             f"offset={second[0] * SECTOR},root_owner=0:0", "-d", tree, args.image, f"{second[1] // 2}k"])
+        # mke2fs gives each file the owner and mode it has here
+        commands = []
+        for directory, names, files in os.walk(tree):
+            for name in names + files:
+                path = os.path.join(directory, name)
+                inside = "/" + os.path.relpath(path, tree)
+                mode = os.lstat(path).st_mode
+                if '"' in inside or "\n" in inside:
+                    fail(f"{path}: a name with a quote or a new line in it cannot be put on the card")
+                commands += [f'sif "{inside}" uid 0', f'sif "{inside}" gid 0']
+                if stat.S_ISDIR(mode):
+                    commands.append(f'sif "{inside}" mode 040755')
+                elif stat.S_ISREG(mode):
+                    commands.append(f'sif "{inside}" mode {"0100755" if mode & 0o111 else "0100644"}')
+        if commands:
+            with tempfile.NamedTemporaryFile("w", suffix=".debugfs") as script:
+                script.write("\n".join(commands) + "\n")
+                script.flush()
+                run([tool("debugfs"), "-w", "-f", script.name, f"{args.image}?offset={second[0] * SECTOR}"])
+    print(f"{args.image}: {args.size} MB, FAT32 of {fat_megabytes} MB and ext2 of {second[1] // 2048} MB")
+
+
+if __name__ == "__main__":
+    main()

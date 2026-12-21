@@ -11,11 +11,12 @@ PICOTOOL_FETCH_FROM_GIT_PATH=${PICOTOOL_FETCH_FROM_GIT_PATH:-$PICOCALC_DIR/picot
 BUILD_DIR=${BUILD_DIR:-build}
 
 usage() {
-    echo "Usage: $0 [build|clean|test]"
+    echo "Usage: $0 [build|clean|test|card]"
     echo ""
     echo "  build  - configure if needed and build $BUILD_DIR/pimix.uf2 (the default)"
     echo "  clean  - remove $BUILD_DIR"
     echo "  test   - build, then run the host tests and the simulator tests"
+    echo "  card   - make $BUILD_DIR/card.img, an SD card image for picocalc-sim's --card"
     echo ""
     echo "Set DEPLOY to a directory to have the UF2 copied there after a build."
     exit 1
@@ -39,5 +40,6 @@ case "${1:-build}" in
     build) build ;;
     clean) rm -rf "$BUILD_DIR" ;;
     test)  build; tests/host/run.sh; tests/sh/run.sh; python3 -m unittest discover -s tests/sim -v ;;
+    card)  mkdir -p "$BUILD_DIR"; tools/mkcard "$BUILD_DIR/card.img" ;;
     *)     usage ;;
 esac

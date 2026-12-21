@@ -3,6 +3,7 @@
 import os
 import re
 import shutil
+import subprocess
 import tempfile
 import time
 import unittest
@@ -153,6 +154,23 @@ class Ext2Test(CardCase):
         self.assertEqual(ext2_state(self.image, self.second), "clean")
         with open(os.path.join(STAGE, "bin", "sh"), "rb") as shell:
             self.assertEqual(ext2_file(self.image, self.second, "/sh2"), shell.read())
+
+    def test_a_card_from_mkcard(self):
+        if not any(shutil.which("mkfs.fat", path=path) for path in (None, "/usr/sbin:/sbin")):
+            self.skipTest("mkfs.fat is not installed")
+        tree = os.path.join(self.dir, "files")
+        os.makedirs(os.path.join(tree, "home"))
+        with open(os.path.join(tree, "home", "note"), "w") as note:
+            note.write("made on another machine\n")
+        image = os.path.join(self.dir, "made.img")
+        subprocess.run([os.path.join(REPO, "tools", "mkcard"), "-s", "80", "-f", "40", image, tree],
+                       check=True, capture_output=True)
+        boot = self.start(image)
+        self.assertIn("sd0: SDHC card, 80 MB\nsd0p1: 40 MB, FAT32\nsd0p2: 39 MB, Linux\n", boot)
+        self.assertEqual(self.command("mount | tail -n 2"),
+                         "/dev/sd0p2 on /mnt/sd type ext2 (rw)\n/mnt/sd/home on /home type ext2 (bind)\n")
+        self.assertRegex(self.command("cat /home/note; ls -l /home/note"),
+                         r"^made on another machine\n-rw-r--r-- +1 root +root +24 .* /home/note\n$")
 
     def test_stopping_the_machine_leaves_the_card_clean(self):
         self.start(self.image)
