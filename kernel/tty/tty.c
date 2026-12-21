@@ -277,6 +277,9 @@ long tty_write(struct tty *tty, const void *buf, size_t n, int nonblock)
 
         if (tty->driver->room(tty) < (newline ? 2u : 1u)) {
             tty->driver->start(tty);
+            // a driver that took some at once has already said so, to nobody
+            if (tty->driver->room(tty) >= (newline ? 2u : 1u))
+                continue;
             if (nonblock) {
                 err = -EAGAIN;
                 break;

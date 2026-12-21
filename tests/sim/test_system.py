@@ -70,6 +70,10 @@ class SystemTest(unittest.TestCase):
         self.assertEqual(self.command("cd /tmp; pwd"), "/tmp\n")
         self.assertEqual(self.command("seq 1 2000 | sort -rn | sed -n 3p > f; cat f; rm f"), "1998\n")
 
+    def test_one_write_longer_than_the_terminal_holds(self):
+        self.assertEqual(self.command("yes xx | head -n 1500 | tr -d '\\n' > /tmp/x; wc -c < /tmp/x").strip(), "3000")
+        self.assertEqual(self.command("dd if=/tmp/x bs=3000 2>/dev/null; echo"), "x" * 3000 + "\n")
+
     def test_mounting(self):
         at_start = "none on / type tmpfs (rw)\nnone on /dev type tmpfs (rw)\nnone on /proc type proc (rw)\n"
         self.assertEqual(self.command("mount"), at_start)
