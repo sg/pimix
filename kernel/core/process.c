@@ -34,6 +34,9 @@ struct image {
     size_t text_size;
     struct program *program;
     uint32_t brk;
+    // the user and group the program is to act as, if its file has the bits that say so
+    uint8_t set_uid, set_gid;
+    uint32_t uid, gid;
     // where the exception frame that starts the program is
     uint32_t sp;
 };
@@ -61,6 +64,11 @@ struct process *process_current(void)
 {
     // before the first task runs, whatever the kernel does is done by process 0
     return current_task && current_task->proc ? current_task->proc : &process0;
+}
+
+const struct cred *cred_current(void)
+{
+    return &process_current()->cred;
 }
 
 int process_is_init(const struct process *p)
@@ -360,6 +368,10 @@ static void image_install(struct process *p, struct task *t, const struct image 
     p->text_size = im->text_size;
     p->program = im->program;
     p->brk_min = p->brk = im->brk;
+    if (im->set_uid)
+        p->cred.euid = im->uid;
+    if (im->set_gid)
+        p->cred.egid = im->gid;
 
     memset(&t->uregs, 0, sizeof t->uregs);
     // r9 holds the address of the program's data for as long as it runs
@@ -504,6 +516,7 @@ static int process_create(const char *name, struct image *im, struct spawn_plan 
         kfree(p);
         return -ENOMEM;
     }
+    p->cred = process_current()->cred;
     image_install(p, t, im);
     t->proc = p;
     p->task = t;
@@ -557,11 +570,12 @@ static int image_load(const char *path, const char *const argv[], const char *co
 
     if (err)
         return err;
-    if (!S_ISREG(v->mode) || !(v->mode & 0111)) {
+    if (!S_ISREG(v->mode) || vfs_may(v, VFS_MAY_RUN)) {
         err = S_ISDIR(v->mode) ? -EISDIR : -EACCES;
         vnode_put(v);
         return err;
     }
+    uint32_t file_mode = v->mode, file_uid = v->uid, file_gid = v->gid;
 
     // a file whose bytes are in flash is used where it lies; any other is read into PSRAM,
     // once for all the processes that run it
@@ -621,6 +635,14 @@ static int image_load(const char *path, const char *const argv[], const char *co
     }
 
     err = image_build(file, size, argv, envp, im);
+    // Neither a script nor the program that reads it gets its file's user: whoever runs a
+    // script can make its reader do anything.
+    if (!err && depth == 0) {
+        im->set_uid = (file_mode & S_ISUID) != 0;
+        im->set_gid = (file_mode & S_ISGID) != 0;
+        im->uid = file_uid;
+        im->gid = file_gid;
+    }
     // the copy of the file is needed from here on only if the program's text runs inside it
     if (err || im->text_copy)
         program_put(program);
@@ -724,6 +746,7 @@ int process_vfork(void)
     p->parent = parent;
     p->pid = pid_alloc();
     signal_inherit(p, parent);
+    p->cred = parent->cred;
     fs_context_copy(&p->fs, &parent->fs);
     list_add_tail(&parent->children, &p->sibling);
     list_add_tail(&all_processes, &p->all);

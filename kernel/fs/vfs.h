@@ -230,6 +230,14 @@ int vfs_symlinkat(const char *target, int dirfd, const char *path);
 long vfs_readlinkat(int dirfd, const char *path, char *buf, size_t n);
 int vfs_chmodat(int dirfd, const char *path, uint32_t mode, uint32_t at_flags);
 int vfs_chownat(int dirfd, const char *path, uint32_t uid, uint32_t gid, uint32_t at_flags);
+
+// What a process may want of a file; of a directory, to run is to look names up in it.
+#define VFS_MAY_RUN   1u
+#define VFS_MAY_WRITE 2u
+#define VFS_MAY_READ  4u
+
+// 0 if the process now running may do all of `want` with the file, or -EACCES.
+int vfs_may(const struct vnode *v, unsigned want);
 int vfs_utimensat(int dirfd, const char *path, const struct pimix_timespec times[2], uint32_t at_flags);
 int vfs_truncate(const char *path, uint64_t size);
 int vfs_ftruncate(int fd, uint64_t size);

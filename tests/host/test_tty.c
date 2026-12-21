@@ -125,7 +125,7 @@ static void discard(struct tty *t)
     sent_len = 0;
 }
 
-static const struct tty_driver driver = { room, put, start, busy, discard, NULL };
+static const struct tty_driver driver = { .room = room, .put = put, .start = start, .busy = busy, .discard = discard };
 
 // Helpers.
 

@@ -6,6 +6,7 @@
 
 #include "block/bcache.h"
 #include "block/block.h"
+#include "core/cred.h"
 #include "core/kmem.h"
 #include "core/ktime.h"
 #include "fs/dev.h"
@@ -206,6 +207,9 @@ static int walk_via(int dirfd, const char *path, unsigned flags, struct vnode **
             err = -ENOTDIR;
             break;
         }
+        err = vfs_may(cur, VFS_MAY_RUN);
+        if (err)
+            break;
         memcpy(name, start, n);
         name[n] = 0;
         must_be_dir = is_last && slash_after;
@@ -312,6 +316,80 @@ static int target_at(int dirfd, const char *path, uint32_t at_flags, struct vnod
 static int read_only(const struct vnode *v)
 {
     return (v->mount->flags & PIMIX_MS_RDONLY) != 0;
+}
+
+// Whether the user and group given may do what `want` asks of a file. Root may do anything
+// but run a file that nobody may run.
+static int may_as(const struct vnode *v, unsigned want, uint32_t uid, uint32_t gid)
+{
+    unsigned have;
+
+    if (uid == 0)
+        return (want & VFS_MAY_RUN) && S_ISREG(v->mode) && !(v->mode & 0111) ? -EACCES : 0;
+    if (uid == v->uid)
+        have = v->mode >> 6;
+    else if (gid == v->gid)
+        have = v->mode >> 3;
+    else
+        have = v->mode;
+    return (want & ~have & 7) ? -EACCES : 0;
+}
+
+int vfs_may(const struct vnode *v, unsigned want)
+{
+    const struct cred *c = cred_current();
+
+    return may_as(v, want, c->euid, c->egid);
+}
+
+// Whether the caller may add and remove names in a directory.
+static int may_change(const struct vnode *dir)
+{
+    return vfs_may(dir, VFS_MAY_WRITE | VFS_MAY_RUN);
+}
+
+// In a directory with the sticky bit, such as /tmp, a name can be removed or replaced only by
+// the owner of the file, the owner of the directory, or root.
+static int may_remove(const struct vnode *dir, const struct vnode *v)
+{
+    const struct cred *c = cred_current();
+
+    if ((dir->mode & S_ISVTX) && c->euid && c->euid != v->uid && c->euid != dir->uid)
+        return -EPERM;
+    return 0;
+}
+
+static int is_owner(const struct vnode *v)
+{
+    const struct cred *c = cred_current();
+
+    return c->euid == 0 || c->euid == v->uid;
+}
+
+static int attr_changed(struct vnode *v);
+
+// A file belongs to whoever made it. File systems make each one root's, which is already
+// right when root is the maker.
+static void own(struct vnode *v)
+{
+    const struct cred *c = cred_current();
+
+    if (c->euid || c->egid) {
+        v->uid = c->euid;
+        v->gid = c->egid;
+        attr_changed(v);
+    }
+}
+
+static void own_named(struct vnode *dir, const char *name)
+{
+    const struct cred *c = cred_current();
+    struct vnode *v;
+
+    if ((c->euid || c->egid) && dir->ops->lookup(dir, name, &v) == 0) {
+        own(v);
+        vnode_put(v);
+    }
 }
 
 // Puts a mount over a directory, whose reference the mount keeps for as long as it is there.
@@ -479,7 +557,7 @@ int vfs_mount_at(const char *source, const char *target, const char *type, uint3
     struct vnode *dir, *src;
     struct mount *via, *m = NULL;
     char *path = NULL;
-    int err = walk_via(PIMIX_AT_FDCWD, target, WALK_FOLLOW, &dir, NULL, NULL, &via);
+    int err = cred_root() ? walk_via(PIMIX_AT_FDCWD, target, WALK_FOLLOW, &dir, NULL, NULL, &via) : -EPERM;
 
     if (err)
         return err;
@@ -532,7 +610,7 @@ int vfs_umount(const char *target)
     struct mount *m, *parent;
     struct blockdev *dev;
     char *path;
-    int err = walk_via(PIMIX_AT_FDCWD, target, WALK_FOLLOW, &v, NULL, NULL, &m);
+    int err = cred_root() ? walk_via(PIMIX_AT_FDCWD, target, WALK_FOLLOW, &v, NULL, NULL, &m) : -EPERM;
 
     if (err)
         return err;
@@ -850,9 +928,11 @@ int vfs_openat(int dirfd, const char *path, uint32_t flags, uint32_t mode)
                     err = -EISDIR;
                 else if (!dir->ops->create || read_only(dir))
                     err = -EROFS;
-                else
+                else if (!(err = may_change(dir)))
                     err = dir->ops->create(dir, name, S_IFREG | (mode & 07777 & ~c->umask), 0, &v);
                 created = !err;
+                if (created)
+                    own(v);
             } else if (!err) {
                 v = cross_mounts(v, &via);
                 if (flags & PIMIX_O_EXCL)
@@ -886,6 +966,10 @@ int vfs_openat(int dirfd, const char *path, uint32_t flags, uint32_t mode)
         err = -ENOTDIR;
     else if (S_ISREG(v->mode) && access != PIMIX_O_RDONLY && read_only(v))
         err = -EROFS;
+    // a file just made can be opened for anything by its maker, whatever mode it was given
+    else if (!created && (err = vfs_may(v, (access != PIMIX_O_WRONLY ? VFS_MAY_READ : 0) |
+                                               (access != PIMIX_O_RDONLY || (flags & PIMIX_O_TRUNC) ? VFS_MAY_WRITE : 0))))
+        ;
     else if ((flags & PIMIX_O_TRUNC) && S_ISREG(v->mode) && access != PIMIX_O_RDONLY && !created) {
         changing(v);
         err = v->ops->truncate ? v->ops->truncate(v, 0) : -EROFS;
@@ -1210,9 +1294,10 @@ int vfs_chdir(const char *path)
 
     if (err)
         return err;
-    if (!S_ISDIR(v->mode)) {
+    err = !S_ISDIR(v->mode) ? -ENOTDIR : vfs_may(v, VFS_MAY_RUN);
+    if (err) {
         vnode_put(v);
-        return -ENOTDIR;
+        return err;
     }
     mount_use(via);
     mount_unuse(c->cwd_mount);
@@ -1231,6 +1316,8 @@ int vfs_fchdir(int fd)
         return -EBADF;
     if (!f->vnode || !S_ISDIR(f->vnode->mode))
         return -ENOTDIR;
+    if (vfs_may(f->vnode, VFS_MAY_RUN))
+        return -EACCES;
     struct mount *via = f->mount ? f->mount : f->vnode->mount;
 
     vnode_ref(f->vnode);
@@ -1342,10 +1429,15 @@ int vfs_mknodat(int dirfd, const char *path, uint32_t mode, uint32_t rdev)
         err = -ENOENT;
     else if (!dir->ops->create || read_only(dir))
         err = -EROFS;
-    else
+    // a device file gives whoever opens it the device, so only root makes them
+    else if ((S_ISCHR(mode) || S_ISBLK(mode)) && !cred_root())
+        err = -EPERM;
+    else if (!(err = may_change(dir)))
         err = dir->ops->create(dir, name, mode, rdev, &v);
-    if (!err)
+    if (!err) {
+        own(v);
         vnode_put(v);
+    }
     vnode_put(dir);
     return err;
 }
@@ -1362,8 +1454,10 @@ int vfs_mkdirat(int dirfd, const char *path, uint32_t mode)
         err = -EEXIST;
     else if (!dir->ops->mkdir || read_only(dir))
         err = -EROFS;
-    else
+    else if (!(err = may_change(dir)))
         err = dir->ops->mkdir(dir, name, mode & 07777 & ~fs_context()->umask);
+    if (!err)
+        own_named(dir, name);
     vnode_put(dir);
     return err;
 }
@@ -1389,10 +1483,14 @@ int vfs_unlinkat(int dirfd, const char *path, uint32_t at_flags)
             err = -EBUSY;
         else if (!is_dir && slash)
             err = -ENOTDIR;
+        else
+            err = may_remove(dir, v);
         vnode_put(v);
     }
     if (!err && read_only(dir))
         err = -EROFS;
+    if (!err)
+        err = may_change(dir);
     if (!err) {
         if (is_dir)
             err = dir->ops->rmdir ? dir->ops->rmdir(dir, name) : -EROFS;
@@ -1423,15 +1521,21 @@ int vfs_renameat(int from_fd, const char *from, int to_fd, const char *to)
     if (!err && from_dir->ops->lookup(from_dir, old, &v) == 0) {
         if (v->covered_by)
             err = -EBUSY;
+        else
+            err = may_remove(from_dir, v);
         vnode_put(v);
     }
     if (!err && to_dir->ops->lookup(to_dir, new, &v) == 0) {
         if (v->covered_by)
             err = -EBUSY;
+        else
+            err = may_remove(to_dir, v);
         vnode_put(v);
     }
     if (!err && read_only(from_dir))
         err = -EROFS;
+    if (!err && !(err = may_change(from_dir)))
+        err = may_change(to_dir);
     if (!err)
         err = from_dir->ops->rename ? from_dir->ops->rename(from_dir, old, to_dir, new) : -EROFS;
     vnode_put(from_dir);
@@ -1460,7 +1564,7 @@ int vfs_linkat(int target_fd, const char *target, int dirfd, const char *path, u
         err = -EXDEV;
     else if (read_only(dir))
         err = -EROFS;
-    else
+    else if (!(err = may_change(dir)))
         err = dir->ops->link ? dir->ops->link(dir, name, v) : -EPERM;
     vnode_put(dir);
     vnode_put(v);
@@ -1481,8 +1585,10 @@ int vfs_symlinkat(const char *target, int dirfd, const char *path)
         err = -ENOENT;
     else if (read_only(dir))
         err = -EROFS;
-    else
+    else if (!(err = may_change(dir)))
         err = dir->ops->symlink ? dir->ops->symlink(dir, name, target) : -EPERM;
+    if (!err)
+        own_named(dir, name);
     vnode_put(dir);
     return err;
 }
@@ -1512,9 +1618,10 @@ int vfs_chmodat(int dirfd, const char *path, uint32_t mode, uint32_t at_flags)
 
     if (err)
         return err;
-    if (read_only(v)) {
+    if (read_only(v) || !is_owner(v)) {
+        err = read_only(v) ? -EROFS : -EPERM;
         vnode_put(v);
-        return -EROFS;
+        return err;
     }
     v->mode = (v->mode & S_IFMT) | (mode & 07777);
     err = attr_changed(v);
@@ -1533,11 +1640,21 @@ int vfs_chownat(int dirfd, const char *path, uint32_t uid, uint32_t gid, uint32_
         vnode_put(v);
         return -EROFS;
     }
+    // A file cannot be given away, or a user could leave files for another to answer for. Its
+    // owner may only move it to the group the owner is acting in.
+    if (!cred_root() && (!is_owner(v) || (uid != UINT32_MAX && uid != v->uid) ||
+                         (gid != UINT32_MAX && gid != v->gid && gid != cred_current()->egid))) {
+        vnode_put(v);
+        return -EPERM;
+    }
     // all ones leaves that one as it is
     if (uid != UINT32_MAX)
         v->uid = uid;
     if (gid != UINT32_MAX)
         v->gid = gid;
+    // what the file lent of its old owner's rights does not pass to the new one
+    if (!cred_root() && S_ISREG(v->mode))
+        v->mode &= ~(uint32_t)(S_ISUID | S_ISGID);
     err = attr_changed(v);
     vnode_put(v);
     return err;
@@ -1553,6 +1670,13 @@ int vfs_utimensat(int dirfd, const char *path, const struct pimix_timespec times
     if (read_only(v)) {
         vnode_put(v);
         return -EROFS;
+    }
+    // anyone who may write a file may mark it as touched now; other times are for its owner
+    int now = !times || (times[0].nsec == PIMIX_UTIME_NOW && times[1].nsec == PIMIX_UTIME_NOW);
+
+    if (!is_owner(v) && (!now || vfs_may(v, VFS_MAY_WRITE))) {
+        vnode_put(v);
+        return now ? -EACCES : -EPERM;
     }
     if (!times || times[0].nsec == PIMIX_UTIME_NOW)
         v->atime = ktime_seconds();
@@ -1586,7 +1710,9 @@ int vfs_truncate(const char *path, uint64_t size)
 
     if (err)
         return err;
-    err = truncate_vnode(v, size);
+    err = vfs_may(v, VFS_MAY_WRITE);
+    if (!err)
+        err = truncate_vnode(v, size);
     vnode_put(v);
     return err;
 }
@@ -1607,10 +1733,16 @@ int vfs_accessat(int dirfd, const char *path, int mode, uint32_t at_flags)
 
     if (err)
         return err;
-    // every process is the superuser for now, who may do anything but run a file that nobody
-    // may run
-    if ((mode & 1) && S_ISREG(v->mode) && !(v->mode & 0111))
-        err = -EACCES;
+    // the question is asked for the user who started the program, unless the caller says
+    // otherwise: it is how a set-user-id program finds out what its user could do alone
+    const struct cred *c = cred_current();
+
+    if (at_flags & PIMIX_AT_EACCESS)
+        err = may_as(v, (unsigned)mode & 7, c->euid, c->egid);
+    else
+        err = may_as(v, (unsigned)mode & 7, c->uid, c->gid);
+    if (!err && (mode & VFS_MAY_WRITE) && read_only(v) && S_ISREG(v->mode))
+        err = -EROFS;
     vnode_put(v);
     return err;
 }

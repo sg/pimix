@@ -298,8 +298,10 @@ class TelnetTest(NetworkCase):
     def test_a_connection_that_is_dropped(self):
         self.join()
         self.serve("telnetd")
-        first, second = self.session(), self.session()
+        # one at a time, so that the first is certain to be the one that gets pts/0
+        first = self.session()
         self.read_until(first, rb"/root # $")
+        second = self.session()
         self.read_until(second, rb"/root # $")
         first.sendall(b"sleep 300\r\n")
         self.read_until(first, rb"sleep 300\r\n$")

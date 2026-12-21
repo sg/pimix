@@ -231,6 +231,8 @@ SYSCALL(clock_settime)
         return -EFAULT;
     if (a0 != PIMIX_CLOCK_REALTIME || ts->sec < 0 || ts->nsec < 0 || ts->nsec >= 1000000000)
         return -EINVAL;
+    if (!cred_root())
+        return -EPERM;
     ktime_set((uint64_t)ts->sec * 1000000 + (uint32_t)ts->nsec / 1000);
     return 0;
 }
@@ -529,15 +531,50 @@ SYSCALL(statfs)
     return err ? err : vfs_statfs((const char *)a0, (struct pimix_statfs *)a1);
 }
 
-// Every process runs as the superuser for now.
-SYSCALL(getid)
+SYSCALL(getuid)
 {
+    return (long)cred_current()->uid;
+}
+
+SYSCALL(geteuid)
+{
+    return (long)cred_current()->euid;
+}
+
+SYSCALL(getgid)
+{
+    return (long)cred_current()->gid;
+}
+
+SYSCALL(getegid)
+{
+    return (long)cred_current()->egid;
+}
+
+// Root becomes whoever it says, for good. Anyone else can only stop acting as the user of a
+// set-user-id program and go back to being the user who started it.
+SYSCALL(setuid)
+{
+    struct cred *c = &current_task->proc->cred;
+
+    if (c->euid == 0)
+        c->uid = a0;
+    else if (a0 != c->uid)
+        return -EPERM;
+    c->euid = a0;
     return 0;
 }
 
-SYSCALL(setid)
+SYSCALL(setgid)
 {
-    return a0 == 0 ? 0 : -EPERM;
+    struct cred *c = &current_task->proc->cred;
+
+    if (c->euid == 0)
+        c->gid = a0;
+    else if (a0 != c->gid)
+        return -EPERM;
+    c->egid = a0;
+    return 0;
 }
 
 // Signals cannot yet run a function in the program: one is either left to end the process or
@@ -632,6 +669,8 @@ SYSCALL(reboot)
 {
     if (a0 > PIMIX_REBOOT_BOOTSEL)
         return -EINVAL;
+    if (!cred_root())
+        return -EPERM;
     vfs_shutdown();
     power_stop((int)a0);
 }
@@ -640,6 +679,8 @@ SYSCALL(sethostname)
 {
     if (a1 > PIMIX_HOST_NAME_MAX)
         return -EINVAL;
+    if (!cred_root())
+        return -EPERM;
     if (read_ok(a0, a1))
         return -EFAULT;
     memcpy(hostname, (const char *)a0, a1);
@@ -835,12 +876,12 @@ static const syscall_fn table[SYS_COUNT] = {
     [SYS_statfs] = sys_statfs,
     [SYS_pread] = sys_pread,
     [SYS_pwrite] = sys_pwrite,
-    [SYS_getuid] = sys_getid,
-    [SYS_geteuid] = sys_getid,
-    [SYS_getgid] = sys_getid,
-    [SYS_getegid] = sys_getid,
-    [SYS_setuid] = sys_setid,
-    [SYS_setgid] = sys_setid,
+    [SYS_getuid] = sys_getuid,
+    [SYS_geteuid] = sys_geteuid,
+    [SYS_getgid] = sys_getgid,
+    [SYS_getegid] = sys_getegid,
+    [SYS_setuid] = sys_setuid,
+    [SYS_setgid] = sys_setgid,
     [SYS_sigaction] = sys_sigaction,
     [SYS_sigreturn] = sys_sigreturn,
     [SYS_kill] = sys_kill,

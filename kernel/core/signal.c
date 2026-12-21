@@ -95,16 +95,40 @@ struct group_send {
     int sig;
     int count;
     const struct process *except;
+    // the process that asked, for kill(); NULL when the kernel itself sends
+    const struct process *from;
+    int refused;
 };
+
+// A process may signal those of its own user, and root may signal anyone. A stopped job can
+// be continued by anything in its session, which is how a shell continues a set-user-id
+// program it started.
+static int may_signal(const struct process *from, const struct process *to, int sig)
+{
+    const struct cred *c = &from->cred;
+
+    return c->euid == 0 || c->uid == to->cred.uid || c->euid == to->cred.uid ||
+           (sig == PIMIX_SIGCONT && from->sid == to->sid);
+}
+
+static void send_checked(struct process *p, struct group_send *g)
+{
+    if (g->from && !may_signal(g->from, p, g->sig)) {
+        g->refused++;
+        return;
+    }
+    g->count++;
+    // signal 0 only asks whether the process is there to be signalled
+    if (g->sig)
+        signal_send(p, g->sig);
+}
 
 static void send_if_in_group(struct process *p, void *arg)
 {
     struct group_send *g = arg;
 
-    if (p->pgid == g->pgid && p->state == PROC_ALIVE) {
-        g->count++;
-        signal_send(p, g->sig);
-    }
+    if (p->pgid == g->pgid && p->state == PROC_ALIVE)
+        send_checked(p, g);
 }
 
 int signal_send_group(int pgid, int sig)
@@ -121,10 +145,8 @@ static void send_to_all(struct process *p, void *arg)
 {
     struct group_send *g = arg;
 
-    if (p->pid > 1 && p != g->except && p->state == PROC_ALIVE) {
-        g->count++;
-        signal_send(p, g->sig);
-    }
+    if (p->pid > 1 && p != g->except && p->state == PROC_ALIVE)
+        send_checked(p, g);
 }
 
 int signal_kill(int pid, int sig)
@@ -138,16 +160,24 @@ int signal_kill(int pid, int sig)
 
         if (!p)
             return -ESRCH;
-        signal_send(p, sig);
+        if (!may_signal(self, p, sig))
+            return -EPERM;
+        if (sig)
+            signal_send(p, sig);
         return 0;
     }
-    if (pid == -1) {
-        struct group_send g = { .sig = sig, .except = self };
 
+    struct group_send g = { .sig = sig, .from = self };
+
+    if (pid == -1) {
+        g.except = self;
         process_each(send_to_all, &g);
-        return g.count ? 0 : -ESRCH;
+    } else {
+        g.pgid = pid == 0 ? self->pgid : -pid;
+        if (g.pgid > 0)
+            process_each(send_if_in_group, &g);
     }
-    return signal_send_group(pid == 0 ? self->pgid : -pid, sig) ? 0 : -ESRCH;
+    return g.count ? 0 : g.refused ? -EPERM : -ESRCH;
 }
 
 // ---- signals asked for by interrupt handlers

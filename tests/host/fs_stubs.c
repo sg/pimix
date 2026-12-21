@@ -95,6 +95,13 @@ void poll_notify(void)
 {
 }
 
+struct cred current_cred;
+
+const struct cred *cred_current(void)
+{
+    return &current_cred;
+}
+
 void waitq_wake_one(struct waitq *q)
 {
     (void)q;

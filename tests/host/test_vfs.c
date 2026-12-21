@@ -1003,6 +1003,83 @@ static void test_running_out_of_memory(void)
     CHECK(completed);
 }
 
+static void become(uint32_t uid, uint32_t gid)
+{
+    current_cred = (struct cred){ uid, uid, gid, gid };
+}
+
+static void test_permissions(void)
+{
+    struct pimix_stat st;
+    struct pimix_timespec then[2] = { { .sec = 100 }, { .sec = 100 } };
+    int fd;
+
+    CHECK(vfs_mkdir("/home", 0755) == 0 && vfs_mkdir("/home/ann", 0700) == 0 && vfs_mkdir("/shared", 0755) == 0);
+    CHECK(vfs_chmod("/shared", 01777) == 0);
+    CHECK(vfs_chown("/home/ann", 1000, 1000) == 0);
+    CHECK(put("/secret", "root's") == 0 && vfs_chmod("/secret", 0600) == 0);
+    CHECK(put("/public", "anyone's") == 0 && vfs_chmod("/public", 0644) == 0);
+    CHECK(put("/staff", "the group's") == 0 && vfs_chown("/staff", 0, 50) == 0 && vfs_chmod("/staff", 0660) == 0);
+
+    become(1000, 1000);
+    // what the mode says of the owner, the group and everyone else
+    CHECK(vfs_open("/secret", PIMIX_O_RDONLY, 0) == -EACCES && vfs_open("/secret", PIMIX_O_WRONLY, 0) == -EACCES);
+    CHECK((fd = vfs_open("/public", PIMIX_O_RDONLY, 0)) >= 0 && vfs_close(fd) == 0);
+    CHECK(vfs_open("/public", PIMIX_O_WRONLY, 0) == -EACCES && vfs_open("/public", PIMIX_O_RDWR, 0) == -EACCES);
+    CHECK(vfs_open("/public", PIMIX_O_RDONLY | PIMIX_O_TRUNC, 0) == -EACCES && vfs_truncate("/public", 0) == -EACCES);
+    CHECK(vfs_open("/staff", PIMIX_O_RDWR, 0) == -EACCES);
+    CHECK(vfs_access("/public", 4) == 0 && vfs_access("/public", 2) == -EACCES && vfs_access("/secret", 4) == -EACCES);
+    CHECK(vfs_stat("/secret", 1, &st) == 0 && st.uid == 0);
+    // nothing can be made or removed where the directory does not allow it
+    CHECK(vfs_open("/new", PIMIX_O_WRONLY | PIMIX_O_CREAT, 0644) == -EACCES && vfs_mkdir("/dir", 0755) == -EACCES);
+    CHECK(vfs_unlink("/public") == -EACCES && vfs_rename("/public", "/mine") == -EACCES);
+    CHECK(vfs_symlink("/secret", "/link") == -EACCES && vfs_link("/public", "/hard") == -EACCES);
+    // only an owner changes a mode, and nobody but root an owner
+    CHECK(vfs_chmod("/public", 0666) == -EPERM && vfs_chown("/public", 1000, 1000) == -EPERM);
+    CHECK(vfs_utimens("/public", then) == -EPERM && vfs_utimens("/public", NULL) == -EACCES);
+    CHECK(vfs_mknod("/home/ann/null", S_IFCHR | 0666, 0x0103) == -EPERM);
+    CHECK(vfs_mount_at(NULL, "/home/ann", "tmpfs", 0, NULL) == -EPERM && vfs_umount("/dev") == -EPERM);
+
+    // what a user makes is the user's, and is closed to others by its mode
+    CHECK(put("/home/ann/notes", "ann's") == 0 && vfs_stat("/home/ann/notes", 1, &st) == 0);
+    CHECK(st.uid == 1000 && st.gid == 1000);
+    CHECK(vfs_mkdir("/home/ann/dir", 0755) == 0 && vfs_stat("/home/ann/dir", 1, &st) == 0 && st.uid == 1000);
+    CHECK(vfs_symlink("notes", "/home/ann/link") == 0 && vfs_stat("/home/ann/link", 0, &st) == 0 && st.uid == 1000);
+    CHECK(vfs_chmod("/home/ann/notes", 0640) == 0 && vfs_utimens("/home/ann/notes", then) == 0);
+    CHECK(vfs_chown("/home/ann/notes", 1000, 50) == -EPERM && vfs_chown("/home/ann/notes", UINT32_MAX, 1000) == 0);
+    // a file made with a mode that forbids writing can still be written by the call that made it
+    CHECK((fd = vfs_open("/home/ann/fixed", PIMIX_O_WRONLY | PIMIX_O_CREAT, 0444)) >= 0);
+    CHECK(vfs_write(fd, "x", 1) == 1 && vfs_close(fd) == 0);
+    CHECK(vfs_open("/home/ann/fixed", PIMIX_O_WRONLY, 0) == -EACCES);
+    CHECK(put("/shared/anns", "ann's") == 0);
+
+    become(1001, 50);
+    // a directory that cannot be searched hides everything below it
+    CHECK(vfs_stat("/home/ann/notes", 1, &st) == -EACCES && vfs_chdir("/home/ann") == -EACCES);
+    CHECK(vfs_open("/home/ann", PIMIX_O_RDONLY | PIMIX_O_DIRECTORY, 0) == -EACCES);
+    CHECK((fd = vfs_open("/staff", PIMIX_O_RDWR, 0)) >= 0 && vfs_close(fd) == 0);
+    // in a sticky directory anyone makes files and only their owners remove them
+    CHECK(put("/shared/bobs", "bob's") == 0);
+    CHECK(vfs_unlink("/shared/anns") == -EPERM && vfs_rename("/shared/anns", "/shared/taken") == -EPERM);
+    CHECK(vfs_rename("/shared/bobs", "/shared/anns") == -EPERM);
+    CHECK(vfs_unlink("/shared/bobs") == 0);
+
+    // access() asks for the user who started the program, not the one it acts as
+    current_cred = (struct cred){ .uid = 1001, .euid = 0, .gid = 50, .egid = 0 };
+    CHECK(vfs_access("/secret", 4) == -EACCES && vfs_accessat(PIMIX_AT_FDCWD, "/secret", 4, PIMIX_AT_EACCESS) == 0);
+    CHECK((fd = vfs_open("/secret", PIMIX_O_RDONLY, 0)) >= 0 && vfs_close(fd) == 0);
+
+    become(0, 0);
+    // root is stopped by no mode, except that a file nobody may run is not run
+    CHECK((fd = vfs_open("/home/ann/fixed", PIMIX_O_WRONLY, 0)) >= 0 && vfs_close(fd) == 0);
+    CHECK(vfs_access("/secret", 6) == 0 && vfs_access("/secret", 1) == -EACCES);
+    CHECK(vfs_chown("/home/ann/notes", 1001, 50) == 0);
+    CHECK(vfs_unlink("/home/ann/notes") == 0 && vfs_unlink("/home/ann/fixed") == 0 && vfs_unlink("/home/ann/link") == 0);
+    CHECK(vfs_rmdir("/home/ann/dir") == 0 && vfs_rmdir("/home/ann") == 0 && vfs_rmdir("/home") == 0);
+    CHECK(vfs_unlink("/shared/anns") == 0 && vfs_rmdir("/shared") == 0);
+    CHECK(vfs_unlink("/secret") == 0 && vfs_unlink("/public") == 0 && vfs_unlink("/staff") == 0);
+}
+
 int main(int argc, char **argv)
 {
     void *memory = aligned_alloc(PMEM_PAGE_SIZE, PAGES * PMEM_PAGE_SIZE);
@@ -1030,6 +1107,7 @@ int main(int argc, char **argv)
     test_pipes();
     test_directory_descriptors();
     test_mounting();
+    test_permissions();
     if (argc > 1)
         test_boot_archive(argv[1]);
     else

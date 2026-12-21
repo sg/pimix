@@ -4,6 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "core/cred.h"
 #include "core/list.h"
 #include "core/sched.h"
 #include "core/timer.h"
@@ -60,6 +61,7 @@ struct process {
     // whose memory it is running in and who sleeps until it has stopped doing so
     struct process *lender;
     struct fs_context fs;
+    struct cred cred;
     // its process group and session, and the terminal that sends them signals
     int pgid;
     int sid;
