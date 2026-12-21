@@ -31,9 +31,11 @@ class Simulator:
 
     With keyboard set the PicoCalc's own keyboard can be typed at and its screen read. The
     machine then runs no faster than a real one, so that a key is down for as long as a
-    finger would hold it and is not taken for one held to repeat."""
+    finger would hold it and is not taken for one held to repeat. With throttled set it is
+    held to that speed too, for a test in which the machine waits a time for an answer that
+    the test has to give within it."""
 
-    def __init__(self, uf2=UF2, card=None, args=(), terminal=False, keyboard=False):
+    def __init__(self, uf2=UF2, card=None, args=(), terminal=False, keyboard=False, throttled=False):
         for path, what in ((SIM, "picocalc-sim"), (uf2, "UF2")):
             if not os.path.exists(path):
                 raise unittest.SkipTest(f"{what} not found at {path}")
@@ -51,7 +53,7 @@ class Simulator:
             fifo = os.path.join(self._dir, "script")
             os.mkfifo(fifo)
             command += ["--script", fifo]
-        else:
+        elif not throttled:
             command += ["--unthrottled"]
         command += list(args) + [uf2]
         self._proc = subprocess.Popen(command, stdin=subprocess.DEVNULL,
@@ -68,6 +70,8 @@ class Simulator:
         if keyboard:
             self._open_script(fifo)
         self._terminal = bytearray() if terminal else None
+        self._raw = bytearray()
+        self._raw_seen = 0
         if terminal:
             self._connect()
             threading.Thread(target=self._receive, daemon=True).start()
@@ -134,6 +138,7 @@ class Simulator:
     def _receive(self):
         try:
             while chunk := self._sock.recv(4096):
+                self._raw.extend(chunk)
                 self._terminal.extend(chunk.replace(b"\r", b""))
         except OSError:
             pass
@@ -203,6 +208,34 @@ class Simulator:
         if not self._sock:
             self._connect()
         self._sock.sendall(text.encode())
+
+    def send_bytes(self, data):
+        """Send bytes to UART0 exactly as they are."""
+        if not self._sock:
+            self._connect()
+        self._sock.sendall(data)
+
+    def read_bytes(self, count, timeout=10):
+        """The next count bytes that UART0 sent, exactly as they were, for a test of something
+        that is not text. Needs terminal to have been set."""
+        deadline = time.monotonic() + timeout
+        while len(self._raw) - self._raw_seen < count:
+            if time.monotonic() > deadline or self._proc.poll() is not None:
+                got = bytes(self._raw[self._raw_seen:])
+                raise AssertionError(f"{len(got)} of {count} bytes within {timeout} s: {got!r}\n{self._report()}")
+            time.sleep(0.005)
+        data = bytes(self._raw[self._raw_seen:self._raw_seen + count])
+        self._raw_seen += count
+        return data
+
+    def read_past(self, marker, timeout=10):
+        """Moves to just after some bytes that UART0 sent, so that read_bytes() gives what follows."""
+        deadline = time.monotonic() + timeout
+        while (at := self._raw.find(marker, self._raw_seen)) < 0:
+            if time.monotonic() > deadline or self._proc.poll() is not None:
+                raise AssertionError(f"no {marker!r} within {timeout} s\n{self._report()}")
+            time.sleep(0.005)
+        self._raw_seen = at + len(marker)
 
     def _report(self):
         report = f"--- UART0 ---\n{self.output}\n--- picocalc-sim ---\n{self.log}"
