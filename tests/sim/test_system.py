@@ -61,8 +61,8 @@ class SystemTest(unittest.TestCase):
         return match.group(1)
 
     def test_pipeline_of_programs(self):
-        # the programs staged for the image, and the three this test image adds
-        programs = len(os.listdir(os.path.join(STAGE, "bin"))) + 3
+        # the programs staged for the image, and the four this test image adds
+        programs = len(os.listdir(os.path.join(STAGE, "bin"))) + 4
         self.assertEqual(self.command("ls /bin | wc -l").split(), [str(programs)])
         self.assertEqual(self.command("echo $0 $HOME $PWD $(hostname)"), "-sh /root /root pimix\n")
         self.assertEqual(self.command("uname -sm"), "Pimix rp2350\n")
@@ -303,6 +303,21 @@ class SystemTest(unittest.TestCase):
         self.sim.expect("Welcome to Pimix")
         self.sim.expect("(?m)" + PROMPT)
         self.assertEqual(self.command("jobs; echo none"), "none\n")
+
+    def test_running_out_of_memory(self):
+        """A program that takes all there is of something is refused more, and the system has
+        it all back afterwards."""
+        # the radio takes memory as it starts, and this waits until it has
+        self.command("wifi")
+        measure = "free > /tmp/f; tail -n 2 /tmp/f"
+        before = self.command(measure)
+        self.assertEqual(self.command("hog heap"), "heap: Not enough space after some memory\n")
+        self.assertEqual(self.command("hog files"), "files: File descriptor value too large after some pipes\n"
+                                                    "sockets: No buffer space available after some sockets\n")
+        self.assertEqual(self.command("hog processes", timeout=120), "processes: Not enough space after some processes\n")
+        self.assertEqual(self.command("hog file", timeout=120), "file: No space left on device after megabytes\n")
+        self.assertEqual(self.command(measure), before)
+        self.assertEqual(self.command("echo still here; ps | grep -c sleep"), "still here\n0\n")
 
     def test_protection(self):
         """A program is stopped at the kernel's memory, at another process's, at the end of
