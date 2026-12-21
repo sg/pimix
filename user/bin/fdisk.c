@@ -247,8 +247,8 @@ static int ask(const char *prompt)
     return 1;
 }
 
-// A partition's number, asked for unless only one will do. Those in use are asked for when
-// `used`, and otherwise those that are free; 0 if there is none, or the answer is not one.
+// A partition's number, from those in use when `used` and otherwise from those that are free; 0
+// if there is none or the answer is not one.
 static int ask_part(int used)
 {
     char prompt[64];

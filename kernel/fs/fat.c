@@ -11,18 +11,9 @@
 #include "core/ktime.h"
 #include "core/sched.h"
 
-// A file is known by the place of its entry in its directory, and has one node in memory for
-// as long as anything refers to it. Every node keeps a reference to the node of the directory
-// it is in, so the way up from anything in use is in memory and a directory knows where its
-// own entry is.
-//
-// Each operation holds the volume's lock from start to end, and before it lets the lock go
-// has put what it changed of a file's entry into the block cache: a node is the same as its
-// entry in the cache whenever the lock is free. The table of clusters is never copied into
-// memory of the driver's own; it is read and changed through the cache, a sector at a time.
-//
-// What is on the device is little-endian and not aligned, so it is read and written a byte
-// at a time.
+// A file is known by the place of its entry in its directory and has one node in memory while
+// anything refers to it; each node keeps a reference to its directory's node, and the table of
+// clusters is only ever read and changed through the block cache.
 
 #define ATTR_RDONLY    0x01
 #define ATTR_LABEL     0x08
@@ -90,9 +81,8 @@ struct fat_fs {
     uint32_t root_sectors;
     uint32_t data_start;
     uint32_t clusters;
-    // The count the volume came with, kept up as clusters are taken and freed, or UNKNOWN if
-    // it came with none. It is believed only once free_counted says that the whole table was
-    // read to check it, which is put off until something asks how much room there is.
+    // The count the volume came with, kept up as clusters are taken and freed, or UNKNOWN; it is
+    // believed only once free_counted says the whole table was read to check it.
     uint32_t free_clusters;
     uint8_t free_counted;
     uint32_t next_free;
@@ -209,8 +199,8 @@ static int fs_error(struct fat_fs *fs, const char *what)
     return -EIO;
 }
 
-// Times. FAT keeps the time of day of wherever the file was written and does not say where
-// that was; it is taken here to be UTC.
+// Times: FAT keeps the time of day of wherever the file was written without saying where that
+// was, and it is taken here to be UTC.
 
 static int64_t time_from_fat(unsigned date, unsigned time)
 {
@@ -349,9 +339,8 @@ static int count_free(struct fat_fs *fs)
     return 0;
 }
 
-// Takes a free cluster, looked for from `near` onwards and then from the start, and marks it
-// as the end of a chain. A file's next cluster is asked for after its last, so that a file
-// written in one go lies in one piece.
+// Takes a free cluster and marks it as the end of a chain, looking from `near` onwards first so
+// that a file written in one go lies in one piece.
 static int cluster_alloc(struct fat_fs *fs, uint32_t near, uint32_t *out)
 {
     uint32_t size = fs->fat32 ? 4 : 2, per = SECTOR_SIZE / size, last = fs->clusters + 1;
@@ -439,8 +428,8 @@ static int cluster_at(struct fat_fs *fs, struct fat_node *n, uint32_t index, uin
     return 0;
 }
 
-// As cluster_at(), but a chain that is too short is made longer. If that fails part of the
-// way, what was added stays, for the caller to cut off again.
+// As cluster_at(), but a chain that is too short is made longer; if that fails part of the way,
+// what was added stays for the caller to cut off.
 static int chain_reach(struct fat_fs *fs, struct fat_node *n, uint32_t index, uint32_t *out)
 {
     uint32_t i = 0, c = n->first, next;
@@ -579,7 +568,7 @@ static int file_io(struct fat_fs *fs, struct fat_node *n, int what, void *data, 
     return 0;
 }
 
-// Names. On the device a long name is UTF-16; the file layer's names are UTF-8.
+// Names: on the device a long name is UTF-16, and the file layer's names are UTF-8.
 
 // Small letters are taken for their capitals when names are compared: those of ASCII and of
 // Latin-1, and no others.
@@ -601,8 +590,8 @@ static int same_name(const uint16_t *a, unsigned a_len, const uint16_t *b, unsig
     return 1;
 }
 
-// Puts a name into fs->want. With strict, a name that a new file must not be given is
-// refused: one with a character that Windows does not take, or that ends in a dot or a space.
+// Puts a name into fs->want; with strict, one that Windows would not take (a character it
+// refuses, or a dot or a space at the end) is refused.
 static int want_set(struct fat_fs *fs, const char *name, int strict)
 {
     const uint8_t *s = (const uint8_t *)name;
@@ -717,10 +706,9 @@ static int short_char(uint16_t c)
            (c > ' ' && c < 0x7f && strchr("$%'-_@~`!(){}^#&", (int)c));
 }
 
-// Works out the short name that goes with fs->want. A name that has the shape of a short one,
-// with each of its two parts in capitals or in small letters throughout, is stored as that and
-// nothing else. Any other is stored as a long name, and what is found here is the stem and
-// the extension of the short name it gets as well, which a number is then put into.
+// Works out the short name that goes with fs->want: a name with the shape of a short one, each
+// part all capitals or all small letters, is stored as only that, and any other gets a long name
+// with the stem and extension found here, into which a number is then put.
 static void alias_prepare(struct fat_fs *fs)
 {
     const uint16_t *w = fs->want;
@@ -908,10 +896,9 @@ static int long_part(const uint8_t *e)
 // Where the thirteen characters of a part of a long name lie in its slot.
 static const uint8_t long_at[LONG_UNITS] = { 1, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30 };
 
-// Reads on from the cursor to the next entry of a file or directory and returns 1, or 0 at
-// the end of the entries. The entry's long name, if it has one, is left in fs->lfn. With room
-// given, the free slots passed are counted in it, and at the end of the entries the search
-// goes on through the unused slots that follow until it has found enough.
+// Reads on from the cursor to the next entry of a file or directory, leaving its long name in
+// fs->lfn, and returns 1, or 0 at the end; with room given, free slots are counted in it, on
+// through the unused slots after the end until there are enough.
 static int dir_read(struct fat_fs *fs, struct fat_node *dir, struct dir_cursor *c, struct dir_item *item,
                     struct dir_room *room)
 {
@@ -1112,11 +1099,9 @@ static int dir_clear(struct fat_fs *fs, struct fat_node *dir, uint32_t first, ui
     return err;
 }
 
-// Adds an entry with the name in fs->want to a directory; everything of its slot but the name
-// is given in item->raw, and item is then filled in for the new entry. One pass over the
-// directory finds that no entry has the name already, which numbers the short names like the
-// new one have, and where there is room. `skip` is the slot of an entry that is about to be
-// removed, and so is in the way of nothing, or UNKNOWN.
+// Adds an entry with the name in fs->want, taking the rest of its slot from item->raw, in one
+// pass over the directory that checks the name is new, finds the numbers that short names like it
+// have, and finds room; `skip` is the slot of an entry about to be removed, or UNKNOWN.
 static int dir_add(struct fat_fs *fs, struct fat_node *dir, uint32_t skip, struct dir_item *item)
 {
     struct dir_room room = { .found = UNKNOWN, .end_mark = UNKNOWN };
@@ -1597,8 +1582,8 @@ static int fat_readdir(struct vnode *dir_v, uint64_t *pos, struct pimix_dirent *
     if (*pos - 2 >= DIR_SLOTS_MAX)
         return 0;
     mutex_lock(&fs->lock);
-    // A position is the slot after an entry that was given out. An entry made there since
-    // may have its long name begin before it, and is then given out by its short name.
+    // A position is the slot after an entry that was given out, so an entry made there since,
+    // whose long name begins before it, is given out by its short name.
     got = cursor_seek(fs, dir, &c, (uint32_t)(*pos - 2));
     while (!got && (got = dir_read(fs, dir, &c, &item, NULL)) > 0) {
         int len = item.long_len ? units_to_utf8(fs->lfn, item.long_len, name)
@@ -1743,9 +1728,8 @@ static int fat_attr_changed(struct vnode *v)
     return err ? err : owned ? -EPERM : 0;
 }
 
-// Called when nothing refers to a node any more. Each node that goes lets go of its
-// directory's, which may then go as well; that is done here in a loop and not by vnode_put(),
-// which would come back into this function once for each directory on the way to the root.
+// Called when nothing refers to a node any more; the references to directories on the way up are
+// let go in a loop here, since vnode_put() would come back into this function for each.
 static void fat_release(struct vnode *v)
 {
     struct fat_fs *fs = fs_of(v);

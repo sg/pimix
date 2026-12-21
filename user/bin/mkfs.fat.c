@@ -85,10 +85,9 @@ static void clear(uint32_t sector, uint32_t count)
     }
 }
 
-// Works out the sizes of the parts for the kind and cluster size the layout has. A few more
-// sectors than are needed are kept before the tables where that makes the first cluster
-// begin at a multiple of the cluster size, so that a system which reads 4 KB at a time
-// reads whole clusters.
+// Works out the sizes of the parts, keeping a few more sectors before the tables where that makes
+// the first cluster begin at a multiple of the cluster size, so that a system which reads 4 KB at
+// a time reads whole clusters.
 static void lay_out(struct layout *l)
 {
     uint32_t entry = l->fat32 ? 4 : 2, least = l->fat32 ? 32 : 1, size = l->per_cluster;

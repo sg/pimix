@@ -1,6 +1,6 @@
-// The FAT file system, run through the file layer's own calls on a device kept in this
-// machine's memory. The volumes are made by mkfs.fat and by the simulator's card tool, and
-// fsck.fat is the judge of what is left on them; argv[2] is the directory the images are in.
+// The FAT file system, run through the file layer's own calls on a device in this machine's
+// memory, on volumes from mkfs.fat and the simulator's card tool in the directory argv[2] gives,
+// with fsck.fat as the judge of what is left on them.
 
 #include <errno.h>
 #include <stdio.h>
