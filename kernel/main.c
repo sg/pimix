@@ -33,6 +33,7 @@
 #include "net/net.h"
 #include "tty/tty.h"
 #include "tty/fb.h"
+#include "tty/pty.h"
 #include "tty/vt.h"
 
 extern const uint8_t bootfs_start[], bootfs_end[];
@@ -116,6 +117,8 @@ static void boot(void *arg)
         err = uart1_init();
     if (!err)
         err = ram0_init();
+    if (!err)
+        err = pty_init();
     if (err)
         kprintf("some devices could not be added: error %d\n", -err);
     net_init();

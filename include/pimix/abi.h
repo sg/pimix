@@ -273,6 +273,9 @@ struct pimix_winsize {
 #define PIMIX_TIOCSCTTY  0x5419
 #define PIMIX_TIOCNOTTY  0x541a
 #define PIMIX_TIOCGSID   0x541b
+// On what /dev/ptmx gave: stores in a uint32_t the number N of the /dev/pts/N that is the
+// other end.
+#define PIMIX_TIOCGPTN   0x5430
 // For the PicoCalc's own screen: the font of all its terminals, given as a struct
 // pimix_vt_font; one with no glyphs brings back the font the system starts with.
 #define PIMIX_VTSETFONT  0x5680

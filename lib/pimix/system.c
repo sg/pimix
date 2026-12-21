@@ -98,26 +98,22 @@ char *mkdtemp(char *template)
     return NULL;
 }
 
-// A terminal's name is that of the entry in /dev for the same device.
-int ttyname_r(int fd, char *name, size_t size)
+// Looks in a directory for the entry of a device; 0 with its path in name, ENOENT if it has
+// none there, or another error.
+static int device_in(const char *where, const struct stat *want, char *name, size_t size)
 {
-    struct stat want, st;
+    struct stat st;
     struct dirent *entry;
     int found = ENOENT;
+    DIR *dir = opendir(where);
 
-    if (!isatty(fd))
-        return errno;
-    if (fstat(fd, &want) < 0)
-        return errno;
-
-    DIR *dir = opendir("/dev");
     if (!dir)
         return errno;
     while (found == ENOENT && (entry = readdir(dir)) != NULL) {
-        char path[5 + sizeof entry->d_name];
+        char path[16 + sizeof entry->d_name];
 
-        snprintf(path, sizeof path, "/dev/%s", entry->d_name);
-        if (stat(path, &st) < 0 || !S_ISCHR(st.st_mode) || st.st_rdev != want.st_rdev)
+        snprintf(path, sizeof path, "%s/%s", where, entry->d_name);
+        if (stat(path, &st) < 0 || !S_ISCHR(st.st_mode) || st.st_rdev != want->st_rdev)
             continue;
         if (strlen(path) >= size) {
             found = ERANGE;
@@ -128,6 +124,21 @@ int ttyname_r(int fd, char *name, size_t size)
     }
     closedir(dir);
     return found;
+}
+
+// A terminal's name is that of the entry for the same device in /dev, or in /dev/pts if it
+// is a pseudo terminal.
+int ttyname_r(int fd, char *name, size_t size)
+{
+    struct stat want;
+    int found;
+
+    if (!isatty(fd))
+        return errno;
+    if (fstat(fd, &want) < 0)
+        return errno;
+    found = device_in("/dev", &want, name, size);
+    return found == ENOENT ? device_in("/dev/pts", &want, name, size) : found;
 }
 
 char *ttyname(int fd)

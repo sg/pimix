@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "core/arch.h"
+#include "core/signal.h"
 #include "core/uaccess.h"
 #include "fs/dev.h"
 #include "fs/poll.h"
@@ -222,7 +223,7 @@ long tty_read(struct tty *tty, void *buf, size_t n, int nonblock)
         irq_restore(state);
         return 0;
     }
-    while (!readable(tty, n) && !timed_out) {
+    while (!readable(tty, n) && !timed_out && !tty->hung_up) {
         // with a time and no least number of bytes, the wait is for the first byte only
         if (!canonical && !tty->termios.cc[PIMIX_VMIN] && (!wait || tty->count))
             break;
@@ -262,6 +263,9 @@ long tty_read(struct tty *tty, void *buf, size_t n, int nonblock)
         if (c == '\n' || is_cc(tty, c, PIMIX_VEOL))
             break;
     }
+    // whatever feeds a pseudo terminal may have been waiting for room
+    if (got)
+        poll_notify();
     irq_restore(state);
     return (long)got;
 }
@@ -277,6 +281,11 @@ long tty_write(struct tty *tty, const void *buf, size_t n, int nonblock)
 
     uint32_t state = irq_save();
     while (done < n) {
+        if (tty->hung_up) {
+            err = -EIO;
+            break;
+        }
+
         int newline = in[done] == '\n' && (tty->termios.oflag & PIMIX_OPOST) && (tty->termios.oflag & PIMIX_ONLCR);
 
         if (tty->driver->room(tty) < (newline ? 2u : 1u)) {
@@ -467,7 +476,26 @@ static int file_ioctl(struct file *f, unsigned long request, void *arg)
 unsigned tty_poll(struct tty *tty)
 {
     return (readable(tty, 1) ? PIMIX_POLLIN : 0) |
-           (!tty->stopped && tty->driver->room(tty) ? PIMIX_POLLOUT : 0);
+           (!tty->stopped && tty->driver->room(tty) ? PIMIX_POLLOUT : 0) | (tty->hung_up ? PIMIX_POLLHUP : 0);
+}
+
+void tty_hangup(struct tty *tty)
+{
+    uint32_t state = irq_save();
+    int leader = tty->session, foreground = tty->pgrp;
+
+    tty->hung_up = 1;
+    waitq_wake_all(&tty->read_wait);
+    waitq_wake_all(&tty->write_wait);
+    poll_notify();
+    irq_restore(state);
+    if (foreground) {
+        signal_send_group(foreground, PIMIX_SIGHUP);
+        // a stopped program has to run to take the signal
+        signal_send_group(foreground, PIMIX_SIGCONT);
+    }
+    if (leader && leader != foreground)
+        signal_send_group(leader, PIMIX_SIGHUP);
 }
 
 static unsigned file_poll(struct file *f)
@@ -504,7 +532,8 @@ static int controlling_open(struct file *f)
         return -ENXIO;
     f->ops = &tty_file_ops;
     f->data = tty;
-    return 0;
+    // counted as any other way of opening the terminal is, since closing it is
+    return file_open(f);
 }
 
 static const struct file_ops controlling_ops = {

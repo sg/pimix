@@ -58,6 +58,8 @@ struct tty {
     // set by the stop character and cleared by the start character; the device sends nothing
     // of what programs wrote while it is set
     uint8_t stopped;
+    // whatever was at the other end has gone: reads find the end of the file, and writes fail
+    uint8_t hung_up;
     // the session the terminal controls and the process group in its foreground, which is
     // sent the signals its keys make; 0 if there is none
     int session;
@@ -80,6 +82,9 @@ void tty_output_ready(struct tty *tty);
 long tty_read(struct tty *tty, void *buf, size_t n, int nonblock);
 long tty_write(struct tty *tty, const void *buf, size_t n, int nonblock);
 int tty_ioctl(struct tty *tty, unsigned long request, void *arg);
+// For the device: whatever was at the other end has gone. The programs in the terminal's
+// foreground and the one that leads its session are sent SIGHUP. Called by a task.
+void tty_hangup(struct tty *tty);
 // What poll() is to say of the terminal now; called with interrupts off.
 unsigned tty_poll(struct tty *tty);
 
