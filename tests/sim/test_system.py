@@ -75,7 +75,8 @@ class SystemTest(unittest.TestCase):
         self.assertEqual(self.command("dd if=/tmp/x bs=3000 2>/dev/null; echo"), "x" * 3000 + "\n")
 
     def test_what_the_kernel_says_of_itself(self):
-        self.assertRegex(self.command("sleep 100 &"), r"^\[1\] \d+\n$")
+        # long, since the simulator's clock runs ahead while nothing is typed
+        self.assertRegex(self.command("sleep 1000000 &"), r"^\[1\] \d+\n$")
         listing = self.command("ps")
         self.assertRegex(listing, r"(?m)^ +1 +0 +1 S +- +\d+ +0:00 init$")
         self.assertRegex(listing, r"(?m)^ +\d+ +\d+ +\d+ S +ttyS0 +\d+ +0:00 sleep$")
