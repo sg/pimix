@@ -154,9 +154,9 @@ terminals, and clears them:
 | `setfont Acer8x8`, `setfont HP8x8` | 8 by 8 | 40 by 40 |
 | `setfont Haxor12` | 8 by 14 | 40 by 22 |
 
-The fonts are in `/usr/share/fonts`, in the format PicoCalc Lua loads, so any font made for it
-can be copied there or given to `setfont` by its path, as long as its glyphs are 5 to 8 pixels
-wide and 8 to 16 high. [monobit](https://github.com/robhagemans/monobit) makes one from most
+The fonts are in `/lib/fonts`, in the format PicoCalc Lua loads, so any font made for it can be
+put in `/usr/share/fonts`, where `setfont` looks first, or given to it by its path, as long as
+its glyphs are 5 to 8 pixels wide and 8 to 16 high. [monobit](https://github.com/robhagemans/monobit) makes one from most
 bitmap font formats: `monobit-convert font.bdf to --format=grasp font.fnt`. A program that is
 running is told of the new size (`SIGWINCH`). The line-drawing characters are drawn as lines
 only in the font the system starts with; in the others they are `+`, `-` and `|`.
@@ -212,8 +212,8 @@ yet. When the system starts, `/etc/rc` runs `mount -a`, which mounts what `/etc/
 
 So a card with a `home` directory makes `/home` last, and one without is still there at
 `/mnt/sd`. To have `/etc` last too, copy it once (`cp -r /etc /mnt/sd/etc`); the card's copy
-is then the one in use from the next start on, new firmware or not. A `usr` on the card hides
-the `/usr` the firmware comes with, which holds the fonts.
+is then the one in use from the next start on, new firmware or not. The firmware has nothing
+in `/usr` of its own: programs put in the card's `usr/bin` are found like those in `/bin`.
 
 | Command | What it does |
 | --- | --- |
@@ -342,7 +342,7 @@ MIT; see [LICENSE](LICENSE). What comes from elsewhere keeps its own licence:
 - picolibc, likewise fetched: BSD.
 - `user/kilo`: BSD 2-clause, Salvatore Sanfilippo; see `user/kilo/LICENSE`. The changes are
   PicoCalc Lua's.
-- `kernel/drivers/font.c`, the font the screen starts with, and `user/root/usr/share/fonts`:
+- `kernel/drivers/font.c`, the font the screen starts with, and `user/root/lib/fonts`:
   fonts that PicoCalc Lua ships in `sd_files/lua/fonts`, as it ships them. PicoCalc Lua is
   under the BSD 3-clause licence given in `font.c`; it does not record where the fonts
   themselves come from.

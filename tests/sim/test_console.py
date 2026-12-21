@@ -10,7 +10,7 @@ import unittest
 from screen import read_fnt
 from simulator import REPO, UF2, Simulator
 
-FONTS = os.path.join(REPO, "user", "root", "usr", "share", "fonts")
+FONTS = os.path.join(REPO, "user", "root", "lib", "fonts")
 # the prompt /etc/profile sets, as it reads on the screen and as it comes from the serial port
 PROMPT = r"(?m)^/\S* #$"
 SERIAL_PROMPT = r"(?m)^/\S* # $"

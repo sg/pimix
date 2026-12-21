@@ -155,6 +155,20 @@ class Ext2Test(CardCase):
         with open(os.path.join(STAGE, "bin", "sh"), "rb") as shell:
             self.assertEqual(ext2_file(self.image, self.second, "/sh2"), shell.read())
 
+    def test_usr_on_the_card(self):
+        tree = os.path.join(self.dir, "tree")
+        os.makedirs(os.path.join(tree, "usr", "bin"))
+        os.makedirs(os.path.join(tree, "usr", "share", "fonts"))
+        shutil.copy(os.path.join(STAGE, "bin", "echo"), os.path.join(tree, "usr", "bin", "say"))
+        shutil.copy(os.path.join(STAGE, "lib", "fonts", "HP8x8.fnt"), os.path.join(tree, "usr", "share", "fonts", "mine.fnt"))
+        ext2(self.image, self.second, tree)
+        self.start(self.image)
+        self.assertIn("/mnt/sd/usr on /usr type ext2 (bind)\n", self.command("mount"))
+        self.assertEqual(self.command("say found in /usr/bin; command -v say"), "found in /usr/bin\n/usr/bin/say\n")
+        # a font of the card's own, and one of the firmware's with the card's /usr in place
+        self.assertEqual(self.command("setfont mine; stty size < /dev/tty0"), "40 40\n")
+        self.assertEqual(self.command("setfont 6x10; stty size < /dev/tty0"), "32 53\n")
+
     def test_programs_on_the_card(self):
         self.start(self.image)
         size = os.path.getsize(os.path.join(STAGE, "bin", "sleep"))

@@ -90,7 +90,7 @@ static void read_terminals(void)
 static pid_t start(char *const argv[], const struct terminal *on)
 {
     char *environment[] = {
-        "HOME=/root", "PATH=/bin", "SHELL=" SHELL, "USER=root", "LOGNAME=root", on ? (char *)on->term : NULL, NULL,
+        "HOME=/root", "PATH=/bin:/usr/bin", "SHELL=" SHELL, "USER=root", "LOGNAME=root", on ? (char *)on->term : NULL, NULL,
     };
     posix_spawn_file_actions_t actions;
     posix_spawnattr_t attr;

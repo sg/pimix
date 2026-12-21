@@ -1,7 +1,7 @@
 // setfont: gives the PicoCalc's screen another font.
 //
-//   setfont FILE     a font in a file, looked for in /usr/share/fonts as well, where the
-//                    ".fnt" may be left off
+//   setfont FILE     a font in a file, looked for in /usr/share/fonts and /lib/fonts as
+//                    well, where the ".fnt" may be left off
 //   setfont -d       the font the system starts with
 //
 // A font file is in the format PicoCalc Lua loads, which the monobit tool writes as "grasp":
@@ -18,7 +18,8 @@
 #include <unistd.h>
 
 #define SCREEN "/dev/tty0"
-#define FONTS  "/usr/share/fonts"
+// the first is for fonts that are added, the second holds those the firmware comes with
+static const char *const fonts[] = { "/usr/share/fonts", "/lib/fonts" };
 #define HEADER 7
 
 static int open_font(const char *name)
@@ -28,12 +29,17 @@ static int open_font(const char *name)
 
     if (fd >= 0 || strchr(name, '/'))
         return fd;
-    snprintf(path, sizeof path, FONTS "/%s", name);
-    fd = open(path, O_RDONLY);
-    if (fd >= 0)
-        return fd;
-    snprintf(path, sizeof path, FONTS "/%s.fnt", name);
-    return open(path, O_RDONLY);
+    for (unsigned i = 0; i < sizeof fonts / sizeof fonts[0]; i++) {
+        snprintf(path, sizeof path, "%s/%s", fonts[i], name);
+        fd = open(path, O_RDONLY);
+        if (fd >= 0)
+            return fd;
+        snprintf(path, sizeof path, "%s/%s.fnt", fonts[i], name);
+        fd = open(path, O_RDONLY);
+        if (fd >= 0)
+            return fd;
+    }
+    return -1;
 }
 
 int main(int argc, char *argv[])
