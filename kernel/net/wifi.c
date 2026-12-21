@@ -128,9 +128,8 @@ static void radio_task(void *arg)
     cyw43_post_poll_hook();
     cyw43_wifi_set_up(&cyw43_state, CYW43_ITF_STA, true, CYW43_COUNTRY_WORLDWIDE);
 
-    uint8_t mac[6];
-
-    working = cyw43_wifi_get_mac(&cyw43_state, CYW43_ITF_STA, mac) == 0;
+    // the driver marks the interface as up only if the radio took its firmware and answered
+    working = (cyw43_state.itf_state >> CYW43_ITF_STA) & 1;
     net_unlock();
     started = 1;
     waitq_wake_all(&starting);

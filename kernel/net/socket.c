@@ -33,6 +33,8 @@ struct sock {
     // datagrams are ICMP messages, which programs get without the IP header in front
     uint8_t icmp;
     uint8_t connecting;
+    // a datagram socket that has been told where its datagrams go
+    uint8_t aimed;
     // the other end has sent all it is going to
     uint8_t ended;
     // the error the connection failed with, for SO_ERROR
@@ -329,8 +331,12 @@ int sock_connect(int fd, const struct pimix_sockaddr_in *address, size_t size)
     err = address_in(address, size, &addr, &port);
     if (err)
         return err;
-    if (s->type != PIMIX_SOCK_STREAM)
-        return error_of(netconn_connect(s->conn, &addr, port));
+    if (s->type != PIMIX_SOCK_STREAM) {
+        err = error_of(netconn_connect(s->conn, &addr, port));
+        if (!err)
+            s->aimed = 1;
+        return err;
+    }
 
     if (!s->connecting) {
         err_t started = netconn_connect(s->conn, &addr, port);
@@ -524,6 +530,8 @@ static long send_datagram(struct sock *s, const void *buf, size_t n, const struc
 
     if (err)
         return err;
+    if (!address && !s->aimed)
+        return -EDESTADDRREQ;
     if (n > 0xffff)
         return -EMSGSIZE;
     nb = netbuf_new();
@@ -536,9 +544,6 @@ static long send_datagram(struct sock *s, const void *buf, size_t n, const struc
         pbuf_take(nb->p, buf, (u16_t)n);
     sent = address ? netconn_sendto(s->conn, nb, &addr, port) : netconn_send(s->conn, nb);
     netbuf_delete(nb);
-    // with no address given and none connected to, lwIP has nowhere to send
-    if (sent == ERR_CONN || (sent == ERR_VAL && !address))
-        return -EDESTADDRREQ;
     return sent == ERR_OK ? (long)n : error_of(sent);
 }
 

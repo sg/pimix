@@ -145,7 +145,8 @@ int main(int argc, char **argv)
                 usleep((useconds_t)rest);
         }
     }
-    printf("--- %s: %ld sent, %ld received", argv[optind], sent, received);
+    // the interrupt key's ^C is on the line the summary would otherwise start on
+    printf("%s--- %s: %ld sent, %ld received", stopped ? "\n" : "", argv[optind], sent, received);
     if (received)
         printf(", times %lld.%lld/%lld.%lld/%lld.%lld ms least/mean/most", (long long)(least / 1000),
                (long long)(least % 1000 / 100), (long long)(total / received / 1000),
