@@ -362,6 +362,59 @@ class TelnetTest(NetworkCase):
         self.assertRegex(self.command("telnet 127.0.0.1 99; echo $?"), r"^telnet: 127.0.0.1 port 99: Connection refused\n1\n$")
 
 
+class NetstatTest(NetworkCase):
+    FORWARD = (23,)
+
+    def test_the_connections_and_the_ports_waited_on(self):
+        self.assertEqual(self.command("ls /proc/net"), "tcp\nudp\n")
+        self.join()
+        self.serve("telnetd")
+        self.add_user("ann")
+        # a program of another user's waits for datagrams
+        self.sim.send("su - ann\r")
+        self.sim.expect(r"(?m)^/home/ann \$ $", timeout=20)
+        self.sim.send("nc -l -u 5000 &\r")
+        self.sim.expect(r"\[1\] \d+\n(?s:.*)/home/ann \$ $", timeout=20)
+        self.sim.send("exit\r")
+        self.sim.expect("(?m)" + PROMPT, timeout=20)
+        with socket.create_connection(("127.0.0.1", self.ports[23]), timeout=10):
+            time.sleep(1.0)
+            tcp = self.command("cat /proc/net/tcp")
+            self.assertRegex(tcp, r"^  sl  local_address rem_address   st tx_queue rx_queue .* uid  timeout inode\n")
+            # Linux's layout: addresses as the bytes are held, ports in hex, and 0A for listening
+            self.assertRegex(tcp, r"(?m)^   0: 00000000:0017 00000000:0000 0A 00000000:00000000 .*  +0 +0 0$")
+            self.assertRegex(tcp, r"(?m)^   1: 0F02000A:0017 0202000A:[0-9A-F]{4} 01 ")
+
+            # the terminal is wide enough for the queues
+            self.assertEqual(self.command("stty size"), "24 80\n")
+            self.assertRegex(self.command("netstat"),
+                             r"^Proto Recv-Q Send-Q Local Address Foreign Address +State\n"
+                             r"tcp +0 +0 10\.0\.2\.15:23 +10\.0\.2\.2:\d+ +ESTABLISHED\n$")
+            waiting = self.command("netstat -le").splitlines()
+            self.assertEqual(len(waiting), 4, waiting)
+            self.assertRegex(waiting[0], r"^Proto Recv-Q Send-Q Local Address Foreign Address State +User$")
+            self.assertRegex(waiting[1], r"^tcp +0 +0 0\.0\.0\.0:23 +0\.0\.0\.0:\* +LISTEN +root$")
+            # DHCP's socket takes answers from any server
+            self.assertEqual(sorted(re.sub(" +", " ", line) for line in waiting[2:]),
+                             ["udp 0 0 0.0.0.0:5000 0.0.0.0:* ann", "udp 0 0 0.0.0.0:68 0.0.0.0:67 root"])
+            self.assertEqual(self.command("netstat -at | grep -c tcp"), "2\n")
+            # on a terminal as narrow as the PicoCalc's screen, the queues are left out
+            self.command("stty cols 53")
+            self.assertRegex(self.command("netstat -lt"),
+                             r"^Proto Local Address Foreign Address State\ntcp +0\.0\.0\.0:23 +0\.0\.0\.0:\* +LISTEN\n$")
+            self.command("stty cols 80")
+        time.sleep(1.5)
+        self.assertEqual(self.command("netstat -t"), "Proto Recv-Q Send-Q Local Address Foreign Address State\n")
+        self.assertRegex(self.command("netstat -q; echo $?"), r"usage: netstat \[-atulen\]\n2\n$")
+
+    def add_user(self, name):
+        self.sim.send(f"adduser {name}\r")
+        for question in ("New password: ", "Again: "):
+            self.sim.expect(question + "$", timeout=30)
+            self.sim.send(ROOT_PASSWORD + "\r")
+        self.sim.expect(rf"(?m)^the password of {name} is changed\n" + PROMPT, timeout=30)
+
+
 class Web(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *args):
         pass

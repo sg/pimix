@@ -29,14 +29,14 @@ What exists so far:
 - The SD card: the card and its partitions as devices, with a cache that writes behind; the
   ext2 and FAT file systems; `mount`, `umount` and `df`; `fdisk`, `mkfs.fat`, `mkfs.ext2` and
   `fsck.ext2`; files sent and received over the serial port with XMODEM.
-- `/proc`, and `ps`, `free` and `dmesg`, which read it.
+- `/proc`, and `ps`, `free`, `dmesg` and `netstat`, which read it.
 - The rest of the hardware as files under `/dev`: the header's pins as inputs and outputs,
   square waves, an I2C bus and a second serial port; the converter for voltages; sound; the
   screen's pixels and the keyboard's keys as they go down and up; the clock, random numbers
   and the watchdog; and the mainboard's PSRAM as a second disk.
 - The network: the radio joined to a WiFi network, IPv4 with DHCP and DNS, sockets, `poll` and
-  `select`, pseudo terminals; `wifi`, `ifconfig`, `ping`, `host`, `nc`, `telnet`, `wget`,
-  `ftp` and `ntpdate`, and the servers `telnetd`, `ftpd` and `httpd`.
+  `select`, pseudo terminals; `wifi`, `ifconfig`, `ping`, `host`, `nc`, `netstat`, `telnet`,
+  `wget`, `ftp` and `ntpdate`, and the servers `telnetd`, `ftpd` and `httpd`.
 - Users: accounts with passwords, owners and modes that are enforced on every file and device,
   set-user-id programs, `login`, `su`, `passwd`, `adduser` and `id`.
 
@@ -503,6 +503,7 @@ has an `etc` directory of its own (`cp -r /etc /mnt/sd/etc`, once; see
 | `ping HOST` | sends echo requests until Ctrl-C; `-c COUNT`, `-i SECONDS` between them, `-s BYTES` in each, `-W SECONDS` to wait for an answer |
 | `host NAME...` | the address a name has |
 | `nc HOST PORT` | connects, sends what it reads and prints what arrives; `nc -l PORT` waits for one connection instead; `-u` for UDP |
+| `netstat` | the TCP connections and UDP sockets that have somewhere to send to; `-l` lists the ports that are waited on instead, `-a` both, `-t` or `-u` only TCP or UDP, `-e` whose each is |
 | `telnet HOST [PORT]` | a terminal on another machine; Ctrl-] ends it |
 | `wget http://HOST/PATH` | fetches a file into the current directory; `-O FILE` says where, `-O -` prints it, `-q` says nothing |
 | `ftp HOST [PORT]` | fetches and sends files; `help` lists its commands, which it also reads from a script on its standard input |
@@ -510,6 +511,13 @@ has an `etc` directory of its own (`cp -r /etc /mnt/sd/etc`, once; see
 
 `wget` does not do `https`. The names of the usual services (`http`, `ftp`, `telnet` and so on)
 can be given for ports.
+
+`netstat -l` is how to see which servers are running: `0.0.0.0:23` with `LISTEN` is `telnetd`.
+The UDP socket on port 68 that is always there is the kernel's own, for DHCP. `netstat` gives
+addresses and ports as numbers only, and leaves the Recv-Q and Send-Q columns out when they
+would not fit across the terminal, as they do not on the screen with the standard font.
+`/proc/net/tcp` and `/proc/net/udp`, which it reads, have the layout Linux gives them, with
+nothing for the timers or the inode.
 
 ### Servers
 
@@ -705,6 +713,7 @@ the names.
 | `dmesg` | what the kernel has said since it started |
 | `cat /proc/mounts`, `/proc/programs`, `/proc/uptime`, `/proc/version` | what `mount` lists; the programs read from the card that are held in memory; seconds since the start; the kernel's version |
 | `cat /proc/pins`, `/proc/gpio` | which use has each of the processor's pins; how the header's pins are set |
+| `cat /proc/net/tcp`, `/proc/net/udp` | the network's sockets, as `netstat` lists them |
 
 A program run from the card is read into memory once however many processes run it, and is
 kept there after the last has ended, until its file changes or the memory is wanted.
