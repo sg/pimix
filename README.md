@@ -191,7 +191,16 @@ only in the font the system starts with; in the others they are `+`, `-` and `|`
 
 The keyboard's controller rounds what is written, and reading gives the rounded value. Firmware
 1.6 keeps the screen's light between 16 and 240 in steps of 16, so it never goes fully dark, and
-the keyboard's in steps of 32 up to 224, with anything under 32 turning it off.
+the keyboard's in steps of 32 up to 224, with anything under 32 turning it off. jcs's rewrite of
+the firmware has ten steps for the screen (0, 28, 56 and so on to 255, the lowest still lit) and
+four for the keyboard (0, 85, 170 and 255); Pimix takes a level to the nearest step and reads the
+step back as its level.
+
+The controller switches the power off for `poweroff` and the power key with clockworkpi's
+firmware 1.4 and later, six seconds after "Power off.", and with jcs's a second after. With 1.2
+and older the system stops with the power on. The kernel's first lines name the firmware:
+`firmware 1.6`, `firmware 1.4 or older` (only 1.6 and later give their version), or
+`jcs's firmware 0.9`.
 
 `backlight 80` and `backlight -k 80` set the two, and print them when given no number.
 `battery` prints the charge and the voltage that reaches the processor's board.
