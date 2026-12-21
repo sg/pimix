@@ -1834,6 +1834,9 @@ static void begin_writing(struct fat_fs *fs)
     }
     clean = 0;
     clean_bit(fs, 1, &clean);
+    // on the card before anything else is changed, or a power cut could leave changes half
+    // made in a volume that still says it is clean
+    bcache_sync(fs->dev);
 }
 
 static void end_writing(struct fat_fs *fs)

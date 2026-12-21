@@ -1597,7 +1597,11 @@ static void ext2_release(struct vnode *v)
     struct buf b;
     struct ext2_inode *raw;
     if (inode_get(fs, v->ino, &b, &raw) == 0) {
-        raw->dtime = (uint32_t)ktime_seconds();
+        uint32_t now = (uint32_t)ktime_seconds();
+
+        // a time of zero says "never deleted", and checkers read one below the count of
+        // inodes as a link in ext3's list of orphans: a clock that was never set gives both
+        raw->dtime = now > fs->inodes_count ? now : fs->inodes_count;
         buf_dirty(&b, BUF_META);
         buf_put(&b);
     }
@@ -1674,6 +1678,9 @@ static void begin_writing(struct ext2_fs *fs)
     sb->mtime = (uint32_t)ktime_seconds();
     buf_dirty(&b, BUF_META);
     buf_put(&b);
+    // on the card before anything else is changed, or a power cut could leave changes half
+    // made in a file system that still says it is clean
+    bcache_sync(fs->dev);
 }
 
 static int ext2_sync(struct mount *m)
