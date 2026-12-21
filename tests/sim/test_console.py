@@ -186,7 +186,8 @@ class ConsoleTest(unittest.TestCase):
         self.sim.key("alt+f2")
         self.sim.expect_screen(r"^Welcome")
         self.sim.key("alt+f1")
-        self.assertEqual(self.sim.expect_screen(r"^UP").lines, ["UP", "", "TOP"] + numbers[1:38])
+        # the whole screen is drawn again from the top, so the bottom row shows it has finished
+        self.assertEqual(self.sim.expect_screen(r"(?sm)\AUP$.*^99$").lines, ["UP", "", "TOP"] + numbers[1:38])
 
     def draw_more(self, text, expect):
         self.assertEqual(self.command(f"printf '{text}' > /dev/tty0"), "")
