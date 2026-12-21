@@ -59,6 +59,7 @@ set(PIMIX_PROCESS_SOURCES
     ${CMAKE_SOURCE_DIR}/kernel/core/uaccess.c
     ${CMAKE_SOURCE_DIR}/kernel/core/user_entry.S
     ${CMAKE_SOURCE_DIR}/kernel/drivers/adc.c
+    ${CMAKE_SOURCE_DIR}/kernel/drivers/audio.c
     ${CMAKE_SOURCE_DIR}/kernel/drivers/chipdev.c
     ${CMAKE_SOURCE_DIR}/kernel/drivers/font.c
     ${CMAKE_SOURCE_DIR}/kernel/drivers/gpio.c
@@ -119,6 +120,7 @@ function(pimix_kernel_image target)
         hardware_i2c
         hardware_irq
         hardware_powman
+        hardware_pwm
         hardware_psram
         hardware_spi
         hardware_sync

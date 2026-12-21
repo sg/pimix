@@ -13,6 +13,7 @@
 #include "core/sched.h"
 #include "block/bcache.h"
 #include "drivers/adc.h"
+#include "drivers/audio.h"
 #include "drivers/chipdev.h"
 #include "drivers/gpio.h"
 #include "drivers/kbc.h"
@@ -101,6 +102,8 @@ static void boot(void *arg)
         err = adc_dev_init();
     if (!err)
         err = chipdev_init();
+    if (!err)
+        err = audio_init();
     if (err)
         kprintf("some devices could not be added: error %d\n", -err);
 #ifdef PIMIX_TEST_DEVICES

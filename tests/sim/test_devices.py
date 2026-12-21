@@ -1,9 +1,15 @@
 """The devices that are files: the header's pins, the converter, the clock and the rest."""
 
 import calendar
+import io
+import os
 import re
+import shutil
+import struct
+import tempfile
 import time
 import unittest
+import wave
 
 from simulator import UF2, Simulator
 
@@ -12,9 +18,12 @@ PROMPT = r"^/\S* # $"
 
 
 class DeviceCase(unittest.TestCase):
+    # what picocalc-sim is started with besides the options every test here needs
+    ARGS = ()
+
     def setUp(self):
         # --fast for the reason given in test_system.py; the keyboard for its script commands
-        self.sim = Simulator(UF2, terminal=True, keyboard=True, args=("--fast",))
+        self.sim = Simulator(UF2, terminal=True, keyboard=True, args=("--fast",) + tuple(self.ARGS))
         self.addCleanup(self.sim.close)
         self.sim.expect("(?m)" + PROMPT, timeout=20)
 
@@ -169,6 +178,102 @@ class ScreenTest(DeviceCase):
         while "behind the picture" not in (after := self.sim.screen()).text and time.monotonic() < deadline:
             time.sleep(0.05)
         self.assertEqual(after.text, before.text + " behind the picture")
+
+
+def sounds(path):
+    """The sounds in a recording picocalc-sim made, each as the pitch on the left, the pitch
+    on the right and how long it lasted, with the quiet between them left out."""
+    with wave.open(path) as w:
+        rate, count = w.getframerate(), w.getnframes()
+        samples = struct.unpack(f"<{2 * count}h", w.readframes(count))
+    window = rate // 50
+    # for each fiftieth of a second, how far the level swings and how often it rises through
+    # its average, on each side
+    swings, rises = [], []
+    for start in range(0, count - window + 1, window):
+        swing, rise = [], []
+        for side in (0, 1):
+            part = samples[2 * start + side:2 * (start + window) + side:2]
+            middle = sum(part) / window
+            swing.append(max(part) - min(part))
+            rise.append(sum(1 for a, b in zip(part, part[1:]) if a < middle <= b))
+        swings.append(max(swing))
+        rises.append(rise)
+    loud = max(swings, default=0) / 4
+    found, first = [], None
+    for i, swing in enumerate(swings + [0]):
+        if swing > loud and first is None:
+            first = i
+        elif swing <= loud and first is not None:
+            # the windows a sound begins and ends in have only a part of it
+            inside = rises[first + 1:i - 1] or rises[first:i]
+            found.append(tuple(round(sum(r[side] for r in inside) * 50 / len(inside)) for side in (0, 1))
+                         + (round((i - first) / 50, 2),))
+            first = None
+    return found
+
+
+class AudioTest(DeviceCase):
+    def setUp(self):
+        directory = tempfile.mkdtemp(prefix="pimix-audio-")
+        self.addCleanup(shutil.rmtree, directory, ignore_errors=True)
+        self.recording = os.path.join(directory, "heard.wav")
+        self.ARGS = ("--wav", self.recording)
+        super().setUp()
+
+    def write_file(self, name, data):
+        """Makes a file on the device out of printf commands."""
+        self.command(f": > {name}")
+        for at in range(0, len(data), 32):
+            self.command(f"printf '{''.join(f'\\{byte:03o}' for byte in data[at:at + 32])}' >> {name}")
+
+    def test_playing(self):
+        self.assertEqual(self.command("beep -f 1000 -l 500; echo $?; sleep 1"), "0\n")
+
+        # a WAV file of 8 bits on one channel: 0.4 s of 500 Hz
+        wav = io.BytesIO()
+        with wave.open(wav, "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(1)
+            w.setframerate(8000)
+            w.writeframes((b"\xc0" * 8 + b"\x40" * 8) * 200)
+        header = wav.getvalue()[:44]
+        self.write_file("/tmp/tone.wav", header + (b"\xc0" * 8 + b"\x40" * 8) * 2)
+        # the rest of its samples, which the header counts, are the same 32 bytes again
+        self.command("i=0; while [ $i -lt 99 ]; do tail -c 32 /tmp/tone.wav; i=$((i+1)); done > /tmp/more; "
+                     "cat /tmp/more >> /tmp/tone.wav")
+        self.assertEqual(self.command("wc -c < /tmp/tone.wav"), f"{len(wav.getvalue())}\n")
+        self.assertEqual(self.command("play /tmp/tone.wav; echo $?; sleep 1"), "0\n")
+
+        # samples alone, of 16 bits on two channels: 250 Hz on the left and 1000 Hz on the right
+        high, low = struct.pack("<h", 12000), struct.pack("<h", -12000)
+        self.write_file("/tmp/wave", b"".join((high if frame < 32 else low) + (high if frame % 16 < 8 else low)
+                                              for frame in range(64)))
+        self.command("i=0; while [ $i -lt 75 ]; do cat /tmp/wave; i=$((i+1)); done > /tmp/samples")
+        self.assertEqual(self.command("play -r 16000 -b 16 -c 2 /tmp/samples; echo $?; sleep 1"), "0\n")
+        # and from the standard input, at the rate and width a write has unless it is told otherwise
+        self.assertEqual(self.command("tail -c 3200 /tmp/tone.wav > /dev/audio; sleep 1"), "")
+
+        # one program at a time
+        self.command("sleep 20000000 > /dev/audio &")
+        self.assertRegex(self.command("beep"), r"^beep: /dev/audio: .*[Bb]usy\n$")
+        self.command("kill %1; wait")
+        self.assertEqual(self.command("play /bin/echo"),
+                         "play: /bin/echo: not a WAV file; give -r RATE to play it as samples\n")
+        self.assertEqual(self.command("play -r 100 /tmp/samples"),
+                         "play: /tmp/samples: 100 samples a second of 16 bits on 1 channels cannot be played\n")
+
+        self.sim.close()
+        if keep := os.environ.get("PIMIX_KEEP_RECORDING"):
+            shutil.copy(self.recording, keep)
+        heard = sounds(self.recording)
+        expected = [(1000, 1000, 0.5), (500, 500, 0.4), (250, 1000, 0.3), (500, 500, 0.4)]
+        self.assertEqual(len(heard), len(expected), heard)
+        for (left, right, lasted), (want_left, want_right, want_lasted) in zip(heard, expected):
+            # a pitch is counted in fiftieths of a second, which is not exact
+            self.assertAlmostEqual(left, want_left, delta=want_left * 0.02, msg=heard)
+            self.assertAlmostEqual(right, want_right, delta=want_right * 0.02, msg=heard)
+            self.assertAlmostEqual(lasted, want_lasted, delta=0.045, msg=heard)
 
 
 if __name__ == "__main__":

@@ -289,6 +289,21 @@ struct pimix_winsize {
 // writes what is waiting to be written, and forgets what has been read
 #define PIMIX_BLKFLSBUF    0x4204
 
+// The requests ioctl() takes on /dev/audio. Samples written to it are played at 8000 a
+// second, 8 bits each without a sign, on both sides, until a struct pimix_audio_format says
+// otherwise: 4000 to 48000 a second, 8 bits or 16 with a sign and the low byte first, and
+// 1 or 2 channels, the left first. PIMIX_AUDIO_DRAIN waits until everything written has been
+// played, as closing the device also does.
+#define PIMIX_AUDIO_SETFMT 0x4100
+#define PIMIX_AUDIO_GETFMT 0x4101
+#define PIMIX_AUDIO_DRAIN  0x4102
+
+struct pimix_audio_format {
+    uint32_t rate;
+    uint32_t bits;
+    uint32_t channels;
+};
+
 // The request ioctl() takes on the screen's pixels, /dev/fb0: stores its size in a struct
 // pimix_fb_info. A pixel is 16 bits, low byte first: 5 of red, 6 of green and 5 of blue,
 // red in the highest. The file is the rows from the top, each from the left.
