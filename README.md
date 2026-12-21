@@ -57,7 +57,8 @@ Needed on the build machine:
 - a native `gcc` for the tests that run on the build machine
 - picocalc-sim in `../picocalc_sim/build/picocalc-sim`, or wherever `PICOCALC_SIM` says, for the
   tests that run in the simulator; `PICOCALC_SIM_ARGS` adds options to every run of it, such as
-  `--rp2350-rom A2` to test on the first RP2350s
+  `--rp2350-rom A2` to test on the first RP2350s, or `--protection` to have memory protection
+  enforced in every test and not only in the two that check it, which takes longer
 
 ```sh
 third_party/fetch.sh    # once: clones picolibc, sbase and the C compiler at fixed versions
