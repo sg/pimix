@@ -8,7 +8,8 @@ The design, the reasons for it, and the order of work are in [PLAN.md](PLAN.md).
 ## Status
 
 Under construction. `build/pimix.uf2` boots to a shell on the PicoCalc's own screen and keyboard
-and to another on the serial port, with more than a hundred programs, and keeps files on the SD card.
+and to another on the serial port, with more than a hundred programs, keeps files on the SD card
+and joins a WiFi network.
 What exists so far:
 
 - A kernel core: preemptive scheduler, timers, memory allocators, fault reports.
@@ -33,9 +34,16 @@ What exists so far:
   square waves, an I2C bus and a second serial port; the converter for voltages; sound; the
   screen's pixels and the keyboard's keys as they go down and up; the clock, random numbers
   and the watchdog; and the mainboard's PSRAM as a second disk.
+- The network: the radio joined to a WiFi network, IPv4 with DHCP and DNS, sockets, `poll` and
+  `select`, pseudo terminals; `wifi`, `ifconfig`, `ping`, `host`, `nc`, `telnet`, `wget`,
+  `ftp` and `ntpdate`, and the servers `telnetd`, `ftpd` and `httpd`.
 
-Not yet: the network, a compiler on the device. What is written anywhere but the SD card is in
-memory, and is lost at power-off.
+Not yet: users and passwords (every program runs as root, and the servers let anyone in), a
+compiler on the device. What is written anywhere but the SD card is in memory, and is lost at
+power-off.
+
+Everything above has been run in [picocalc-sim](#building). Of it, only the kernel core and
+the first trials of running programs have so far been run on a PicoCalc.
 
 ## Building
 
@@ -433,6 +441,80 @@ mount /dev/ram0 /mnt/ram
 It has pins 2, 3 and 21 of the header while it is open or mounted, and gives them back when it
 is not. A line in `/etc/fstab` that mounts it at start is there with a `#` in front.
 
+## The network
+
+The radio on the processor's board joins a WiFi network on the 2.4 GHz band. Addresses are
+IPv4, and come from the network's DHCP server unless they are given by hand.
+
+### Joining a network
+
+| Command | What it does |
+| --- | --- |
+| `wifi scan` | lists the networks in range, the strongest first |
+| `wifi join NAME` | joins, asking for the key without showing it; `wifi join NAME KEY` has it on the line instead |
+| `wifi` | says whether a network is joined, and how strong its signal is |
+| `wifi leave` | leaves the network, which stays remembered |
+| `wifi up` | joins the remembered network |
+| `wifi forget` | leaves and forgets |
+| `ifconfig` | shows the addresses: the machine's own, the gateway's and the DNS server's |
+| `ifconfig wlan0 ADDRESS [MASK [GATEWAY [DNS]]]` | sets them by hand; `ifconfig wlan0 dhcp` asks the network again |
+
+`wifi join` takes the network to be WPA2 unless `-s` says `wpa`, `wpa3`, `wpa2+wpa` or
+`wpa3+wpa2`; a key of nothing is for a network without one. `-t SECONDS` changes how long it
+tries (30), and `-n` joins without remembering.
+
+A joined network is remembered in `/etc/wifi.conf`, **with its key as it was typed**, in a file
+only root can read. When the system starts and that file is there, `/etc/rc` runs
+`/etc/rc.network` in the background, which joins the network and then sets the clock with
+`ntpdate`. Like the rest of `/etc`, the file is in memory and gone at power-off unless the card
+has an `etc` directory of its own (`cp -r /etc /mnt/sd/etc`, once; see
+[The SD card](#the-sd-card)).
+
+### Programs
+
+| Command | What it does |
+| --- | --- |
+| `ping HOST` | sends echo requests until Ctrl-C; `-c COUNT`, `-i SECONDS` between them, `-s BYTES` in each, `-W SECONDS` to wait for an answer |
+| `host NAME...` | the address a name has |
+| `nc HOST PORT` | connects, sends what it reads and prints what arrives; `nc -l PORT` waits for one connection instead; `-u` for UDP |
+| `telnet HOST [PORT]` | a terminal on another machine; Ctrl-] ends it |
+| `wget http://HOST/PATH` | fetches a file into the current directory; `-O FILE` says where, `-O -` prints it, `-q` says nothing |
+| `ftp HOST [PORT]` | fetches and sends files; `help` lists its commands, which it also reads from a script on its standard input |
+| `ntpdate [SERVER]` | sets the clock from a time server (pool.ntp.org); `-q` only prints the time |
+
+`wget` does not do `https`. The names of the usual services (`http`, `ftp`, `telnet` and so on)
+can be given for ports.
+
+### Servers
+
+**None of these asks for a password, and whoever connects is root.** They are for a network on
+which everyone is trusted, and are not started unless asked for.
+
+| Command | What it serves |
+| --- | --- |
+| `telnetd &` | a shell, to up to four `telnet` connections at a time (port 23) |
+| `ftpd &` | every file, to FTP clients in passive mode, which is what they use unless told otherwise (port 21) |
+| `httpd [-p PORT] [DIRECTORY] &` | the files of a directory, `/var/www` if none is given, to web browsers (port 80); a directory without an `index.html` is listed |
+
+To have them start with the system, take the `#` from their lines in `/etc/rc.network`.
+
+A shell that came in by `telnetd` has a terminal of its own, `/dev/pts/0` to `/dev/pts/3`, with
+the size of the window the client reported, and job control works in it. If the connection
+drops, the shell and what it was running are ended.
+
+### The clock
+
+The PicoCalc has no clock that runs with the power off. `halt`, `reboot` and the power key save
+the time in `/var/lib/clock`, and at the next start a clock that is behind that time is put
+forward to it, so that the time never goes backwards past files already written; `ntpdate`
+then puts it right when there is a network. `/var` is on the card only if the card has a `var`
+directory (`mkdir /mnt/sd/var`, once; a card made by `tools/mkcard` has one).
+
+### The light
+
+`/dev/led` is the light on the processor's board, which is wired to the radio: `echo 1 >
+/dev/led` turns it on, `echo 0` off, and reading it gives what was last written.
+
 ## The editor
 
 `kilo FILE` edits a file. It is Salvatore Sanfilippo's kilo as PicoCalc Lua extended it, here
@@ -510,7 +592,7 @@ kept there after the last has ended, until its file changes or the memory is wan
 
 | Directory | Contents |
 |---|---|
-| `kernel` | the kernel: `core`, `fs`, `block`, `tty`, `drivers` |
+| `kernel` | the kernel: `core`, `fs`, `block`, `tty`, `drivers`, `net` |
 | `include/pimix` | what the kernel and programs share: system call numbers, structures |
 | `lib` | the C library for programs |
 | `user` | `init`, the shell, the editor, Pimix's own small programs (`bin`), how sbase's utilities are built, and the files the system starts with |
@@ -525,6 +607,11 @@ MIT; see [LICENSE](LICENSE). What comes from elsewhere keeps its own licence:
 
 - sbase, which is fetched and not kept here: MIT/X Consortium.
 - picolibc, likewise fetched: BSD.
+- lwIP, which is built into the kernel from the copy in the Pico SDK: BSD 3-clause.
+- The radio's driver (cyw43-driver) and the radio's firmware, likewise from the Pico SDK and
+  built into the kernel: under `LICENSE.RP` in the SDK's `lib/cyw43-driver`, which allows use
+  and redistribution only with the RP2040 or another chip made by Raspberry Pi. None of it is
+  kept here, but a built `pimix.uf2` contains it and carries that condition.
 - `user/kilo`: BSD 2-clause, Salvatore Sanfilippo; see `user/kilo/LICENSE`. The changes are
   PicoCalc Lua's.
 - `kernel/drivers/font.c`, the font the screen starts with, and `user/root/lib/fonts`:
