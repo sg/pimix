@@ -8,7 +8,7 @@ import tempfile
 import time
 import unittest
 
-from cards import SECTOR, check_ext2, ext2, ext2_file, ext2_state, partitioned
+from cards import SECTOR, check_ext2, check_fat, ext2, ext2_file, ext2_state, fat, have_dosfstools, partitioned
 from simulator import REPO, UF2, Simulator
 
 # to be searched for with (?m)
@@ -240,6 +240,57 @@ class Ext2Test(CardCase):
         self.assertEqual(self.command("umount /home; umount /mnt/sd"), "")
         self.sim.close()
         self.assertEqual(ext2_state(self.image, self.second), "not clean")
+
+
+class FatTest(CardCase):
+    def setUp(self):
+        super().setUp()
+        if not have_dosfstools():
+            self.skipTest("dosfstools is not installed")
+        fat(self.image, self.first)
+        ext2(self.image, self.second)
+
+    def check_card(self):
+        status, said = check_fat(self.image, self.first)
+        self.assertEqual(status, 0, said)
+
+    def test_files_on_the_fat_partition(self):
+        boot = self.start(self.image)
+        self.assertNotIn("mount:", boot)
+        self.assertIn("/dev/sd0p1 on /mnt/fat type vfat (rw)\n", self.command("mount"))
+        # names keep their capitals and are found whatever capitals are asked for
+        self.assertEqual(self.command('echo "for the PC" > "/mnt/fat/A long name.txt"; cat "/mnt/fat/a LONG name.TXT"'),
+                         "for the PC\n")
+        self.assertEqual(self.command("mkdir /mnt/fat/dir; cp /bin/sh /mnt/fat/dir/sh.bin; cmp /bin/sh /mnt/fat/dir/SH.BIN; echo $?"),
+                         "0\n")
+        self.assertEqual(self.command("ls /mnt/fat /mnt/fat/dir"), "/mnt/fat:\nA long name.txt\ndir\n\n/mnt/fat/dir:\nsh.bin\n")
+        self.assertRegex(self.command("df /mnt/fat"), r"\n/dev/sd0p1 +\d+ +\d+ +\d+ +\d+% /mnt/fat\n$")
+        # what FAT has no place for
+        self.assertIn("Not owner", self.command("ln -s dir /mnt/fat/link"))
+        self.assertIn("Not owner", self.command("chown 5 /mnt/fat/dir"))
+        self.assertEqual(self.command("mv /mnt/fat/dir/sh.bin /mnt/fat/Shell; rmdir /mnt/fat/dir; ls /mnt/fat"),
+                         "A long name.txt\nShell\n")
+
+        self.sim.send("reboot\r")
+        self.sim.expect(r"The system is going down\.\n+Restarting\.\n")
+        boot = self.sim.expect(r"(?ms)Pimix \S+\n(.*?)" + PROMPT, timeout=20).group(1)
+        self.assertNotIn("not unmounted cleanly", boot)
+        self.assertEqual(self.command("cat '/mnt/fat/A long name.txt'; cmp /bin/sh /mnt/fat/shell; echo $?"), "for the PC\n0\n")
+        self.assertEqual(self.command("umount /mnt/fat"), "")
+        self.sim.close()
+        self.check_card()
+
+    def test_a_power_cut(self):
+        self.start(self.image)
+        self.assertEqual(self.command("echo saved > /mnt/fat/file; sync"), "")
+        self.sim.close()
+        boot = self.start(self.image)
+        self.assertIn("sd0p1: was not unmounted cleanly; check it with fsck.fat\n", boot)
+        self.assertEqual(self.command("cat /mnt/fat/file; umount /mnt/fat"), "saved\n")
+        self.sim.close()
+        # nothing is wrong with it but the mark that says it was cut off, which stays
+        status, said = check_fat(self.image, self.first)
+        self.assertIn("Dirty bit is set", said)
 
 
 if __name__ == "__main__":

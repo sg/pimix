@@ -16,6 +16,7 @@
 #include "fs/bootfs.h"
 #include "fs/dev.h"
 #include "fs/ext2.h"
+#include "fs/fat.h"
 #include "fs/procfs.h"
 #include "fs/tmpfs.h"
 #include "fs/vfs.h"
@@ -58,6 +59,8 @@ static void boot(void *arg)
         err = vfs_register_fs(&tmpfs_type);
     if (!err)
         err = vfs_register_fs(&ext2_type);
+    if (!err)
+        err = vfs_register_fs(&fat_type);
     if (err)
         kpanic("the file system could not be set up: %d", err);
 

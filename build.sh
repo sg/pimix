@@ -36,10 +36,25 @@ build() {
     fi
 }
 
+# The tests of the programs that make and check file systems and partition tables, each of
+# which says a line for every case: shown only for one that fails.
+tools_tests() {
+    for script in tests/tools/*.sh; do
+        name=$(basename "$script" .sh)
+        if "$script" > "$BUILD_DIR/tools-$name.log" 2>&1; then
+            echo "tools $name: ok"
+        else
+            cat "$BUILD_DIR/tools-$name.log"
+            echo "tools $name: FAILED"
+            exit 1
+        fi
+    done
+}
+
 case "${1:-build}" in
     build) build ;;
     clean) rm -rf "$BUILD_DIR" ;;
-    test)  build; tests/host/run.sh; tests/sh/run.sh; python3 -m unittest discover -s tests/sim -v ;;
+    test)  build; tests/host/run.sh; tools_tests; tests/sh/run.sh; python3 -m unittest discover -s tests/sim -v ;;
     card)  mkdir -p "$BUILD_DIR"; tools/mkcard "$BUILD_DIR/card.img" ;;
     *)     usage ;;
 esac

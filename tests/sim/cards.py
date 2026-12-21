@@ -1,5 +1,6 @@
 """Makes the SD card images that picocalc-sim is given for a test."""
 
+import os
 import struct
 import subprocess
 import tempfile
@@ -35,6 +36,23 @@ def ext2(path, partition, tree=None, options=()):
     if tree:
         command += ["-d", tree]
     subprocess.run(command + [path, f"{count // 2}k"], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def have_dosfstools():
+    return os.path.exists("/usr/sbin/mkfs.fat") and os.path.exists("/usr/sbin/fsck.fat")
+
+
+def fat(path, partition):
+    """Makes an empty FAT32 file system in a partition of an image."""
+    start, count = partition
+    subprocess.run(["/usr/sbin/mkfs.fat", "-F", "32", f"--offset={start}", path, str(count // 2)],
+                   check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def check_fat(path, partition):
+    """Has fsck.fat look at a partition of an image; returns its exit status and what it said."""
+    done = _on_partition(path, partition, ["/usr/sbin/fsck.fat", "-n"])
+    return done.returncode, (done.stdout + done.stderr).decode(errors="replace")
 
 
 def _on_partition(path, partition, command):
