@@ -16,13 +16,28 @@ add_custom_command(OUTPUT ${KILO_SIZED}
     DEPENDS ${KILO_FILE} ${CMAKE_SOURCE_DIR}/tools/chmem
     VERBATIM)
 
-# Pimix's own small programs, each of one source file.
+# Pimix's own small programs, each of one source file. Two are given more memory than most:
+# fsck.ext2 keeps a bit for every block and a byte for every inode, which comes to 2 MB for a
+# file system of 40 GB, and mkfs.ext2 keeps 32 bytes for every group of blocks.
 file(GLOB BIN_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/bin/*.c)
+file(GLOB BIN_HEADERS CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/bin/*.h)
+set(BIN_MEMORY_fsck.ext2 2M)
+set(BIN_MEMORY_mkfs.ext2 128K)
 set(BIN_FILES)
 foreach(source ${BIN_SOURCES})
     # a program's name may have a dot of its own, as mkfs.ext2 has
     get_filename_component(name ${source} NAME_WLE)
-    pimix_program(file ${name} ${source})
+    pimix_program(file ${name} ${source} HEADERS ${BIN_HEADERS})
+    if(DEFINED BIN_MEMORY_${name})
+        set(sized ${CMAKE_CURRENT_BINARY_DIR}/sized/${name})
+        add_custom_command(OUTPUT ${sized}
+            COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/sized
+            COMMAND ${CMAKE_COMMAND} -E copy ${file} ${sized}
+            COMMAND ${CMAKE_SOURCE_DIR}/tools/chmem ${BIN_MEMORY_${name}} ${sized}
+            DEPENDS ${file} ${CMAKE_SOURCE_DIR}/tools/chmem
+            VERBATIM)
+        set(file ${sized})
+    endif()
     list(APPEND BIN_FILES ${file})
 endforeach()
 
