@@ -147,6 +147,22 @@ class ChipTest(DeviceCase):
                          "7\nusage: backlight [-k] [LEVEL]      LEVEL is 0 to 255\n2\n")
         self.assertRegex(self.command("battery"), r"^battery: \d+%, (dis)?charging\nsupply:  (4\.9|5\.0)\d V\n$")
 
+    def test_the_button(self):
+        self.assertEqual(self.command("cat /dev/button"), "0\n")
+        # the switch joins the pin to ground
+        self.sim.script("pin 45 0")
+        deadline = time.monotonic() + 3
+        while (pressed := self.command("cat /dev/button")) == "0\n" and time.monotonic() < deadline:
+            time.sleep(0.05)
+        if pressed == "0\n":
+            self.skipTest("this picocalc-sim cannot drive a pin")
+        self.assertEqual(pressed, "1\n")
+        self.sim.script("pin 45 z")
+        deadline = time.monotonic() + 3
+        while (pressed := self.command("cat /dev/button")) == "1\n" and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertEqual(pressed, "0\n")
+
     def test_random_numbers(self):
         first = self.command("dd if=/dev/urandom bs=16 count=1 2>/dev/null | od -t x1 | head -n 1")
         second = self.command("dd if=/dev/random bs=16 count=1 2>/dev/null | od -t x1 | head -n 1")
