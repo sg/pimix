@@ -1,0 +1,16 @@
+#!/bin/sh
+# Run in the background by /etc/rc when "wifi join" has left a network in /etc/wifi.conf.
+# It says nothing, since whatever it said would land in the middle of someone's typing;
+# "wifi" tells whether the network was joined.
+
+wifi up 2> /dev/null || exit 1
+
+# The time comes from the Internet when there is a way to it.
+ntpdate pool.ntp.org > /dev/null 2>&1
+
+# Servers that are to run whenever the network is up are started here: remove the # from the
+# ones wanted. None of them asks for a password, so they are for a network on which
+# everyone is trusted.
+#telnetd &
+#ftpd &
+#httpd &

@@ -20,6 +20,7 @@
 
 #define SHELL "/bin/sh"
 #define TTYS  "/etc/ttys"
+#define CLOCK_FILE "/var/lib/clock"
 
 #define TERMINALS 8
 // a shell that ends sooner than the first of these, in seconds, is not started again for
@@ -154,6 +155,18 @@ static int all_ended(int tenths)
     }
 }
 
+// The PicoCalc has no clock that runs without power. The time is left where /etc/rc finds it
+// at the next start, so that the clock then starts from no earlier than now.
+static void save_time(void)
+{
+    FILE *f = fopen(CLOCK_FILE, "w");
+
+    if (f) {
+        fprintf(f, "%lld\n", (long long)time(NULL));
+        fclose(f);
+    }
+}
+
 // Run as the handler of the signals that stop the machine, and never returns: nothing init
 // was in the middle of matters any more.
 static void stop(int sig)
@@ -174,6 +187,7 @@ static void stop(int sig)
         kill(-1, SIGKILL);
         all_ended(GRACE);
     }
+    save_time();
     sync();
     reboot(how);
     say("reboot", strerror(errno));
