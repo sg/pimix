@@ -34,6 +34,8 @@ struct tty_driver {
 };
 
 struct tty {
+    // what its device is called in /dev
+    char name[8];
     const struct tty_driver *driver;
     void *driver_data;
     struct pimix_termios termios;

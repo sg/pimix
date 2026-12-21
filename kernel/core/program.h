@@ -30,5 +30,8 @@ int program_get(struct vnode *v, struct program **out);
 void program_put(struct program *p);
 // The same for a file that turned out not to be worth keeping.
 void program_discard(struct program *p);
+// How much is held of programs that no process is running, all of it given up when memory
+// runs short.
+size_t program_idle_bytes(void);
 
 #endif

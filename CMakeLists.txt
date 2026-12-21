@@ -53,6 +53,7 @@ set(PIMIX_PROCESS_SOURCES
     ${CMAKE_SOURCE_DIR}/kernel/core/mpu.c
     ${CMAKE_SOURCE_DIR}/kernel/core/process.c
     ${CMAKE_SOURCE_DIR}/kernel/core/program.c
+    ${CMAKE_SOURCE_DIR}/kernel/core/sysinfo.c
     ${CMAKE_SOURCE_DIR}/kernel/core/signal.c
     ${CMAKE_SOURCE_DIR}/kernel/core/syscall.c
     ${CMAKE_SOURCE_DIR}/kernel/core/uaccess.c

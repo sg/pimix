@@ -440,6 +440,7 @@ static const struct file_ops tty_file_ops = {
 
 int tty_register(struct tty *tty, const char *name)
 {
+    strncpy(tty->name, name, sizeof tty->name - 1);
     return dev_register(name, &tty_file_ops, 0620, tty);
 }
 

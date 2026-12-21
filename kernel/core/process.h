@@ -99,6 +99,9 @@ struct process {
 struct tty;
 
 void process_init(void);
+struct proc_text;
+// The text of /proc/processes: a line for each process.
+void process_show(struct proc_text *t);
 // The process with this id, or NULL.
 struct process *process_find(int pid);
 int process_is_init(const struct process *p);

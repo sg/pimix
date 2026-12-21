@@ -74,6 +74,19 @@ class SystemTest(unittest.TestCase):
         self.assertEqual(self.command("yes xx | head -n 1500 | tr -d '\\n' > /tmp/x; wc -c < /tmp/x").strip(), "3000")
         self.assertEqual(self.command("dd if=/tmp/x bs=3000 2>/dev/null; echo"), "x" * 3000 + "\n")
 
+    def test_what_the_kernel_says_of_itself(self):
+        self.assertRegex(self.command("sleep 100 &"), r"^\[1\] \d+\n$")
+        listing = self.command("ps")
+        self.assertRegex(listing, r"(?m)^ +1 +0 +1 S +- +\d+ +0:00 init$")
+        self.assertRegex(listing, r"(?m)^ +\d+ +\d+ +\d+ S +ttyS0 +\d+ +0:00 sleep$")
+        self.assertRegex(listing, r"(?m)^ +\d+ +\d+ +\d+ R +ttyS0 +\d+ +0:00 ps$")
+        self.assertEqual(self.command("kill %1; wait %1; ps | grep -c sleep"), "0\n")
+        memory = self.command("free")
+        self.assertRegex(memory, r"(?m)^Memory: +8192 +\d+ +\d+ +\d+ +\d+ +512$")
+        self.assertRegex(memory, r"(?m)^Kernel: +\d+ +\d+ +\d+$")
+        self.assertRegex(self.command("dmesg | head -n 2"), r"^\n?Pimix \S+\n")
+        self.assertRegex(self.command("cat /proc/uptime /proc/version"), r"^\d+\.\d\d\nPimix \S+ \w+ +\d+ \d+\n$")
+
     def test_owners_by_number_and_by_name(self):
         # a number that /etc/passwd and /etc/group do not have is still an owner
         self.assertRegex(self.command("touch /tmp/f; chown 5:7 /tmp/f; ls -l /tmp/f"), r"^-rw-r--r-- +1 5 +7 +0 .* /tmp/f\n$")

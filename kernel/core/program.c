@@ -118,7 +118,7 @@ int program_get(struct vnode *v, struct program **out)
 
 void program_put(struct program *p)
 {
-    size_t idle = 0;
+    size_t idle;
 
     if (!p || --p->users)
         return;
@@ -127,16 +127,24 @@ void program_put(struct program *p)
         kfree(p);
         return;
     }
-    for (unsigned i = 0; i < PROGRAMS_MAX; i++) {
-        if (programs[i] && !programs[i]->users)
-            idle += programs[i]->size;
-    }
+    idle = program_idle_bytes();
     while (idle > IDLE_MAX) {
         int oldest = oldest_idle();
 
         idle -= programs[oldest]->size;
         unlist((unsigned)oldest);
     }
+}
+
+size_t program_idle_bytes(void)
+{
+    size_t idle = 0;
+
+    for (unsigned i = 0; i < PROGRAMS_MAX; i++) {
+        if (programs[i] && !programs[i]->users)
+            idle += programs[i]->size;
+    }
+    return idle;
 }
 
 void program_discard(struct program *p)
