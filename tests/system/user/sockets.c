@@ -264,8 +264,26 @@ static void names(void)
     CHECK(host && host->h_length == 4 && !memcmp(host->h_addr, "\x7f\0\0\1", 4));
 }
 
-int main(void)
+// Waits for a key with poll(), as a program does that also has a socket to watch.
+static int keys(void)
 {
+    int fd = open("/dev/kbd", O_RDONLY);
+    uint8_t event[2];
+
+    CHECK(fd >= 0);
+    CHECK(ready(fd, POLLIN, 0) == 0);
+    printf("waiting\n");
+    CHECK(ready(fd, POLLIN, 20000) & POLLIN);
+    CHECK(read(fd, event, sizeof event) == 2);
+    printf("key %d %x\n", event[0], event[1]);
+    close(fd);
+    return failures != 0;
+}
+
+int main(int argc, char **argv)
+{
+    if (argc == 2 && !strcmp(argv[1], "keys"))
+        return keys();
     signal(SIGPIPE, SIG_IGN);
     datagrams();
     streams();

@@ -11,6 +11,7 @@
 #include "core/signal.h"
 #include "drivers/kbc.h"
 #include "fs/dev.h"
+#include "fs/poll.h"
 #include "pimix/abi.h"
 #include "tty/vt.h"
 
@@ -66,6 +67,7 @@ static void raw_put(uint8_t what, uint8_t key)
     }
     raw[(raw_head + raw_count++) % RAW_EVENTS] = (struct pimix_key_event){ what, key };
     waitq_wake_all(&raw_wait);
+    poll_notify();
 }
 
 static int raw_open(struct file *f)
@@ -110,7 +112,13 @@ static long raw_read(struct file *f, void *buf, size_t n)
     return (long)(done * sizeof *out);
 }
 
-static const struct file_ops raw_ops = { .open = raw_open, .close = raw_close, .read = raw_read };
+static unsigned raw_poll(struct file *f)
+{
+    (void)f;
+    return raw_count ? PIMIX_POLLIN : 0;
+}
+
+static const struct file_ops raw_ops = { .open = raw_open, .close = raw_close, .read = raw_read, .poll = raw_poll };
 
 // The bytes for a key, as the Linux console sends them, which is what TERM=linux promises;
 // returns how many, which is 0 for a key that types nothing.

@@ -43,6 +43,7 @@ class NetworkCase(unittest.TestCase):
     # the ports of Pimix that the test reaches from this machine
     FORWARD = ()
     IMAGE = UF2
+    KEYBOARD = False
 
     def setUp(self):
         self.ports = {port: free_port() for port in self.FORWARD}
@@ -52,7 +53,7 @@ class NetworkCase(unittest.TestCase):
         args = ["--fast", "--wifi-ap", f"{NETWORK}:{KEY}"]
         for port, here in self.ports.items():
             args += ["--forward", f"{here}:{port}"]
-        self.sim = Simulator(self.IMAGE, card=card, terminal=True, args=tuple(args) + tuple(extra))
+        self.sim = Simulator(self.IMAGE, card=card, terminal=True, keyboard=self.KEYBOARD, args=tuple(args) + tuple(extra))
         self.addCleanup(self.sim.close)
         try:
             self.sim.expect("(?m)" + PROMPT, timeout=20)
@@ -151,13 +152,25 @@ class NoRadioTest(NetworkCase):
 
 class SocketTest(NetworkCase):
     IMAGE = SYSTEM_UF2
+    KEYBOARD = True
+
+    def test_waiting_for_a_key(self):
+        self.sim.send("sockets keys\r")
+        self.sim.expect(r"(?m)^waiting\n", timeout=20)
+        time.sleep(0.3)
+        self.sim.key("a")
+        self.sim.expect(r"(?m)^key 1 61\n" + PROMPT, timeout=20)
 
     def test_the_socket_calls(self):
+        # the radio takes memory as it starts, and this waits until it has
+        self.assertEqual(self.command("wifi"), "not joined to a network\n")
         self.assertEqual(self.command("sockets", timeout=120), "sockets: 0 failures\n")
-        # nothing a socket used is still held once its program has ended
-        before = self.command("free | tail -n 1")
+        # Nothing a socket used is still held once its program has ended. free writes to a file
+        # because a second program in a pipeline would be counted or not as it happened to start.
+        measure = "free > /tmp/f; tail -n 1 /tmp/f"
+        before = self.command(measure)
         self.assertEqual(self.command("sockets", timeout=120), "sockets: 0 failures\n")
-        self.assertEqual(self.command("free | tail -n 1"), before)
+        self.assertEqual(self.command(measure), before)
 
 
 class ConnectionTest(NetworkCase):
