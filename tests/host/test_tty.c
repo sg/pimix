@@ -76,6 +76,24 @@ int dev_register(const char *name, const struct file_ops *ops, uint32_t mode, vo
     return 0;
 }
 
+static int polls_told;
+
+void poll_notify(void)
+{
+    polls_told++;
+}
+
+// The groups that tty_hangup() sent a signal, as bits, and the signals.
+static int groups_signalled;
+static int signals_sent;
+
+int signal_send_group(int pgid, int sig)
+{
+    groups_signalled |= 1 << pgid;
+    signals_sent |= 1 << sig;
+    return 0;
+}
+
 static size_t room(struct tty *t)
 {
     (void)t;
@@ -431,6 +449,34 @@ static void test_output(void)
     CHECK(tty_ioctl(&tty, PIMIX_TCSETS, &t) == 0);
 }
 
+static void test_readiness_and_hanging_up(void)
+{
+    char c;
+
+    space = 100;
+    CHECK(tty_poll(&tty) == PIMIX_POLLOUT);
+    polls_told = 0;
+    // a line that is not finished is not yet something to read
+    type("ab");
+    CHECK(tty_poll(&tty) == PIMIX_POLLOUT);
+    type("\r");
+    CHECK(tty_poll(&tty) == (PIMIX_POLLIN | PIMIX_POLLOUT) && polls_told > 0);
+    space = 0;
+    CHECK(tty_poll(&tty) == PIMIX_POLLIN);
+    space = 100;
+    CHECK(same(get(100, 1), "ab\n") && tty_poll(&tty) == PIMIX_POLLOUT);
+    output();
+
+    tty.session = 3;
+    tty.pgrp = 5;
+    tty_hangup(&tty);
+    CHECK(groups_signalled == (1 << 3 | 1 << 5) && signals_sent == (1 << PIMIX_SIGHUP | 1 << PIMIX_SIGCONT));
+    CHECK(tty_poll(&tty) & PIMIX_POLLHUP);
+    // nothing more will come, and nothing more can be sent
+    CHECK(tty_read(&tty, &c, 1, 0) == 0);
+    CHECK(tty_write(&tty, "x", 1, 0) == -EIO);
+}
+
 int main(void)
 {
     tty_init(&tty, &driver, NULL);
@@ -439,5 +485,6 @@ int main(void)
     test_settings();
     test_raw();
     test_output();
+    test_readiness_and_hanging_up();
     return check_result("tty");
 }

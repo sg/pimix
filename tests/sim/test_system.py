@@ -61,8 +61,8 @@ class SystemTest(unittest.TestCase):
         return match.group(1)
 
     def test_pipeline_of_programs(self):
-        # the programs staged for the image, and the two this test image adds
-        programs = len(os.listdir(os.path.join(STAGE, "bin"))) + 2
+        # the programs staged for the image, and the three this test image adds
+        programs = len(os.listdir(os.path.join(STAGE, "bin"))) + 3
         self.assertEqual(self.command("ls /bin | wc -l").split(), [str(programs)])
         self.assertEqual(self.command("echo $0 $HOME $PWD $(hostname)"), "-sh /root /root pimix\n")
         self.assertEqual(self.command("uname -sm"), "Pimix rp2350\n")

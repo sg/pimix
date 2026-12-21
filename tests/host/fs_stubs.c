@@ -91,6 +91,10 @@ void waitq_wake_all(struct waitq *q)
     (void)q;
 }
 
+void poll_notify(void)
+{
+}
+
 void waitq_wake_one(struct waitq *q)
 {
     (void)q;
