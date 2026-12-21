@@ -80,6 +80,8 @@ void tty_output_ready(struct tty *tty);
 long tty_read(struct tty *tty, void *buf, size_t n, int nonblock);
 long tty_write(struct tty *tty, const void *buf, size_t n, int nonblock);
 int tty_ioctl(struct tty *tty, unsigned long request, void *arg);
+// What poll() is to say of the terminal now; called with interrupts off.
+unsigned tty_poll(struct tty *tty);
 
 struct file;
 

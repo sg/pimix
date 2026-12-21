@@ -80,6 +80,7 @@ set(PIMIX_PROCESS_SOURCES
     ${CMAKE_SOURCE_DIR}/kernel/fs/bootfs.c
     ${CMAKE_SOURCE_DIR}/kernel/fs/dev.c
     ${CMAKE_SOURCE_DIR}/kernel/fs/pipe.c
+    ${CMAKE_SOURCE_DIR}/kernel/fs/poll.c
     ${CMAKE_SOURCE_DIR}/kernel/fs/ext2.c
     ${CMAKE_SOURCE_DIR}/kernel/fs/fat.c
     ${CMAKE_SOURCE_DIR}/kernel/fs/procfs.c
@@ -89,6 +90,13 @@ set(PIMIX_PROCESS_SOURCES
     ${CMAKE_SOURCE_DIR}/kernel/tty/tty.c
     ${CMAKE_SOURCE_DIR}/kernel/tty/fb.c
     ${CMAKE_SOURCE_DIR}/kernel/tty/vt.c
+)
+
+# The network: lwIP and the radio's driver come from the SDK's copies.
+set(PIMIX_NET_SOURCES
+    ${CMAKE_SOURCE_DIR}/kernel/net/socket.c
+    ${CMAKE_SOURCE_DIR}/kernel/net/sys_arch.c
+    ${CMAKE_SOURCE_DIR}/kernel/net/wifi.c
 )
 
 function(pimix_kernel_image target)
@@ -142,9 +150,26 @@ function(pimix_kernel_processes target)
     target_sources(${target} PRIVATE ${PIMIX_PROCESS_SOURCES})
 endfunction()
 
+# Adds the network to an image made with pimix_kernel_processes().
+function(pimix_kernel_network target)
+    target_sources(${target} PRIVATE ${PIMIX_NET_SOURCES})
+    target_include_directories(${target} PRIVATE ${CMAKE_SOURCE_DIR}/kernel/net)
+    target_compile_definitions(${target} PRIVATE PIMIX_NETWORK=1)
+    target_link_libraries(${target}
+        pico_lwip_core
+        pico_lwip_core4
+        pico_lwip_api
+        pico_lwip_netif
+        cyw43_driver
+        cyw43_driver_picow
+        pico_cyw43_driver_headers
+    )
+endfunction()
+
 add_executable(pimix kernel/main.c kernel/bootfs_image.S)
 pimix_kernel_image(pimix)
 pimix_kernel_processes(pimix)
+pimix_kernel_network(pimix)
 add_custom_command(TARGET pimix POST_BUILD
     COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/memreport.py $<TARGET_FILE:pimix>
     VERBATIM)

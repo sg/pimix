@@ -12,7 +12,11 @@
 #include "core/signal.h"
 #include "core/uaccess.h"
 #include "drivers/power.h"
+#include "fs/poll.h"
 #include "fs/vfs.h"
+#ifdef PIMIX_NETWORK
+#include "net/socket.h"
+#endif
 #include "pimix/abi.h"
 #include "pimix/syscall.h"
 
@@ -650,6 +654,120 @@ SYSCALL(selftest)
 }
 #endif
 
+SYSCALL(poll)
+{
+    int err = a1 > PIMIX_OPEN_MAX ? -EINVAL : write_ok(a0, a1 * sizeof(struct pimix_pollfd));
+
+    return err ? err : vfs_poll((struct pimix_pollfd *)a0, a1, (int)a2);
+}
+
+#ifdef PIMIX_NETWORK
+// Where a call stores an address, and the word that says how much room there is for it and
+// then how long it was; both may be NULL.
+static int address_ok(uint32_t address, uint32_t size)
+{
+    if (!address)
+        return 0;
+    if (!user_writable((void *)size, sizeof(uint32_t)))
+        return -EFAULT;
+    return write_ok(address, *(uint32_t *)size);
+}
+
+SYSCALL(socket)
+{
+    return sock_create((int)a0, (int)a1, (int)a2);
+}
+
+SYSCALL(bind)
+{
+    int err = read_ok(a1, a2);
+
+    return err ? err : sock_bind((int)a0, (const struct pimix_sockaddr_in *)a1, a2);
+}
+
+SYSCALL(connect)
+{
+    int err = read_ok(a1, a2);
+
+    return err ? err : sock_connect((int)a0, (const struct pimix_sockaddr_in *)a1, a2);
+}
+
+SYSCALL(listen)
+{
+    return sock_listen((int)a0, (int)a1);
+}
+
+SYSCALL(accept)
+{
+    int err = address_ok(a1, a2);
+
+    return err ? err : sock_accept((int)a0, (void *)a1, (uint32_t *)a2, (int)a3);
+}
+
+SYSCALL(sendto)
+{
+    int err = read_ok(a1, a2);
+    long done;
+
+    if (!err && a4)
+        err = read_ok(a4, a5);
+    done = err ? err : sock_sendto((int)a0, (const void *)a1, a2, (int)a3, (const struct pimix_sockaddr_in *)a4, a5);
+    if (done == -EPIPE && !(a3 & PIMIX_MSG_NOSIGNAL))
+        signal_send(current_task->proc, PIMIX_SIGPIPE);
+    return done;
+}
+
+SYSCALL(recvfrom)
+{
+    int err = write_ok(a1, a2);
+
+    if (!err)
+        err = address_ok(a4, a5);
+    return err ? err : sock_recvfrom((int)a0, (void *)a1, a2, (int)a3, (void *)a4, (uint32_t *)a5);
+}
+
+SYSCALL(shutdown)
+{
+    return sock_shutdown((int)a0, (int)a1);
+}
+
+SYSCALL(getsockname)
+{
+    int err = a1 ? address_ok(a1, a2) : -EFAULT;
+
+    return err ? err : sock_name((int)a0, (void *)a1, (uint32_t *)a2, 0);
+}
+
+SYSCALL(getpeername)
+{
+    int err = a1 ? address_ok(a1, a2) : -EFAULT;
+
+    return err ? err : sock_name((int)a0, (void *)a1, (uint32_t *)a2, 1);
+}
+
+SYSCALL(setsockopt)
+{
+    int err = a3 && a4 ? read_ok(a3, a4) : -EFAULT;
+
+    return err ? err : sock_setopt((int)a0, (int)a1, (int)a2, (const void *)a3, a4);
+}
+
+SYSCALL(getsockopt)
+{
+    int err = a3 ? address_ok(a3, a4) : -EFAULT;
+
+    return err ? err : sock_getopt((int)a0, (int)a1, (int)a2, (void *)a3, (uint32_t *)a4);
+}
+
+SYSCALL(resolve)
+{
+    long n = user_strnlen((const char *)a0, 255);
+    int err = n < 0 ? (int)n : write_ok(a1, sizeof(uint32_t));
+
+    return err ? err : sock_resolve((const char *)a0, (uint32_t *)a1);
+}
+#endif
+
 static const syscall_fn table[SYS_COUNT] = {
     [SYS_exit] = sys_exit,
     [SYS_spawn] = sys_spawn,
@@ -676,6 +794,22 @@ static const syscall_fn table[SYS_COUNT] = {
     [SYS_pipe] = sys_pipe,
     [SYS_fcntl] = sys_fcntl,
     [SYS_ioctl] = sys_ioctl,
+    [SYS_poll] = sys_poll,
+#ifdef PIMIX_NETWORK
+    [SYS_socket] = sys_socket,
+    [SYS_bind] = sys_bind,
+    [SYS_connect] = sys_connect,
+    [SYS_listen] = sys_listen,
+    [SYS_accept] = sys_accept,
+    [SYS_sendto] = sys_sendto,
+    [SYS_recvfrom] = sys_recvfrom,
+    [SYS_shutdown] = sys_shutdown,
+    [SYS_getsockname] = sys_getsockname,
+    [SYS_getpeername] = sys_getpeername,
+    [SYS_setsockopt] = sys_setsockopt,
+    [SYS_getsockopt] = sys_getsockopt,
+    [SYS_resolve] = sys_resolve,
+#endif
     [SYS_getdents] = sys_getdents,
     [SYS_chdir] = sys_chdir,
     [SYS_fchdir] = sys_fchdir,

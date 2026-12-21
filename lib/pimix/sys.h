@@ -83,6 +83,21 @@ long __sys_getsid(int pid);
 long __sys_selftest(long a, long b, long c, long d, long e, long f);
 
 // Turns a system call's result into what C callers expect: -1 with errno set on failure.
+long __sys_poll(struct pimix_pollfd *fds, unsigned count, int timeout_ms);
+long __sys_socket(int domain, int type, int protocol);
+long __sys_bind(int fd, const void *address, unsigned size);
+long __sys_connect(int fd, const void *address, unsigned size);
+long __sys_listen(int fd, int backlog);
+long __sys_accept(int fd, void *address, uint32_t *size, int flags);
+long __sys_sendto(int fd, const void *buf, size_t n, int flags, const void *address, unsigned size);
+long __sys_recvfrom(int fd, void *buf, size_t n, int flags, void *address, uint32_t *size);
+long __sys_shutdown(int fd, int how);
+long __sys_getsockname(int fd, void *address, uint32_t *size);
+long __sys_getpeername(int fd, void *address, uint32_t *size);
+long __sys_setsockopt(int fd, int level, int option, const void *value, unsigned size);
+long __sys_getsockopt(int fd, int level, int option, void *value, uint32_t *size);
+long __sys_resolve(const char *name, uint32_t *address);
+
 static inline long __result(long r)
 {
     if (r < 0 && r >= -4095) {

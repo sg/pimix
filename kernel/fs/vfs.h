@@ -136,6 +136,13 @@ struct file_ops {
     // For a device that has a size, which lets its files be read and written at any place in
     // it: read and write then start at file->offset and move it on.
     int (*size)(struct file *f, uint64_t *size);
+    // What poll() is to say of the file now, as PIMIX_POLLIN and the rest; called with
+    // interrupts off. Whatever changes the answer calls poll_notify(). A file without this
+    // never makes its reader or writer wait.
+    unsigned (*poll)(struct file *f);
+    // For a file that has no place in a directory: what kind fstat() says it is, a pipe if
+    // this is 0.
+    uint32_t kind;
 };
 
 struct file {

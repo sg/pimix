@@ -445,4 +445,123 @@ struct pimix_spawn_attr {
     int32_t tty_fd;
 };
 
+// What poll() is asked about each file and answers; the numbers are Linux's.
+#define PIMIX_POLLIN   0x01
+#define PIMIX_POLLPRI  0x02
+#define PIMIX_POLLOUT  0x04
+#define PIMIX_POLLERR  0x08
+#define PIMIX_POLLHUP  0x10
+#define PIMIX_POLLNVAL 0x20
+
+struct pimix_pollfd {
+    int32_t fd;
+    int16_t events;
+    int16_t revents;
+};
+
+// Sockets, with Linux's numbers. Addresses and ports are in network byte order.
+#define PIMIX_AF_INET        2
+#define PIMIX_SOCK_STREAM    1
+#define PIMIX_SOCK_DGRAM     2
+#define PIMIX_SOCK_RAW       3
+#define PIMIX_SOCK_NONBLOCK  04000
+#define PIMIX_SOCK_CLOEXEC   02000000
+#define PIMIX_IPPROTO_IP     0
+#define PIMIX_IPPROTO_ICMP   1
+#define PIMIX_IPPROTO_TCP    6
+#define PIMIX_IPPROTO_UDP    17
+#define PIMIX_SOL_SOCKET     1
+#define PIMIX_SO_REUSEADDR   2
+#define PIMIX_SO_TYPE        3
+#define PIMIX_SO_ERROR       4
+#define PIMIX_SO_BROADCAST   6
+#define PIMIX_SO_KEEPALIVE   9
+#define PIMIX_SO_RCVTIMEO    20
+#define PIMIX_SO_SNDTIMEO    21
+#define PIMIX_IP_TTL         2
+#define PIMIX_TCP_NODELAY    1
+#define PIMIX_MSG_PEEK       0x02
+#define PIMIX_MSG_DONTWAIT   0x40
+#define PIMIX_MSG_NOSIGNAL   0x4000
+#define PIMIX_SHUT_RD        0
+#define PIMIX_SHUT_WR        1
+#define PIMIX_SHUT_RDWR      2
+
+struct pimix_sockaddr_in {
+    uint16_t family;
+    uint16_t port;
+    uint32_t addr;
+    uint8_t zero[8];
+};
+
+// The requests ioctl() takes on /dev/wlan0, the radio.
+//
+// PIMIX_WIFI_SCAN fills a struct pimix_wifi_scan: up to `max` networks at `found`, strongest
+// first, and how many in `count`. PIMIX_WIFI_JOIN takes a struct pimix_wifi_join and returns
+// when the network has been joined and has given an address, or with ENOENT if no network has
+// that name, EACCES if the key is wrong, ETIMEDOUT after `timeout_ms`. PIMIX_WIFI_LEAVE takes
+// nothing. PIMIX_WIFI_STATUS fills a struct pimix_wifi_status. PIMIX_NET_GETIF fills a struct
+// pimix_net_if and PIMIX_NET_SETIF takes one: with `dhcp` set the addresses are asked for
+// from the network, and otherwise they are the ones given.
+#define PIMIX_WIFI_SCAN     0x5700
+#define PIMIX_WIFI_JOIN     0x5701
+#define PIMIX_WIFI_LEAVE    0x5702
+#define PIMIX_WIFI_STATUS   0x5703
+#define PIMIX_NET_GETIF     0x5710
+#define PIMIX_NET_SETIF     0x5711
+
+#define PIMIX_WIFI_SSID_MAX 32
+#define PIMIX_WIFI_KEY_MAX  64
+
+struct pimix_wifi_network {
+    char ssid[PIMIX_WIFI_SSID_MAX + 1];
+    uint8_t bssid[6];
+    uint8_t channel;
+    // whether it asks for a key
+    uint8_t secure;
+    int16_t rssi;
+};
+
+struct pimix_wifi_scan {
+    struct pimix_wifi_network *found;
+    uint32_t max;
+    uint32_t count;
+};
+
+struct pimix_wifi_join {
+    char ssid[PIMIX_WIFI_SSID_MAX + 1];
+    // empty for a network that asks for none
+    char key[PIMIX_WIFI_KEY_MAX + 1];
+    // how the key is used: one of PIMIX_WIFI_WPA2 and the rest, or 0 for WPA2
+    uint32_t security;
+    uint32_t timeout_ms;
+};
+
+#define PIMIX_WIFI_WPA       1
+#define PIMIX_WIFI_WPA2      2
+#define PIMIX_WIFI_WPA3      3
+#define PIMIX_WIFI_WPA2_WPA  4
+#define PIMIX_WIFI_WPA3_WPA2 5
+
+#define PIMIX_WIFI_DOWN     0
+#define PIMIX_WIFI_JOINING  1
+#define PIMIX_WIFI_NO_IP    2
+#define PIMIX_WIFI_UP       3
+
+struct pimix_wifi_status {
+    // one of PIMIX_WIFI_DOWN and the rest, or -1 if the radio does not answer
+    int32_t state;
+    char ssid[PIMIX_WIFI_SSID_MAX + 1];
+    uint8_t mac[6];
+    int32_t rssi;
+};
+
+struct pimix_net_if {
+    uint32_t addr;
+    uint32_t mask;
+    uint32_t gateway;
+    uint32_t dns[2];
+    uint32_t dhcp;
+};
+
 #endif

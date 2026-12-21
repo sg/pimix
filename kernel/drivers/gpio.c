@@ -76,9 +76,18 @@ static void set_mode(struct gpio_pin *p, int mode)
     gpio_set_input_enabled(pin, !buffer_kept_off(p));
 }
 
+static void (*other_pins)(void);
+
+void gpio_other_pins(void (*handler)(void))
+{
+    other_pins = handler;
+}
+
 static void interrupt(void *arg)
 {
     (void)arg;
+    if (other_pins)
+        other_pins();
     for (unsigned i = 0; i < PINS; i++) {
         struct gpio_pin *p = &pins[i];
         uint32_t events = gpio_get_irq_event_mask(p->number) & (GPIO_IRQ_EDGE_RISE | GPIO_IRQ_EDGE_FALL);

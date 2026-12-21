@@ -1054,7 +1054,7 @@ int vfs_fstat(int fd, struct pimix_stat *st)
         fill_stat(f->vnode, st);
     } else {
         memset(st, 0, sizeof *st);
-        st->mode = S_IFIFO | 0600;
+        st->mode = (f->ops->kind ? f->ops->kind : S_IFIFO) | 0600;
         st->nlink = 1;
         st->blksize = 4096;
     }

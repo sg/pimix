@@ -118,3 +118,17 @@ vfork:
     bhi     __vfork_failed
     bx      lr
     .size vfork, . - vfork
+    syscall poll, SYS_poll
+    syscall socket, SYS_socket
+    syscall bind, SYS_bind
+    syscall connect, SYS_connect
+    syscall listen, SYS_listen
+    syscall accept, SYS_accept
+    syscall sendto, SYS_sendto
+    syscall recvfrom, SYS_recvfrom
+    syscall shutdown, SYS_shutdown
+    syscall getsockname, SYS_getsockname
+    syscall getpeername, SYS_getpeername
+    syscall setsockopt, SYS_setsockopt
+    syscall getsockopt, SYS_getsockopt
+    syscall resolve, SYS_resolve

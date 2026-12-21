@@ -27,4 +27,5 @@ set_source_files_properties(${CMAKE_SOURCE_DIR}/kernel/bootfs_image.S PROPERTIES
     COMPILE_OPTIONS "-Wa,-I${CMAKE_CURRENT_BINARY_DIR}")
 pimix_kernel_image(system_test)
 pimix_kernel_processes(system_test)
+pimix_kernel_network(system_test)
 target_compile_definitions(system_test PRIVATE PIMIX_TEST_DEVICES=1)

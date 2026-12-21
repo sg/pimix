@@ -6,6 +6,7 @@
 #include "core/arch.h"
 #include "core/uaccess.h"
 #include "fs/dev.h"
+#include "fs/poll.h"
 
 #define CTRL(c) ((c) & 0x1f)
 #define DEL     0x7f
@@ -152,6 +153,7 @@ void tty_input(struct tty *tty, uint8_t c)
                 echo(tty, c);
         }
         waitq_wake_all(&tty->read_wait);
+        poll_notify();
         goto out;
     }
 
@@ -171,6 +173,7 @@ void tty_input(struct tty *tty, uint8_t c)
         if (c == '\n' && (t->lflag & (PIMIX_ECHO | PIMIX_ECHONL)))
             echo(tty, c);
         waitq_wake_all(&tty->read_wait);
+        poll_notify();
     } else if (tty->count < TTY_INPUT_SIZE - 1) {
         *slot(tty, tty->count++) = c;
         if (t->lflag & PIMIX_ECHO)
@@ -185,6 +188,7 @@ out:
 void tty_output_ready(struct tty *tty)
 {
     waitq_wake_all(&tty->write_wait);
+    poll_notify();
 }
 
 // How many bytes a read could take now, or 0 if it has to wait; interrupts must be disabled.
@@ -351,6 +355,7 @@ int tty_ioctl(struct tty *tty, unsigned long request, void *arg)
         }
         // a line that was being typed can be read at once if lines are no longer waited for
         waitq_wake_all(&tty->read_wait);
+        poll_notify();
         irq_restore(state);
         if (tty->driver->configure && (tty->termios.ispeed != old_in || tty->termios.ospeed != old_out)) {
             int err = tty->driver->configure(tty);
@@ -459,12 +464,24 @@ static int file_ioctl(struct file *f, unsigned long request, void *arg)
     return tty_ioctl(f->data, request, arg);
 }
 
+unsigned tty_poll(struct tty *tty)
+{
+    return (readable(tty, 1) ? PIMIX_POLLIN : 0) |
+           (!tty->stopped && tty->driver->room(tty) ? PIMIX_POLLOUT : 0);
+}
+
+static unsigned file_poll(struct file *f)
+{
+    return tty_poll(f->data);
+}
+
 static const struct file_ops tty_file_ops = {
     .open = file_open,
     .close = file_close,
     .read = file_read,
     .write = file_write,
     .ioctl = file_ioctl,
+    .poll = file_poll,
 };
 
 int tty_register(struct tty *tty, const char *name)
@@ -521,10 +538,17 @@ static int console_ioctl(struct file *f, unsigned long request, void *arg)
     return tty_ioctl(console[0], request, arg);
 }
 
+static unsigned console_poll(struct file *f)
+{
+    (void)f;
+    return tty_poll(console[0]);
+}
+
 static const struct file_ops console_ops = {
     .read = console_read,
     .write = console_write,
     .ioctl = console_ioctl,
+    .poll = console_poll,
 };
 
 int tty_register_console(struct tty *first, struct tty *second)

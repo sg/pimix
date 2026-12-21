@@ -82,11 +82,25 @@
 #define SYS_umount        85
 #define SYS_statfs        86
 #define SYS_fsync         87
+#define SYS_poll          88
+#define SYS_socket        89
+#define SYS_bind          90
+#define SYS_connect       91
+#define SYS_listen        92
+#define SYS_accept        93
+#define SYS_sendto        94
+#define SYS_recvfrom      95
+#define SYS_shutdown      96
+#define SYS_getsockname   97
+#define SYS_getpeername   98
+#define SYS_setsockopt    100
+#define SYS_getsockopt    101
+#define SYS_resolve       102
 
 // Returns a sum of its six arguments that shows each arrived in its place. Only kernels built
 // for testing have it.
 #define SYS_selftest      99
 
-#define SYS_COUNT         100
+#define SYS_COUNT         103
 
 #endif

@@ -7,6 +7,7 @@
 #include "core/kmem.h"
 #include "core/pmem.h"
 #include "core/sched.h"
+#include "fs/poll.h"
 
 #define PIPE_SIZE PMEM_PAGE_SIZE
 
@@ -59,6 +60,7 @@ static long pipe_read(struct file *f, void *buf, size_t n)
     p->head = (p->head + (uint32_t)got) % PIPE_SIZE;
     p->used -= (uint32_t)got;
     waitq_wake_all(&p->write_wait);
+    poll_notify();
     return (long)got;
 }
 
@@ -91,6 +93,7 @@ static long pipe_write(struct file *f, const void *buf, size_t n)
         p->used += (uint32_t)chunk;
         done += chunk;
         waitq_wake_all(&p->read_wait);
+        poll_notify();
     }
     return (long)done;
 }
@@ -106,14 +109,29 @@ static void pipe_close(struct file *f)
     // whoever waits at the other end has to learn that nothing more will come
     waitq_wake_all(&p->read_wait);
     waitq_wake_all(&p->write_wait);
+    poll_notify();
     if (!p->readers && !p->writers) {
         pmem_free(p->buf);
         kfree(p);
     }
 }
 
-static const struct file_ops read_ops = { .read = pipe_read, .close = pipe_close };
-static const struct file_ops write_ops = { .write = pipe_write, .close = pipe_close };
+static unsigned read_poll(struct file *f)
+{
+    struct pipe *p = f->data;
+
+    return (p->used ? PIMIX_POLLIN : 0) | (p->writers ? 0 : PIMIX_POLLHUP);
+}
+
+static unsigned write_poll(struct file *f)
+{
+    struct pipe *p = f->data;
+
+    return (p->used < PIPE_SIZE ? PIMIX_POLLOUT : 0) | (p->readers ? 0 : PIMIX_POLLERR);
+}
+
+static const struct file_ops read_ops = { .read = pipe_read, .close = pipe_close, .poll = read_poll };
+static const struct file_ops write_ops = { .write = pipe_write, .close = pipe_close, .poll = write_poll };
 
 int pipe_create(struct file *ends[2])
 {

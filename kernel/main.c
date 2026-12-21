@@ -30,6 +30,7 @@
 #include "fs/procfs.h"
 #include "fs/tmpfs.h"
 #include "fs/vfs.h"
+#include "net/net.h"
 #include "tty/tty.h"
 #include "tty/fb.h"
 #include "tty/vt.h"
@@ -117,6 +118,7 @@ static void boot(void *arg)
         err = ram0_init();
     if (err)
         kprintf("some devices could not be added: error %d\n", -err);
+    net_init();
 #ifdef PIMIX_TEST_DEVICES
     dev_register("panic", &panic_ops, 0200, NULL);
 #endif
