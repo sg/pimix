@@ -74,6 +74,12 @@ class SystemTest(unittest.TestCase):
         self.assertEqual(self.command("yes xx | head -n 1500 | tr -d '\\n' > /tmp/x; wc -c < /tmp/x").strip(), "3000")
         self.assertEqual(self.command("dd if=/tmp/x bs=3000 2>/dev/null; echo"), "x" * 3000 + "\n")
 
+    def test_owners_by_number_and_by_name(self):
+        # a number that /etc/passwd and /etc/group do not have is still an owner
+        self.assertRegex(self.command("touch /tmp/f; chown 5:7 /tmp/f; ls -l /tmp/f"), r"^-rw-r--r-- +1 5 +7 +0 .* /tmp/f\n$")
+        self.assertRegex(self.command("chown root:root /tmp/f; ls -l /tmp/f"), r"^-rw-r--r-- +1 root +root +0 .* /tmp/f\n$")
+        self.assertIn("nobody", self.command("chown nobody /tmp/f"))
+
     def test_mounting(self):
         at_start = "none on / type tmpfs (rw)\nnone on /dev type tmpfs (rw)\nnone on /proc type proc (rw)\n"
         self.assertEqual(self.command("mount"), at_start)
