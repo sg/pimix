@@ -3,7 +3,11 @@
 //   stty [-a]            the settings
 //   stty size            the rows and columns
 //   stty SETTING...      echo, -echo and the like; sane, raw, cooked; a control character,
-//                        as in "intr ^C" or "erase ^?"; min N, time N, rows N, cols N
+//                        as in "intr ^C" or "erase ^?"; min N, time N, rows N, cols N; a
+//                        number alone is the speed in bits a second
+//
+// For another terminal than the one stty was typed at, give it as the input:
+// stty 9600 < /dev/ttyS1
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -45,6 +49,7 @@ static void show(struct termios *t)
 {
     struct winsize size;
 
+    printf("speed %lu baud; ", (unsigned long)cfgetospeed(t));
     if (ioctl(0, TIOCGWINSZ, &size) == 0)
         printf("rows %u; columns %u;\n", size.ws_row, size.ws_col);
     for (size_t i = 0; i < COUNT(chars); i++) {
@@ -129,6 +134,11 @@ int main(int argc, char *argv[])
             cfmakeraw(&t);
             t.c_cc[VMIN] = 1;
             t.c_cc[VTIME] = 0;
+            continue;
+        }
+        if (word[0] >= '0' && word[0] <= '9' && word[strspn(word, "0123456789")] == 0) {
+            cfsetispeed(&t, (speed_t)strtoul(word, NULL, 10));
+            cfsetospeed(&t, (speed_t)strtoul(word, NULL, 10));
             continue;
         }
         for (n = 0; n < COUNT(chars) && strcmp(word, chars[n].name) != 0; n++)

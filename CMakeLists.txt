@@ -44,6 +44,7 @@ set(PIMIX_KERNEL_SOURCES
     ${CMAKE_SOURCE_DIR}/kernel/core/switch.S
     ${CMAKE_SOURCE_DIR}/kernel/core/timer.c
     ${CMAKE_SOURCE_DIR}/kernel/drivers/uart.c
+    ${CMAKE_SOURCE_DIR}/kernel/drivers/uart1.c
 )
 
 # What runs programs: processes, system calls and memory protection.

@@ -2,6 +2,8 @@
 // UART driver sends when the kernel log has nothing, and the path from the UART's receiver to
 // the terminal's input.
 
+#include <errno.h>
+
 #include "drivers/uart.h"
 #include "tty/tty.h"
 
@@ -67,7 +69,22 @@ static void discard(struct tty *tty)
     tty_output_ready(tty);
 }
 
-static const struct tty_driver driver = { .room = room, .put = put, .start = start, .busy = busy, .discard = discard };
+static int configure(struct tty *tty)
+{
+    // the one line has one speed, so asking for two is asking for what cannot be
+    if (tty->termios.ispeed != tty->termios.ospeed)
+        return -EINVAL;
+    return uart_console_set_speed(tty->termios.ospeed);
+}
+
+static const struct tty_driver driver = {
+    .room = room,
+    .put = put,
+    .start = start,
+    .busy = busy,
+    .discard = discard,
+    .configure = configure,
+};
 
 struct tty *uart_tty_init(void)
 {

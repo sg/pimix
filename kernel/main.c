@@ -110,6 +110,8 @@ static void boot(void *arg)
         err = pwm_dev_init();
     if (!err)
         err = i2c_dev_init();
+    if (!err)
+        err = uart1_init();
     if (err)
         kprintf("some devices could not be added: error %d\n", -err);
 #ifdef PIMIX_TEST_DEVICES

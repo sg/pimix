@@ -5,6 +5,7 @@ import io
 import os
 import re
 import shutil
+import socket
 import struct
 import tempfile
 import time
@@ -233,6 +234,49 @@ class ScreenTest(DeviceCase):
         self.assertEqual(self.sim.screen().text, before)
         self.sim.type("echo typed\n")
         self.sim.expect_screen(r"(?m)^typed$")
+
+
+class SerialTest(DeviceCase):
+    def setUp(self):
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            self.port = probe.getsockname()[1]
+        self.ARGS = ("--uart1-tcp", str(self.port))
+        super().setUp()
+
+    def test_the_port_on_the_header(self):
+        far = socket.create_connection(("127.0.0.1", self.port), timeout=10)
+        self.addCleanup(far.close)
+
+        def received(count):
+            data = b""
+            while len(data) < count:
+                data += far.recv(count - len(data))
+            return data
+
+        # the port has its two pins only while a program has it open
+        self.assertEqual(self.command("grep -c ttyS1 /proc/pins"), "0\n")
+        self.command("sleep 20000000 < /dev/ttyS1 &")
+        self.assertEqual(self.command("grep ttyS1 /proc/pins"), "4 ttyS1\n5 ttyS1\n")
+        # bytes go out and come in as they are, with nothing added and nothing echoed
+        self.command("echo to the far end > /dev/ttyS1")
+        self.assertEqual(received(15), b"to the far end\n")
+        self.sim.send("head -n 1 /dev/ttyS1\r")
+        time.sleep(0.3)
+        far.sendall(b"from the far end\n")
+        self.sim.expect(r"(?m)head -n 1 /dev/ttyS1\nfrom the far end\n" + PROMPT)
+        far.settimeout(0.3)
+        with self.assertRaises(TimeoutError):
+            far.recv(1)
+
+        # the speed is the terminal's, and is kept for the next program that opens it
+        self.assertIn("speed 115200 baud;", self.command("stty < /dev/ttyS1"))
+        self.assertEqual(self.command("stty 9600 < /dev/ttyS1; kill %1; wait; grep -c ttyS1 /proc/pins"), "0\n")
+        self.assertIn("speed 9600 baud;", self.command("stty < /dev/ttyS1"))
+        self.assertEqual(self.command("stty 100 < /dev/ttyS1"), "stty: Invalid argument\n")
+        self.assertIn("busy", self.command("gpio 5 up; cat /dev/ttyS1; gpio 5 in"))
+        # the console's own port takes a speed as well
+        self.assertIn("speed 115200 baud;", self.command("stty"))
 
 
 def sounds(path):

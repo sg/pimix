@@ -322,7 +322,7 @@ static void discard_input(struct tty *tty)
 
 int tty_ioctl(struct tty *tty, unsigned long request, void *arg)
 {
-    uint32_t state;
+    uint32_t state, old_in, old_out;
 
     switch (request) {
     case PIMIX_TCGETS:
@@ -340,6 +340,8 @@ int tty_ioctl(struct tty *tty, unsigned long request, void *arg)
         state = irq_save();
         if (request == PIMIX_TCSETSF)
             tty->head = tty->count = tty->finished = 0;
+        old_in = tty->termios.ispeed;
+        old_out = tty->termios.ospeed;
         memcpy(&tty->termios, arg, sizeof tty->termios);
         // output held by a stop character would otherwise wait for a start that is now
         // an ordinary character
@@ -350,6 +352,15 @@ int tty_ioctl(struct tty *tty, unsigned long request, void *arg)
         // a line that was being typed can be read at once if lines are no longer waited for
         waitq_wake_all(&tty->read_wait);
         irq_restore(state);
+        if (tty->driver->configure && (tty->termios.ispeed != old_in || tty->termios.ospeed != old_out)) {
+            int err = tty->driver->configure(tty);
+
+            if (err) {
+                tty->termios.ispeed = old_in;
+                tty->termios.ospeed = old_out;
+                return err;
+            }
+        }
         return 0;
     case PIMIX_TIOCGWINSZ:
         if (!user_writable(arg, sizeof tty->winsize))
@@ -412,8 +423,25 @@ void tty_resize(struct tty *tty, unsigned rows, unsigned cols)
 
 static int file_open(struct file *f)
 {
-    tty_job_open(f->data, f->flags);
+    struct tty *tty = f->data;
+
+    if (!tty->opens && tty->driver->open) {
+        int err = tty->driver->open(tty);
+
+        if (err)
+            return err;
+    }
+    tty->opens++;
+    tty_job_open(tty, f->flags);
     return 0;
+}
+
+static void file_close(struct file *f)
+{
+    struct tty *tty = f->data;
+
+    if (!--tty->opens && tty->driver->close)
+        tty->driver->close(tty);
 }
 
 static long file_read(struct file *f, void *buf, size_t n)
@@ -433,6 +461,7 @@ static int file_ioctl(struct file *f, unsigned long request, void *arg)
 
 static const struct file_ops tty_file_ops = {
     .open = file_open,
+    .close = file_close,
     .read = file_read,
     .write = file_write,
     .ioctl = file_ioctl,

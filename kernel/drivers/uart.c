@@ -1,5 +1,7 @@
 #include "drivers/uart.h"
 
+#include <errno.h>
+
 #include "core/arch.h"
 #include "core/irq.h"
 #include "core/kprintf.h"
@@ -92,6 +94,16 @@ void uart_console_init(void)
     gpio_set_function(CONSOLE_TX_PIN, GPIO_FUNC_UART);
     gpio_set_function(CONSOLE_RX_PIN, GPIO_FUNC_UART);
     irq_attach(CONSOLE_IRQ, console_interrupt, NULL, "uart0");
+}
+
+int uart_console_set_speed(unsigned bits_per_second)
+{
+    if (bits_per_second < UART_SPEED_MIN || bits_per_second > UART_SPEED_MAX)
+        return -EINVAL;
+    // what is in the UART goes out at the speed it was written for
+    uart_tx_wait_blocking(CONSOLE_UART);
+    uart_set_baudrate(CONSOLE_UART, bits_per_second);
+    return 0;
 }
 
 void uart_console_kick(void)

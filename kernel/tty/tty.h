@@ -31,11 +31,20 @@ struct tty_driver {
     // A request that only this kind of terminal has, made by a task with interrupts enabled;
     // -ENOTTY for any it does not know. May be NULL.
     int (*ioctl)(struct tty *tty, unsigned long request, void *arg);
+    // The first program is opening the device, which an error refuses, and the last has
+    // closed it; both are called by a task. May be NULL.
+    int (*open)(struct tty *tty);
+    void (*close)(struct tty *tty);
+    // The speed in the terminal's settings has changed and is to be taken up; an error puts
+    // the old one back. May be NULL for a terminal that has no speed.
+    int (*configure)(struct tty *tty);
 };
 
 struct tty {
     // what its device is called in /dev
     char name[8];
+    // how many times the device itself is open
+    uint16_t opens;
     const struct tty_driver *driver;
     void *driver_data;
     struct pimix_termios termios;
