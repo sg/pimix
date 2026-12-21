@@ -289,6 +289,25 @@ struct pimix_winsize {
 // writes what is waiting to be written, and forgets what has been read
 #define PIMIX_BLKFLSBUF    0x4204
 
+// The requests ioctl() takes on /dev/i2c0, the I2C bus on pins 4 (SDA) and 5 (SCL) of the
+// header. PIMIX_I2C_TRANSFER writes bytes to the device at a 7-bit address and then reads
+// bytes from it, either part left out if its count is 0; the read follows the write with a
+// new start unless PIMIX_I2C_STOP_BETWEEN asks for a stop first. It fails with ENXIO if no
+// device answers at the address. PIMIX_I2C_SPEED takes a uint32_t, the bits a second: 100000
+// when the device is opened.
+#define PIMIX_I2C_TRANSFER     0x4900
+#define PIMIX_I2C_SPEED        0x4901
+#define PIMIX_I2C_STOP_BETWEEN 1
+
+struct pimix_i2c_transfer {
+    uint16_t address;
+    uint16_t flags;
+    const uint8_t *write;
+    uint32_t write_bytes;
+    uint8_t *read;
+    uint32_t read_bytes;
+};
+
 // The requests ioctl() takes on /dev/audio. Samples written to it are played at 8000 a
 // second, 8 bits each without a sign, on both sides, until a struct pimix_audio_format says
 // otherwise: 4000 to 48000 a second, 8 bits or 16 with a sign and the low byte first, and

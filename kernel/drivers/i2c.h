@@ -18,5 +18,9 @@ struct i2c_bus *i2c_bus_init(unsigned index, unsigned sda, unsigned scl, unsigne
 // the device did not answer, -EIO if the transfer was cut short, or -ETIMEDOUT. Must be
 // called from a task; one transfer at a time is made on a bus, the others wait.
 int i2c_exchange(struct i2c_bus *bus, uint8_t addr, const uint8_t *w, size_t wn, uint8_t *r, size_t rn);
+// The same, and if joined is set the read follows the write with a new start and no stop,
+// which is how most devices are asked for one of their registers.
+int i2c_transfer(struct i2c_bus *bus, uint8_t addr, const uint8_t *w, size_t wn, uint8_t *r, size_t rn, int joined);
+void i2c_bus_set_speed(struct i2c_bus *bus, unsigned hz);
 
 #endif

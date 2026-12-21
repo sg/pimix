@@ -26,6 +26,9 @@ struct i2c_bus {
     size_t rn, rasked, rpos;
     // BUSY while a transfer is under way, then 0 or what went wrong
     volatile int result;
+    // whether the read follows the write with no stop between them
+    uint8_t joined;
+    i2c_inst_t *inst;
 };
 
 static struct i2c_bus buses[2];
@@ -40,12 +43,14 @@ static void feed(struct i2c_bus *bus)
         if (bus->wpos < bus->wn) {
             uint32_t cmd = bus->w[bus->wpos++];
 
-            if (bus->wpos == bus->wn)
+            if (bus->wpos == bus->wn && !(bus->joined && bus->rn))
                 cmd |= I2C_IC_DATA_CMD_STOP_BITS;
             hw->data_cmd = cmd;
         } else if (bus->rasked < bus->rn && bus->rasked - bus->rpos < READ_AHEAD) {
             uint32_t cmd = I2C_IC_DATA_CMD_CMD_BITS;
 
+            if (bus->joined && bus->wn && !bus->rasked)
+                cmd |= I2C_IC_DATA_CMD_RESTART_BITS;
             if (++bus->rasked == bus->rn)
                 cmd |= I2C_IC_DATA_CMD_STOP_BITS;
             hw->data_cmd = cmd;
@@ -110,6 +115,7 @@ struct i2c_bus *i2c_bus_init(unsigned index, unsigned sda, unsigned scl, unsigne
     i2c_inst_t *inst = index ? i2c1 : i2c0;
 
     bus->hw = inst->hw;
+    bus->inst = inst;
     bus->lock = (struct mutex)MUTEX_INIT(bus->lock);
     list_init(&bus->done.tasks);
     bus->result = 0;
@@ -125,13 +131,27 @@ struct i2c_bus *i2c_bus_init(unsigned index, unsigned sda, unsigned scl, unsigne
     return bus;
 }
 
+void i2c_bus_set_speed(struct i2c_bus *bus, unsigned hz)
+{
+    mutex_lock(&bus->lock);
+    i2c_set_baudrate(bus->inst, hz);
+    bus->hw->enable = 0;
+    mutex_unlock(&bus->lock);
+}
+
 int i2c_exchange(struct i2c_bus *bus, uint8_t addr, const uint8_t *w, size_t wn, uint8_t *r, size_t rn)
+{
+    return i2c_transfer(bus, addr, w, wn, r, rn, 0);
+}
+
+int i2c_transfer(struct i2c_bus *bus, uint8_t addr, const uint8_t *w, size_t wn, uint8_t *r, size_t rn, int joined)
 {
     i2c_hw_t *hw = bus->hw;
 
     if (!wn && !rn)
         return 0;
     mutex_lock(&bus->lock);
+    bus->joined = (uint8_t)joined;
 
     // the address can be changed only while the controller is off
     hw->enable = 0;

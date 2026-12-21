@@ -62,6 +62,8 @@ set(PIMIX_PROCESS_SOURCES
     ${CMAKE_SOURCE_DIR}/kernel/drivers/audio.c
     ${CMAKE_SOURCE_DIR}/kernel/drivers/chipdev.c
     ${CMAKE_SOURCE_DIR}/kernel/drivers/font.c
+    ${CMAKE_SOURCE_DIR}/kernel/drivers/i2cdev.c
+    ${CMAKE_SOURCE_DIR}/kernel/drivers/pwmdev.c
     ${CMAKE_SOURCE_DIR}/kernel/drivers/gpio.c
     ${CMAKE_SOURCE_DIR}/kernel/drivers/pins.c
     ${CMAKE_SOURCE_DIR}/kernel/block/bcache.c

@@ -16,6 +16,8 @@
 #include "drivers/audio.h"
 #include "drivers/chipdev.h"
 #include "drivers/gpio.h"
+#include "drivers/i2cdev.h"
+#include "drivers/pwmdev.h"
 #include "drivers/kbc.h"
 #include "drivers/pins.h"
 #include "drivers/sd.h"
@@ -104,6 +106,10 @@ static void boot(void *arg)
         err = chipdev_init();
     if (!err)
         err = audio_init();
+    if (!err)
+        err = pwm_dev_init();
+    if (!err)
+        err = i2c_dev_init();
     if (err)
         kprintf("some devices could not be added: error %d\n", -err);
 #ifdef PIMIX_TEST_DEVICES
