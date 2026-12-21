@@ -1,6 +1,21 @@
 #!/bin/sh
 # Run once by init when the system starts, before the first shell.
 
+# The card's ext2 file system is checked before it is used. One that was unmounted is passed
+# at a glance; one that a loss of power cut off is put right, which takes a while on a large
+# card. One that cannot be put right is mounted so that nothing can make it worse.
+card=/dev/sd0p2
+# the two bytes that every ext2 file system has at this place
+case "$(dd if=$card bs=1 skip=1080 count=2 2>/dev/null | od -A n -t x1)" in
+*53*ef*)
+    fsck.ext2 -p $card
+    if [ $? -ge 4 ]; then
+        echo "$card needs more than fsck.ext2 -p could do: it can be read but not written"
+        mount -r $card /mnt/sd
+    fi
+    ;;
+esac
+
 # before the hostname is read, since the card may have an /etc of its own
 mount -a
 

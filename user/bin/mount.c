@@ -70,6 +70,21 @@ static int do_mount(const char *device, const char *dir, const char *type, const
     return 1;
 }
 
+// Whether this device, or bound directory, is already mounted on this directory.
+static int mounted(const char *device, const char *dir)
+{
+    FILE *f = fopen(MOUNTS, "r");
+    char have_device[128], have_dir[128];
+    int found = 0;
+
+    if (!f)
+        return 0;
+    while (!found && fscanf(f, "%127s %127s %*s %*s %*d %*d", have_device, have_dir) == 2)
+        found = strcmp(have_device, device) == 0 && strcmp(have_dir, dir) == 0;
+    fclose(f);
+    return found;
+}
+
 // Mounts the lines of /etc/fstab: all of them, or the one whose device or directory is `only`.
 static int from_fstab(const char *only, const char *extra)
 {
@@ -92,7 +107,8 @@ static int from_fstab(const char *only, const char *extra)
         parse_options(text, &o);
         if (extra)
             parse_options(extra, &o);
-        if (!only && o.noauto)
+        // "mount -a" a second time adds what has come since the first and repeats nothing
+        if (!only && (o.noauto || mounted(device, dir)))
             continue;
         found = 1;
         status |= do_mount(device, dir, type, &o);

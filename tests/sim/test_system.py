@@ -108,15 +108,18 @@ class SystemTest(unittest.TestCase):
         self.assertRegex(self.command("df /mnt/sd/f"), r"^Filesystem +1K-blocks +Used +Available +Use% +Mounted on\n"
                                                          r"none +8192 +\d+ +\d+ +\d+% /mnt/sd\n$")
         # a directory mounted a second time has two names, and each leads back the way it came
-        self.assertEqual(self.command("ls /usr"), "share\n")
-        self.assertEqual(self.command("mount -o bind /mnt/sd/usr /usr; ls /usr; echo new > /usr/file; cat /mnt/sd/usr/file"),
+        self.assertEqual(self.command("ls /lib"), "fonts\n")
+        self.assertEqual(self.command("mount -o bind /mnt/sd/usr /lib; ls /lib; echo new > /lib/file; cat /mnt/sd/usr/file"),
                          "new\n")
-        self.assertEqual(self.command("cd /usr; pwd; cd ..; pwd; cd /mnt/sd/usr; pwd; cd ..; pwd; cd"),
-                         "/usr\n/\n/mnt/sd/usr\n/mnt/sd\n")
+        self.assertEqual(self.command("cd /lib; pwd; cd ..; pwd; cd /mnt/sd/usr; pwd; cd ..; pwd; cd"),
+                         "/lib\n/\n/mnt/sd/usr\n/mnt/sd\n")
         self.assertEqual(self.command("mount | tail -n 2"),
-                         "none on /mnt/sd type tmpfs (rw)\n/mnt/sd/usr on /usr type tmpfs (bind)\n")
+                         "none on /mnt/sd type tmpfs (rw)\n/mnt/sd/usr on /lib type tmpfs (bind)\n")
         self.assertEqual(self.command("umount /mnt/sd"), "umount: /mnt/sd: Device or resource busy\n")
-        self.assertEqual(self.command("umount /usr; ls /usr"), "share\n")
+        self.assertEqual(self.command("umount /lib; ls /lib"), "fonts\n")
+        # "mount -a" again repeats nothing that is mounted
+        self.assertEqual(self.command("mkdir /mnt/sd/home; mount -a; mount -a; mount | grep -c -E 'on /(home|usr) '; "
+                                      "umount /home; umount /usr"), "2\n")
 
         self.assertEqual(self.command("mount -o remount,ro /mnt/sd; touch /mnt/sd/x"),
                          "touch: open /mnt/sd/x: Read-only file system\n")

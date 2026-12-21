@@ -1,6 +1,7 @@
 """The SD card: the card and its partitions as devices, and the file systems on it."""
 
 import os
+import random
 import re
 import shutil
 import subprocess
@@ -207,8 +208,8 @@ class Ext2Test(CardCase):
                        check=True, capture_output=True)
         boot = self.start(image)
         self.assertIn("sd0: SDHC card, 80 MB\nsd0p1: 40 MB, FAT32\nsd0p2: 39 MB, Linux\n", boot)
-        self.assertEqual(self.command("mount | tail -n 2"),
-                         "/dev/sd0p2 on /mnt/sd type ext2 (rw)\n/mnt/sd/home on /home type ext2 (bind)\n")
+        self.assertEqual(self.command("mount | tail -n 3"), "/dev/sd0p2 on /mnt/sd type ext2 (rw)\n"
+                         "/dev/sd0p1 on /mnt/fat type vfat (rw)\n/mnt/sd/home on /home type ext2 (bind)\n")
         self.assertRegex(self.command("cat /home/note; ls -l /home/note"),
                          r"^made on another machine\n-rw-r--r-- +1 root +root +24 .* /home/note\n$")
 
@@ -233,13 +234,31 @@ class Ext2Test(CardCase):
         # what sync had put on the card is whole, though the card was never unmounted
         self.check_card()
         self.assertEqual(ext2_state(self.image, self.second), "not clean")
+        # it is marked as needing a check, which it gets at the next start before it is used
         boot = self.start(self.image)
-        self.assertIn("sd0p2: was not unmounted cleanly; check it with fsck.ext2\n", boot)
+        self.assertRegex(boot, r"(?m)^/dev/sd0p2: \d+/\d+ files, \d+/\d+ blocks$")
+        self.assertNotIn("was not unmounted cleanly", boot)
         self.assertEqual(self.command("cat /mnt/sd/file"), "saved\n")
-        # and it stays marked as needing a check until it has had one
         self.assertEqual(self.command("umount /home; umount /mnt/sd"), "")
         self.sim.close()
-        self.assertEqual(ext2_state(self.image, self.second), "not clean")
+        self.assertEqual(ext2_state(self.image, self.second), "clean")
+
+    def test_power_lost_during_a_copy(self):
+        for wait in (0.05, 0.2, 0.6):
+            boot = self.start(self.image)
+            self.assertNotIn("needs more than", boot)
+            self.assertIn("/dev/sd0p2 on /mnt/sd type ext2 (rw)\n", self.command("mount"))
+            # written to the card as it goes, so that the end comes with changes half made
+            self.sim.send("(while :; do sync; done) & while :; do rm -rf /mnt/sd/copy; cp -r /bin /mnt/sd/copy; done\r")
+            time.sleep(wait)
+            self.sim.close()
+        boot = self.start(self.image)
+        self.assertNotIn("needs more than", boot)
+        self.assertEqual(self.command("cat /mnt/sd/docs/note.txt; rm -rf /mnt/sd/copy; umount /home; umount /mnt/sd"),
+                         "kept on the card\n")
+        self.sim.close()
+        self.check_card()
+        self.assertEqual(ext2_state(self.image, self.second), "clean")
 
 
 class FatTest(CardCase):
@@ -291,6 +310,93 @@ class FatTest(CardCase):
         # nothing is wrong with it but the mark that says it was cut off, which stays
         status, said = check_fat(self.image, self.first)
         self.assertIn("Dirty bit is set", said)
+
+
+class ToolsTest(CardCase):
+    def test_making_a_card_on_the_device(self):
+        if not have_dosfstools():
+            self.skipTest("dosfstools is not installed")
+        blank = os.path.join(self.dir, "blank.img")
+        with open(blank, "wb") as image:
+            image.truncate(64 * 1024 * 1024)
+        boot = self.start(blank)
+        self.assertIn("sd0: SDHC card, 64 MB\n", boot)
+        self.assertNotIn("sd0p1", boot)
+
+        # a new table; a partition of 40 MB, given FAT32's type; another of the rest
+        said = self.command(r"printf 'o\nn\n\n\n+40M\nt\nc\nn\n\n\n\nw\n' | fdisk /dev/sd0")
+        self.assertIn("The partition table has been written.\nsd0p1: 40 MB, FAT32\nsd0p2: 23 MB, Linux\n", said)
+        self.assertRegex(self.command("fdisk -l"), r"/dev/sd0p1 +2048 +83967 +81920 +40M +c W95 FAT32 \(LBA\)\n"
+                                                   r"/dev/sd0p2 +83968 +131071 +47104 +23M +83 Linux\n$")
+        self.assertEqual(self.command("mkfs.fat -n PICOCALC /dev/sd0p1"),
+                         "/dev/sd0p1: FAT32, 80628 clusters of 512 bytes, label PICOCALC\n")
+        self.assertRegex(self.command("mkfs.ext2 /dev/sd0p2"), r"^/dev/sd0p2: 23552 blocks of 1024 bytes in 3 groups, \d+ inodes\n$")
+        self.assertEqual(self.command("fsck.ext2 -f /dev/sd0p2; echo $?"), "/dev/sd0p2: 11/5904 files, 762/23552 blocks\n0\n")
+        # once for the partitions, and again for the directories that one of them now has
+        self.assertEqual(self.command("mount -a; mkdir /mnt/sd/home /mnt/sd/usr; mount -a; mount | tail -n 4"),
+                         "/dev/sd0p2 on /mnt/sd type ext2 (rw)\n/dev/sd0p1 on /mnt/fat type vfat (rw)\n"
+                         "/mnt/sd/usr on /usr type ext2 (bind)\n/mnt/sd/home on /home type ext2 (bind)\n")
+        self.assertEqual(self.command("echo kept > /home/note; echo carried > /mnt/fat/note.txt"), "")
+        self.assertIn("is mounted", self.command("mkfs.ext2 /dev/sd0p2"))
+        self.assertIn("is mounted", self.command("mkfs.fat /dev/sd0p1"))
+        self.sim.send("halt\r")
+        self.sim.expect(r"The system is going down\.\n+The system has stopped\.\n")
+        self.sim.close()
+
+        first, second = (2048, 81920), (83968, 47104)
+        status, said = check_fat(blank, first)
+        self.assertEqual(status, 0, said)
+        status, said = check_ext2(blank, second)
+        self.assertEqual(status, 0, said)
+        self.assertEqual(ext2_state(blank, second), "clean")
+        self.assertEqual(ext2_file(blank, second, "/home/note"), b"kept\n")
+
+    def test_a_card_cut_off_in_the_middle_of_writing(self):
+        ext2(self.image, self.second)
+        self.start(self.image)
+        # files that are not touched again, and some that will be
+        self.assertEqual(self.command("mkdir /mnt/sd/keep /mnt/sd/work; cp /bin/sh /bin/sed /mnt/sd/keep; "
+                                      "for i in 1 2 3 4 5 6 7 8; do cp /bin/ls /mnt/sd/work/f$i; done; umount /mnt/sd"), "")
+        self.sim.close()
+        with open(self.image, "rb") as image:
+            before = image.read()
+
+        self.start(self.image)
+        self.assertEqual(self.command("cd /mnt/sd/work; rm f1 f3 f5; mkdir d; mv f2 d; cp /bin/kilo d/big; ln f4 hard; "
+                                      "ln -s f6 soft; for i in 1 2 3 4 5 6; do cp /bin/cat n$i; done; cd; sync"), "")
+        self.sim.close()
+        with open(self.image, "rb") as image:
+            after = image.read()
+
+        # What a loss of power in the middle of all that could leave: some of the sectors
+        # written and some not. The superblock is written, since the driver puts the mark
+        # that says the file system is in use on the card before it changes anything else.
+        start, count = self.second
+        changed = [s for s in range(start + 4, start + count)
+                   if before[s * SECTOR:(s + 1) * SECTOR] != after[s * SECTOR:(s + 1) * SECTOR]]
+        self.assertGreater(len(changed), 200)
+        for seed in range(4):
+            cut = bytearray(after)
+            for s in random.Random(seed).sample(changed, len(changed) // 2):
+                cut[s * SECTOR:(s + 1) * SECTOR] = before[s * SECTOR:(s + 1) * SECTOR]
+            with open(self.image, "wb") as image:
+                image.write(cut)
+            status, said = check_ext2(self.image, self.second)
+            self.assertNotEqual(status, 0, "the image that was made has nothing wrong with it")
+
+            # the check at start-up puts it right, and what was not being written is whole
+            boot = self.start(self.image)
+            self.assertRegex(boot, r"(?m)^/dev/sd0p2: .*: fixed$")
+            self.assertRegex(boot, r"(?m)^/dev/sd0p2: \d+/\d+ files, \d+/\d+ blocks, \d+ problems put right$")
+            self.assertNotIn("needs more than", boot)
+            self.assertNotIn("sd0p2: was not unmounted cleanly; check it with fsck.ext2", boot)
+            self.assertIn("/dev/sd0p2 on /mnt/sd type ext2 (rw)\n", self.command("mount"))
+            self.assertEqual(self.command("cmp /bin/sh /mnt/sd/keep/sh; cmp /bin/sed /mnt/sd/keep/sed; echo $?"), "0\n")
+            self.assertEqual(self.command("echo more > /mnt/sd/work/more; rm -r /mnt/sd/work; umount /mnt/sd"), "")
+            self.sim.close()
+            status, said = check_ext2(self.image, self.second)
+            self.assertEqual(status, 0, f"seed {seed}: {said}")
+            self.assertEqual(ext2_state(self.image, self.second), "clean")
 
 
 if __name__ == "__main__":
