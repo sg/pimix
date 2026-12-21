@@ -56,9 +56,9 @@ Needed on the build machine:
 - the Pico SDK 2.3.1 in `../pico-sdk`, or wherever `PICO_SDK_PATH` says
 - a native `gcc` for the tests that run on the build machine
 - picocalc-sim in `../picocalc_sim/build/picocalc-sim`, or wherever `PICOCALC_SIM` says, for the
-  tests that run in the simulator; `PICOCALC_SIM_ARGS` adds options to every run of it, such as
-  `--rp2350-rom A2` to test on the first RP2350s, or `--protection` to have memory protection
-  enforced in every test and not only in the two that check it, which takes longer
+  tests that run in the simulator, which start it with `--protection` so that memory protection
+  is enforced as on the board; `PICOCALC_SIM_ARGS` adds options to every run of it, such as
+  `--rp2350-rom A2` to test on the first RP2350s
 
 ```sh
 third_party/fetch.sh    # once: clones picolibc, sbase and the C compiler at fixed versions

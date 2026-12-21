@@ -42,8 +42,10 @@ class Simulator:
                 raise unittest.SkipTest(f"{what} not found at {path}")
         self._port = _free_port()
         # --flash none and --no-card keep the run away from the flash and card images that
-        # picocalc-sim saves under ~/.local/share for interactive use
-        command = [SIM, "--headless", "--console", "--flash", "none", "--uart0-tcp", f"127.0.0.1:{self._port}"]
+        # picocalc-sim saves under ~/.local/share for interactive use. --protection has it enforce
+        # memory protection as the board does, so that a program that strays fails here too.
+        command = [SIM, "--headless", "--console", "--protection", "--flash", "none",
+                   "--uart0-tcp", f"127.0.0.1:{self._port}"]
         command += ["--card", card] if card else ["--no-card"]
         self._dir = self._script = None
         self._shots = 0
