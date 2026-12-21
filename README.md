@@ -40,8 +40,10 @@ What exists so far:
 - Users: accounts with passwords, owners and modes that are enforced on every file and device,
   set-user-id programs, `login`, `su`, `passwd`, `adduser` and `id`.
 
-Not yet: a compiler on the device. What is written anywhere but the SD card is in memory, and
-is lost at power-off.
+- A C compiler on the device: `cc`, with the compiler, headers and libraries on the SD card,
+  and Pimix's own `ld` and `ar`.
+
+What is written anywhere but the SD card is in memory, and is lost at power-off.
 
 Everything above has been run in [picocalc-sim](#building). Of it, only the kernel core and
 the first trials of running programs have so far been run on a PicoCalc.
@@ -57,9 +59,10 @@ Needed on the build machine:
   tests that run in the simulator
 
 ```sh
-third_party/fetch.sh    # once: clones picolibc and sbase at fixed versions
+third_party/fetch.sh    # once: clones picolibc, sbase and the C compiler at fixed versions
 ./build.sh              # builds build/pimix.uf2 and the test firmware
-./build.sh test         # builds, then runs every test
+./build.sh card         # also builds the compiler, and makes build/card.img with it
+./build.sh test         # builds all of it, then runs every test
 ./build.sh clean
 ```
 
@@ -289,9 +292,10 @@ and a Linux partition second, and then, with the card's own device in place of `
 The PicoCalc's boot loader wants its own files in the FAT partition; neither way of making a
 card puts them there.
 
-For the simulator, `./build.sh card` makes `build/card.img` with both partitions, to be given
-to `picocalc-sim --card`; `tools/mkcard` makes one of another size or with a directory's files
-in it.
+`./build.sh card` makes `build/card.img` with both partitions and the C compiler in `usr`, to
+be given to `picocalc-sim --card` or written to a card of 128 MB or more; `tools/mkcard` makes
+one of another size or with a directory's files in it. For a card made another way, copy the
+files under `build/card` into its ext2 partition.
 
 ### Sending and receiving files over the serial port
 
@@ -577,6 +581,44 @@ That is far fewer rounds than a desktop system uses, because of how slow the pro
 someone who got hold of `/etc/shadow` (which takes root, or the SD card in a reader) could try
 guesses quickly. Use a long password where that matters.
 
+## Compiling on the PicoCalc
+
+With the card that `./build.sh card` makes, C programs are compiled on the PicoCalc itself:
+
+```sh
+cc -o hello hello.c        # compiles and links
+./hello
+cc -c one.c two.c          # one.o and two.o
+ar rcs libmine.a one.o two.o
+cc -O1 -o prog main.c -L. -lmine
+```
+
+`make` is sbase's. Its rules for `.c` files call `$(CC)`, which POSIX says is `c99`; Pimix has
+no `c99`, so a makefile says `CC = cc`.
+
+`cc` takes `-c`, `-E`, `-o`, `-I`, `-D`, `-U`, `-O`, `-g`, `-w`, `-L`, `-l`, `-Wl,OPTION`, `-v`
+(which shows the commands it runs) and the compiler's own `-f`, `-m` and `-W` options. It runs
+the compiler in `/usr/lib/tcc` on each source file and then `ld`, which links the objects with
+the C library. `ld --memory BYTES` (`cc -Wl,--memory,BYTES`) sets how much memory the program
+asks for beyond its data, for its heap and stack, as `chmem` does on the build machine.
+
+The compiler is a fork of TinyCC for the Cortex-M33 (matgla/tinycc), run in its mode for
+ordinary C; it has its own optimiser (`-O1`). It is far smaller and quicker than GCC, and its
+code is larger: sbase's `cat` comes to 17.7 KB from it and 14.5 KB from GCC. It is held to one
+commit of the fork, with Pimix's two small changes in `third_party/patches/tinycc.patch`.
+
+What differs from programs built with `tools/pimix-cc`:
+
+- A program compiled on the device keeps its constants, string constants among them, in its
+  own memory beside its data, where GCC's are in the program file and shared by everyone
+  running it. It works the same; it takes more memory.
+- Programs and object files from either compiler can be linked together, as the libraries
+  built by GCC are with everything compiled on the device.
+- `ld` and `ar` are Pimix's own, and also run on the build machine: `PIMIX_LD`, set to an `ld`
+  built there (`cc -std=c11 -D_XOPEN_SOURCE=700 -o ld user/bin/ld.c`), has `tools/pimix-cc`
+  link with it in place of the GNU linker. Everything in the image has been linked that way
+  and passed the tests.
+
 ## The editor
 
 `kilo FILE` edits a file. It is Salvatore Sanfilippo's kilo as PicoCalc Lua extended it, here
@@ -657,7 +699,7 @@ kept there after the last has ended, until its file changes or the memory is wan
 | `kernel` | the kernel: `core`, `fs`, `block`, `tty`, `drivers`, `net` |
 | `include/pimix` | what the kernel and programs share: system call numbers, structures |
 | `lib` | the C library for programs |
-| `user` | `init`, the shell, the editor, Pimix's own small programs (`bin`), how sbase's utilities are built, and the files the system starts with |
+| `user` | `init`, the shell, the editor, Pimix's own small programs (`bin`), how sbase's utilities and the compiler for the card are built (`sbase`, `cc`), and the files the system starts with |
 | `tools` | tools for the build machine: `pimix-cc`, `mkbootfs`, `mkcard`, `chmem` |
 | `tests` | tests for the build machine (`host`, `tools`, `sh`), the simulator (`sim`) and the firmware they run |
 | `trials` | experiments that settled design questions in PLAN.md |
@@ -669,6 +711,15 @@ MIT; see [LICENSE](LICENSE). What comes from elsewhere keeps its own licence:
 
 - sbase, which is fetched and not kept here: MIT/X Consortium.
 - picolibc, likewise fetched: BSD.
+- The C compiler on the card (matgla/tinycc, fetched): LGPL 2.1. Its library of helper
+  functions (`libtcc1.a`) is linked into every program compiled on the device. Of its files,
+  `libtcc1.c` allows that without conditions; the others carry no notice of their own and so
+  come under the fork's LGPL 2.1, which asks that a program given to others with them in it
+  can be linked again by whoever has it, for example by giving its object files too.
+- `libgcc.a` on the card, which is GCC's and is copied from the build machine's
+  arm-none-eabi-gcc: GPL 3 with the GCC Runtime Library Exception, under which programs linked
+  with it are not bound by the GPL. The file itself is, and a card given to others should come
+  with a way to get GCC's source (the Arm GNU Toolchain's sources, from Arm).
 - lwIP, which is built into the kernel from the copy in the Pico SDK: BSD 3-clause.
 - The radio's driver (cyw43-driver) and the radio's firmware, likewise from the Pico SDK and
   built into the kernel: under `LICENSE.RP` in the SDK's `lib/cyw43-driver`, which allows use
