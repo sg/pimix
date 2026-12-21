@@ -36,13 +36,16 @@ void pmem_init(uintptr_t base, size_t size)
     memset(run_length, 0, sizeof run_length);
 }
 
-void *pmem_alloc(size_t size)
-{
-    size_t need = (size + PMEM_PAGE_SIZE - 1) / PMEM_PAGE_SIZE;
-    void *result = NULL;
+static int (*shortage)(void);
 
-    if (need == 0 || need > page_count)
-        return NULL;
+void pmem_on_shortage(int (*give_up)(void))
+{
+    shortage = give_up;
+}
+
+static void *take(size_t need)
+{
+    void *result = NULL;
 
     preempt_disable();
     size_t run = 0;
@@ -59,6 +62,20 @@ void *pmem_alloc(size_t size)
         }
     }
     preempt_enable();
+    return result;
+}
+
+void *pmem_alloc(size_t size)
+{
+    size_t need = (size + PMEM_PAGE_SIZE - 1) / PMEM_PAGE_SIZE;
+    void *result;
+
+    if (need == 0 || need > page_count)
+        return NULL;
+    // what is kept only to save time later is given up, a piece at a time, before the
+    // caller is told there is no room
+    while (!(result = take(need)) && shortage && shortage())
+        ;
     return result;
 }
 

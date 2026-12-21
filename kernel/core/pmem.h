@@ -13,6 +13,9 @@ void pmem_init(uintptr_t base, size_t size);
 
 // Returns page-aligned contiguous memory, not cleared, or NULL.
 void *pmem_alloc(size_t size);
+// Sets what is called when an allocation finds no room: it frees something that can be done
+// without and returns 1, or returns 0 when it has nothing more, and the allocation tries again.
+void pmem_on_shortage(int (*give_up)(void));
 void pmem_free(void *p);
 
 size_t pmem_free_pages(void);

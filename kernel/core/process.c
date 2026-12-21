@@ -11,6 +11,7 @@
 #include "core/kmem.h"
 #include "core/kprintf.h"
 #include "core/pmem.h"
+#include "core/program.h"
 #include "core/signal.h"
 #include "core/uaccess.h"
 #include "tty/tty.h"
@@ -29,7 +30,7 @@ struct image {
     uint8_t *block;
     size_t block_size;
     void *text_copy;
-    void *file_copy;
+    struct program *program;
     uint32_t brk;
     // where the exception frame that starts the program is
     uint32_t sp;
@@ -255,7 +256,7 @@ static void image_free(struct image *im)
 {
     pmem_free(im->block);
     pmem_free(im->text_copy);
-    pmem_free(im->file_copy);
+    program_put(im->program);
 }
 
 static int image_build(const uint8_t *file, size_t size, const char *const argv[], const char *const envp[],
@@ -325,7 +326,7 @@ static void image_install(struct process *p, struct task *t, const struct image 
     p->block = im->block;
     p->block_size = im->block_size;
     p->text_copy = im->text_copy;
-    p->file_copy = im->file_copy;
+    p->program = im->program;
     p->brk_min = p->brk = im->brk;
 
     memset(&t->uregs, 0, sizeof t->uregs);
@@ -357,11 +358,11 @@ static void memory_release(struct process *p)
     } else {
         pmem_free(p->block);
         pmem_free(p->text_copy);
-        pmem_free(p->file_copy);
+        program_put(p->program);
     }
     p->block = NULL;
     p->text_copy = NULL;
-    p->file_copy = NULL;
+    p->program = NULL;
 }
 
 // A copy in kernel memory of the actions spawn() was given, with the paths they refer to
@@ -527,20 +528,18 @@ static int image_load(const char *path, const char *const argv[], const char *co
         return err;
     }
 
-    // a file whose bytes are in flash is used where it lies; any other is read into PSRAM
+    // a file whose bytes are in flash is used where it lies; any other is read into PSRAM,
+    // once for all the processes that run it
     const uint8_t *file = v->ops->map ? v->ops->map(v, &size) : NULL;
-    void *copy = NULL;
+    struct program *program = NULL;
     if (!file) {
-        size = (size_t)v->size;
-        copy = pmem_alloc(size ? size : 1);
-        long got = copy ? vfs_read_whole(v, copy, size) : -ENOMEM;
-
-        if (got != (long)size) {
-            pmem_free(copy);
+        err = program_get(v, &program);
+        if (err) {
             vnode_put(v);
-            return got < 0 ? (int)got : -EIO;
+            return err;
         }
-        file = copy;
+        file = program->bytes;
+        size = program->size;
     }
     vnode_put(v);
 
@@ -551,7 +550,7 @@ static int image_load(const char *path, const char *const argv[], const char *co
 
         memcpy(line, file + 2, n);
         line[n] = 0;
-        pmem_free(copy);
+        program_discard(program);
         if (depth || !strchr(line, '\n'))
             return -ENOEXEC;
         *strchr(line, '\n') = 0;
@@ -589,9 +588,9 @@ static int image_load(const char *path, const char *const argv[], const char *co
     err = image_build(file, size, argv, envp, im);
     // the copy of the file is needed from here on only if the program's text runs inside it
     if (err || im->text_copy)
-        pmem_free(copy);
+        program_put(program);
     else
-        im->file_copy = copy;
+        im->program = program;
     return err;
 }
 

@@ -35,6 +35,8 @@ struct fault_note {
     uint8_t has_address;
 };
 
+struct program;
+
 struct process {
     struct list all;
     struct list children;
@@ -52,7 +54,7 @@ struct process {
     // the text in PSRAM, for a file that could not be run from where it lay
     void *text_copy;
     // the whole executable file in PSRAM, for one whose bytes are not in flash
-    void *file_copy;
+    struct program *program;
     // for a process made by vfork() that has not yet run a program of its own: the parent,
     // whose memory it is running in and who sleeps until it has stopped doing so
     struct process *lender;

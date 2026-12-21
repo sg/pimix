@@ -25,6 +25,12 @@ static struct vnode *root_vnode;
 static struct mount *root_mount;
 static struct list mounts = { &mounts, &mounts };
 static uint32_t next_dev = 1;
+static const struct vfs_watcher *watcher;
+
+void vfs_watch(const struct vfs_watcher *w)
+{
+    watcher = w;
+}
 // counts the mounts made and unmounted, for a loop over them that sleeps on the way
 static uint32_t mounts_changed;
 static const struct fs_type *fs_types[FS_TYPES_MAX];
@@ -544,8 +550,13 @@ int vfs_umount(const char *target)
     if (m->bound) {
         vnode_put(m->root);
         kfree(m);
-    } else if (m->ops && m->ops->unmount) {
-        m->ops->unmount(m);
+    } else {
+        uint32_t number = m->dev;
+
+        if (m->ops && m->ops->unmount)
+            m->ops->unmount(m);
+        if (watcher && watcher->unmounted)
+            watcher->unmounted(number);
     }
     if (dev) {
         err = bcache_sync(dev);
@@ -771,6 +782,12 @@ static long vnode_file_read(struct file *f, void *buf, size_t n)
     return got;
 }
 
+static void changing(struct vnode *v)
+{
+    if (watcher && watcher->changing && S_ISREG(v->mode))
+        watcher->changing(v);
+}
+
 static long vnode_file_write(struct file *f, const void *buf, size_t n)
 {
     struct vnode *v = f->vnode;
@@ -782,6 +799,7 @@ static long vnode_file_write(struct file *f, const void *buf, size_t n)
         return -EROFS;
     if (f->flags & PIMIX_O_APPEND)
         f->offset = v->size;
+    changing(v);
 
     long put = v->ops->write(v, buf, n, f->offset);
     if (put > 0)
@@ -860,8 +878,10 @@ int vfs_openat(int dirfd, const char *path, uint32_t flags, uint32_t mode)
         err = -ENOTDIR;
     else if (S_ISREG(v->mode) && access != PIMIX_O_RDONLY && read_only(v))
         err = -EROFS;
-    else if ((flags & PIMIX_O_TRUNC) && S_ISREG(v->mode) && access != PIMIX_O_RDONLY && !created)
+    else if ((flags & PIMIX_O_TRUNC) && S_ISREG(v->mode) && access != PIMIX_O_RDONLY && !created) {
+        changing(v);
         err = v->ops->truncate ? v->ops->truncate(v, 0) : -EROFS;
+    }
     if (err) {
         vnode_put(v);
         return err;
@@ -960,7 +980,10 @@ long vfs_pwrite(int fd, const void *buf, size_t n, uint64_t offset)
         f->offset = saved;
         return put;
     }
-    return v && v->ops->write ? v->ops->write(v, buf, n, offset) : -ESPIPE;
+    if (!v || !v->ops->write)
+        return -ESPIPE;
+    changing(v);
+    return v->ops->write(v, buf, n, offset);
 }
 
 int vfs_lseek(int fd, int64_t *offset, int whence)
@@ -1542,7 +1565,10 @@ static int truncate_vnode(struct vnode *v, uint64_t size)
         return -EISDIR;
     if (!S_ISREG(v->mode))
         return -EINVAL;
-    return v->ops->truncate && !read_only(v) ? v->ops->truncate(v, size) : -EROFS;
+    if (!v->ops->truncate || read_only(v))
+        return -EROFS;
+    changing(v);
+    return v->ops->truncate(v, size);
 }
 
 int vfs_truncate(const char *path, uint64_t size)

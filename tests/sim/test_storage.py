@@ -155,6 +155,32 @@ class Ext2Test(CardCase):
         with open(os.path.join(STAGE, "bin", "sh"), "rb") as shell:
             self.assertEqual(ext2_file(self.image, self.second, "/sh2"), shell.read())
 
+    def test_programs_on_the_card(self):
+        self.start(self.image)
+        size = os.path.getsize(os.path.join(STAGE, "bin", "sleep"))
+        listing = lambda: self.command("tail -n +2 /proc/programs | cut -d ' ' -f 3-")
+        self.assertEqual(self.command("cp /bin/sleep /mnt/sd/nap; cp /bin/true /mnt/sd/answer; tail -n +2 /proc/programs"), "")
+        before = int(self.command("df / | tail -n 1").split()[2])
+
+        # the file is in memory once for both, and each has only its own data besides
+        self.assertRegex(self.command("/mnt/sd/nap 1000 & /mnt/sd/nap 1000 &"), r"^\[1\] \d+\n\[2\] \d+\n$")
+        self.assertEqual(listing(), f"{size} 2\n")
+        used = int(self.command("df / | tail -n 1").split()[2]) - before
+        pages = -(-size // 4096) * 4
+        self.assertGreaterEqual(used, pages)
+        self.assertLess(used, 2 * pages + 150)
+
+        # kept after its last run, until the file is written
+        self.assertEqual(self.command("/mnt/sd/answer; echo $?"), "0\n")
+        self.assertEqual(listing(), f"{size} 2\n{os.path.getsize(os.path.join(STAGE, 'bin', 'true'))} 0\n")
+        self.assertEqual(self.command("cp /bin/false /mnt/sd/answer; tail -n +2 /proc/programs | wc -l"), "1\n")
+        self.assertEqual(self.command("/mnt/sd/answer; echo $?"), "1\n")
+
+        # what is running goes on running when its file is removed, and is gone when it ends
+        self.assertEqual(self.command("rm /mnt/sd/nap; kill %1; wait %1; echo $?"), "143\n")
+        self.assertEqual(listing(), f"{size} 1\n{os.path.getsize(os.path.join(STAGE, 'bin', 'false'))} 0\n")
+        self.assertEqual(self.command("kill %2; wait %2; umount /home; umount /mnt/sd; tail -n +2 /proc/programs"), "")
+
     def test_a_card_from_mkcard(self):
         if not any(shutil.which("mkfs.fat", path=path) for path in (None, "/usr/sbin:/sbin")):
             self.skipTest("mkfs.fat is not installed")

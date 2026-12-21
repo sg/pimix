@@ -241,6 +241,15 @@ void fs_context_copy(struct fs_context *to, const struct fs_context *from);
 void fs_context_exec(struct fs_context *c);
 void fs_context_release(struct fs_context *c);
 
+// For what keeps copies of files' contents of its own.
+struct vfs_watcher {
+    // called just before the contents of a regular file change
+    void (*changing)(struct vnode *v);
+    // called when a file system has been unmounted, with the number its files had as st_dev
+    void (*unmounted)(uint32_t dev);
+};
+void vfs_watch(const struct vfs_watcher *w);
+
 // Fills a buffer of size bytes with the whole of a file, for the program loader.
 long vfs_read_whole(struct vnode *v, void *buf, size_t size);
 

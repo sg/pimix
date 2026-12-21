@@ -6,6 +6,7 @@
 #include "core/mpu.h"
 #include "core/pmem.h"
 #include "core/process.h"
+#include "core/program.h"
 #include "core/signal.h"
 #include "core/sched.h"
 #include "block/bcache.h"
@@ -51,6 +52,8 @@ static void boot(void *arg)
         err = dev_init();
     if (!err)
         err = proc_init();
+    if (!err)
+        program_init();
     if (!err)
         err = vfs_register_fs(&tmpfs_type);
     if (!err)
