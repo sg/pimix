@@ -46,6 +46,7 @@
 
 #define R1_IDLE    0x01
 #define R1_ILLEGAL 0x04
+#define R1_CRC     0x08
 #define NO_ANSWER  0xff
 
 #define TOKEN_BLOCK      0xfe
@@ -72,10 +73,15 @@ static int dma_tx, dma_rx;
 // what DMA sends while it only receives, and where what it receives goes while it only
 // sends; both in SRAM, where reading and writing them does not wait on the flash
 static uint8_t ones = 0xff, sink;
+// Blocks are received here rather than straight into PSRAM, where a write can wait on the flash
+// long enough for the SPI's eight-byte receive FIFO to overflow.
+static uint8_t bounce[SECTOR_SIZE];
 // a card of more than 2 GB numbers its blocks; a smaller one of the first kind counts bytes
 static uint8_t block_addressed;
 static uint8_t crc_on;
 static uint8_t attached;
+
+static uint32_t start_card(const char **why, const char **kind);
 
 static uint8_t exchange(uint8_t out)
 {
@@ -101,6 +107,7 @@ static void dma_interrupt(void *arg)
 // `in` or nowhere.
 static int exchange_block(const uint8_t *out, uint8_t *in, size_t n)
 {
+    spi_hw_t *hw = spi_get_hw(spi0);
     dma_channel_config c = dma_channel_get_default_config((uint)dma_tx);
     int result = 0;
 
@@ -115,13 +122,17 @@ static int exchange_block(const uint8_t *out, uint8_t *in, size_t n)
     channel_config_set_dreq(&c, spi_get_dreq(spi0, false));
     channel_config_set_read_increment(&c, false);
     channel_config_set_write_increment(&c, in != NULL);
+    // the receive FIFO fills while this channel waits, and the transmit FIFO only empties
+    channel_config_set_high_priority(&c, true);
     dma_channel_configure((uint)dma_rx, &c, in ? in : &sink, &spi_get_hw(spi0)->dr, n, false);
 
+    hw->icr = SPI_SSPICR_RORIC_BITS;
     dma_busy = 1;
     dma_start_channel_mask(1u << dma_tx | 1u << dma_rx);
     uint32_t state = irq_save();
+    // a block takes 0.2 ms at 25 MHz, so this is long only for a byte lost to an overflow
     while (dma_busy && !result) {
-        if (waitq_sleep(&dma_wait, HZ) == -ETIMEDOUT && dma_busy)
+        if (waitq_sleep(&dma_wait, HZ / 10) == -ETIMEDOUT && dma_busy)
             result = -EIO;
     }
     irq_restore(state);
@@ -129,6 +140,15 @@ static int exchange_block(const uint8_t *out, uint8_t *in, size_t n)
         dma_channel_abort((uint)dma_tx);
         dma_channel_abort((uint)dma_rx);
         dma_busy = 0;
+        while (hw->sr & SPI_SSPSR_BSY_BITS)
+            ;
+        // left in the FIFO, these would be taken as the card's answer to what is sent next
+        while (hw->sr & SPI_SSPSR_RNE_BITS)
+            (void)hw->dr;
+    }
+    if (hw->ris & SPI_SSPRIS_RORRIS_BITS) {
+        hw->icr = SPI_SSPICR_RORIC_BITS;
+        result = -EOVERFLOW;
     }
     return result;
 }
@@ -243,22 +263,27 @@ static uint8_t app_command(uint8_t index, uint32_t arg)
 // Takes n bytes of data, and the CRC after them, that the card sends after a token.
 static int receive(uint8_t *buf, size_t n)
 {
+    uint8_t *in = n < 64 ? buf : bounce;
     uint16_t crc;
     int err;
 
     if (wait_while(0xff, READ_TIMEOUT_MS) != TOKEN_BLOCK)
         return -EIO;
-    if (n < 64) {
+    if (in == buf) {
         for (size_t i = 0; i < n; i++)
             buf[i] = exchange(0xff);
     } else {
-        err = exchange_block(NULL, buf, n);
+        err = exchange_block(NULL, bounce, n);
         if (err)
             return err;
     }
     crc = (uint16_t)(exchange(0xff) << 8);
     crc |= exchange(0xff);
-    return crc_on && crc != crc16(buf, n) ? -EILSEQ : 0;
+    if (crc_on && crc != crc16(in, n))
+        return -EILSEQ;
+    if (in != buf)
+        memcpy(buf, bounce, n);
+    return 0;
 }
 
 static int read_sectors(uint32_t sector, uint32_t count, uint8_t *buf)
@@ -268,8 +293,11 @@ static int read_sectors(uint32_t sector, uint32_t count, uint8_t *buf)
 
     for (uint32_t i = 0; !err && i < count; i++)
         err = receive(buf + i * SECTOR_SIZE, SECTOR_SIZE);
-    if (count > 1 && !answer) {
-        command(CMD_STOP, 0);
+    if (count > 1) {
+        // sent even after a garbled answer, as the card may be sending anyway, and again while
+        // it says the stop arrived garbled, since a card left sending misreads every command
+        for (int tries = 0; tries < ATTEMPTS && (command(CMD_STOP, 0) & (0x80 | R1_CRC)); tries++)
+            ;
         if (!wait_ready(READ_TIMEOUT_MS) && !err)
             err = -EIO;
     }
@@ -286,10 +314,8 @@ static int write_sectors(uint32_t sector, uint32_t count, const uint8_t *buf)
     if (count > 1)
         app_command(ACMD_SET_PRE_ERASE, count);
     answer = command(count > 1 ? CMD_WRITE_MANY : CMD_WRITE_ONE, block_addressed ? sector : sector * SECTOR_SIZE);
-    if (answer) {
-        deselect();
-        return -EIO;
-    }
+    if (answer)
+        err = -EIO;
     for (uint32_t i = 0; !err && i < count; i++) {
         const uint8_t *block = buf + i * SECTOR_SIZE;
         uint16_t crc = crc_on ? crc16(block, SECTOR_SIZE) : 0xffff;
@@ -307,14 +333,13 @@ static int write_sectors(uint32_t sector, uint32_t count, const uint8_t *buf)
         else if (!wait_ready(WRITE_TIMEOUT_MS))
             err = -EIO;
     }
+    // sent even after a garbled answer or a refused block, as the card may be waiting for data
     if (count > 1) {
-        if (err) {
-            command(CMD_STOP, 0);
-        } else {
+        if (wait_ready(WRITE_TIMEOUT_MS)) {
             exchange(TOKEN_MANY_STOP);
             exchange(0xff);
         }
-        if (!wait_ready(WRITE_TIMEOUT_MS) && !err)
+        if (!wait_ready(WRITE_TIMEOUT_MS))
             err = -EIO;
     }
     // a block the card took can still have failed to be written, which only its status tells
@@ -324,18 +349,36 @@ static int write_sectors(uint32_t sector, uint32_t count, const uint8_t *buf)
     return err;
 }
 
+// Starts the card afresh before another attempt, since one left mid-transfer by an error can
+// misread what comes next; a card of another size has been swapped and is not written to.
+static int restart(void)
+{
+    const char *why, *kind;
+    int same = start_card(&why, &kind) == card.sectors;
+
+    deselect();
+    return same;
+}
+
+static const char *why_failed(int err)
+{
+    return err == -EILSEQ ? "bad CRC" : err == -EOVERFLOW ? "SPI receive overflow" : "error";
+}
+
 static int sd_read(struct blockdev *dev, uint32_t sector, uint32_t count, void *buf)
 {
     int err = -ENXIO;
 
     (void)dev;
     mutex_lock(&lock);
-    for (int tries = 0; attached && err && tries < ATTEMPTS; tries++)
+    for (int tries = 0; attached && err && tries < ATTEMPTS; tries++) {
+        if (tries && !restart())
+            break;
         err = read_sectors(sector, count, buf);
+    }
     mutex_unlock(&lock);
     if (err && err != -ENXIO) {
-        kprintf("sd0: %s reading %u sectors from %u\n", err == -EILSEQ ? "bad CRC" : "error", (unsigned)count,
-                (unsigned)sector);
+        kprintf("sd0: %s reading %u sectors from %u\n", why_failed(err), (unsigned)count, (unsigned)sector);
         err = -EIO;
     }
     return err;
@@ -347,11 +390,14 @@ static int sd_write(struct blockdev *dev, uint32_t sector, uint32_t count, const
 
     (void)dev;
     mutex_lock(&lock);
-    for (int tries = 0; attached && err && tries < ATTEMPTS; tries++)
+    for (int tries = 0; attached && err && tries < ATTEMPTS; tries++) {
+        if (tries && !restart())
+            break;
         err = write_sectors(sector, count, buf);
+    }
     mutex_unlock(&lock);
     if (err && err != -ENXIO) {
-        kprintf("sd0: error writing %u sectors from %u\n", (unsigned)count, (unsigned)sector);
+        kprintf("sd0: %s writing %u sectors from %u\n", why_failed(err), (unsigned)count, (unsigned)sector);
         err = -EIO;
     }
     return err;
