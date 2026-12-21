@@ -27,10 +27,10 @@ int kbc_init(void);
 // what happened and to which key, for the others the second is the register's value.
 int kbc_read(uint8_t reg, uint8_t reply[2]);
 int kbc_write(uint8_t reg, uint8_t value);
-// The controller's firmware version, as 0x16 for 1.6.
+// The controller's firmware version, as 0x16 for 1.6; 0 for clockworkpi's 1.4 and older.
 unsigned kbc_version(void);
-// Has the controller cut the power a second later, or six on firmware 1.6, which makes any
-// shorter delay six; that gives the caller time to say so. -ENOTSUP if its firmware is too old.
+// Has the controller cut the power a second later, or six on clockworkpi's firmware, which makes
+// any shorter delay six; that gives the caller time to say so. -ENOTSUP if its firmware is too old.
 int kbc_power_off(void);
 
 // Starts the task that takes keys from the controller and types them at the console.

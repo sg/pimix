@@ -351,9 +351,41 @@ class ControllerTest(ConsoleTest):
         self.assertEqual(brightest(), full)
 
 
+class JcsControllerTest(ConsoleTest):
+    """jcs's rewrite of the controller's firmware, which takes the lights in steps and is told to
+    switch the power off in a way of its own."""
+
+    ARGS = ("--kbd-firmware", "jcs")
+
+    def test_lights_and_power_off(self):
+        self.assertIn("keyboard controller: jcs's firmware 0.9\n", self.sim.output)
+        # a level goes to the nearest of ten steps for the screen and four for the keyboard, and
+        # reads back as that step's level
+        self.assertEqual(self.command("echo 80 > /dev/backlight; cat /dev/backlight"), "85\n")
+        self.assertEqual(self.command("echo 100 > /dev/kbdlight; cat /dev/kbdlight"), "85\n")
+        self.sim.send("poweroff -f\r")
+        self.sim.expect(r"Power off\.\n")
+        deadline = time.monotonic() + 10
+        while "powered off by the southbridge" not in self.sim.log:
+            self.assertLess(time.monotonic(), deadline, self.sim.log)
+            time.sleep(0.05)
+
+
+class OldControllerTest(ConsoleTest):
+    """clockworkpi's firmware 1.2, which gives no version and cannot switch the power off."""
+
+    ARGS = ("--kbd-firmware", "1.2")
+
+    def test_version_and_power_off(self):
+        self.assertIn("keyboard controller: firmware 1.4 or older\n", self.sim.output)
+        self.sim.send("poweroff -f\r")
+        self.sim.expect(r"The system has stopped\.\n")
+
+
 # the tests of the screen run once, in the class they are written in
 for name in [n for n in dir(ConsoleTest) if n.startswith("test_")]:
-    setattr(ControllerTest, name, None)
+    for test in (ControllerTest, JcsControllerTest, OldControllerTest):
+        setattr(test, name, None)
 
 
 if __name__ == "__main__":
