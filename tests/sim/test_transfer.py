@@ -166,7 +166,9 @@ class TransferTest(unittest.TestCase):
         # large blocks for as long as the file fills them, and small ones for the rest
         data, kinds = self.receive_file("sx -k /bin/echo")
         self.sim.expect("(?m)" + rf"sx: /bin/echo: {len(program)} bytes\n" + PROMPT)
-        self.assertEqual((data, kinds), (padded, STX * (len(program) // 1024) + SOH * (len(padded) % 1024 // 128)))
+        # the small blocks are counted from what is left of the file itself, which padding can
+        # bring up to a whole large block
+        self.assertEqual((data, kinds), (padded, STX * (len(program) // 1024) + SOH * ((len(program) % 1024 + 127) // 128)))
 
         # a block the receiver did not get whole is sent again
         self.assertEqual(self.command("printf 'a short file\\n' > /tmp/s"), "")
