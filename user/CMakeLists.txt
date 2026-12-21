@@ -20,7 +20,8 @@ add_custom_command(OUTPUT ${KILO_SIZED}
 file(GLOB BIN_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/bin/*.c)
 set(BIN_FILES)
 foreach(source ${BIN_SOURCES})
-    get_filename_component(name ${source} NAME_WE)
+    # a program's name may have a dot of its own, as mkfs.ext2 has
+    get_filename_component(name ${source} NAME_WLE)
     pimix_program(file ${name} ${source})
     list(APPEND BIN_FILES ${file})
 endforeach()
