@@ -24,7 +24,8 @@ printf 'an added file\n' > "$work/added"
 "$repo/tools/mkbootfs" -o "$work/boot.img" --mtime 1234567890 --add bin/added="$work/added" \
     --dir tmp=1777 --dir var/empty "$work/root"
 
-# each test is listed with the kernel sources it needs; one with @ is a source of the tests'
+# each test is listed with the kernel sources it needs; one with @ is a source of the tests'.
+# Each is given the boot archive and a directory to keep files of its own in.
 while read -r name sources; do
     paths=""
     for source in $sources; do
@@ -34,13 +35,14 @@ while read -r name sources; do
         esac
     done
     ${CC:-cc} $flags -o "$work/$name" "$here/$name.c" "$here/stubs.c" $paths
-    "$work/$name" "$work/boot.img" || status=1
+    "$work/$name" "$work/boot.img" "$work" || status=1
 done <<LIST
 test_heap core/heap.c
 test_pmem core/pmem.c
 test_timer core/timer.c
 test_vfs @fs_stubs.c core/pmem.c fs/vfs.c fs/tmpfs.c fs/dev.c fs/pipe.c fs/bootfs.c block/block.c block/bcache.c
 test_block @fs_stubs.c core/pmem.c fs/vfs.c fs/tmpfs.c fs/dev.c fs/pipe.c block/block.c block/bcache.c
+test_ext2 @fs_stubs.c core/pmem.c fs/vfs.c fs/tmpfs.c fs/dev.c fs/pipe.c block/block.c block/bcache.c fs/ext2.c
 test_tty tty/tty.c
 LIST
 exit $status

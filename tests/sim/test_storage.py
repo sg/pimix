@@ -1,4 +1,4 @@
-"""The SD card: the card and its partitions as devices."""
+"""The SD card: the card and its partitions as devices, and the file systems on it."""
 
 import os
 import re
@@ -7,7 +7,7 @@ import tempfile
 import time
 import unittest
 
-from cards import SECTOR, partitioned
+from cards import SECTOR, check_ext2, ext2, ext2_file, ext2_state, partitioned
 from simulator import REPO, UF2, Simulator
 
 # to be searched for with (?m)
@@ -15,7 +15,7 @@ PROMPT = r"^/\S* # $"
 STAGE = os.path.join(REPO, "build", "user", "stage")
 
 
-class CardTest(unittest.TestCase):
+class CardCase(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="pimix-card-")
         self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
@@ -33,6 +33,8 @@ class CardTest(unittest.TestCase):
         match = self.sim.expect("(?m)" + re.escape(text) + r"\n((?s:.*?))" + PROMPT, timeout=timeout)
         return match.group(1)
 
+
+class CardTest(CardCase):
     def test_card_and_partitions(self):
         boot = self.start(self.image)
         self.assertIn("sd0: SDHC card, 64 MB\nsd0p1: 40 MB, FAT32\nsd0p2: 23 MB, Linux\n", boot)
@@ -103,6 +105,83 @@ class CardTest(unittest.TestCase):
             with open(image, "rb") as f:
                 f.seek(start * SECTOR)
                 self.assertEqual(f.read(len(text)), text)
+
+
+class Ext2Test(CardCase):
+    """The card's second partition with an ext2 file system that mke2fs made."""
+
+    def setUp(self):
+        super().setUp()
+        tree = os.path.join(self.dir, "tree")
+        os.makedirs(os.path.join(tree, "home", "guest"))
+        os.makedirs(os.path.join(tree, "docs"))
+        with open(os.path.join(tree, "docs", "note.txt"), "w") as note:
+            note.write("kept on the card\n")
+        shutil.copy(os.path.join(STAGE, "bin", "echo"), os.path.join(tree, "echo2"))
+        ext2(self.image, self.second, tree)
+
+    def check_card(self):
+        status, said = check_ext2(self.image, self.second)
+        self.assertEqual(status, 0, said)
+
+    def test_files_on_the_card(self):
+        boot = self.start(self.image)
+        self.assertNotIn("not unmounted cleanly", boot)
+        # /etc/fstab has the partition mounted, and its home directory put at /home
+        self.assertEqual(self.command("mount | tail -n 2"),
+                         "/dev/sd0p2 on /mnt/sd type ext2 (rw)\n/mnt/sd/home on /home type ext2 (bind)\n")
+        self.assertEqual(self.command("cat /mnt/sd/docs/note.txt; ls /home"), "kept on the card\nguest\n")
+        self.assertRegex(self.command("df /mnt/sd/docs"), r"\n/dev/sd0p2 +\d+ +\d+ +\d+ +\d+% /mnt/sd\n$")
+        # a file is said to be where it was reached, which here is the same file system
+        self.assertRegex(self.command("df /home/guest"), r"\n/mnt/sd/home +\d+ +\d+ +\d+ +\d+% /home\n$")
+        self.assertEqual(self.command("/mnt/sd/echo2 run from the card"), "run from the card\n")
+
+        self.assertEqual(self.command("cp /bin/sh /mnt/sd/sh2; cmp /bin/sh /mnt/sd/sh2; echo $?"), "0\n")
+        self.assertEqual(self.command("mkdir -p /home/guest/a/b; echo deep > /home/guest/a/b/f; cd /home/guest; ln -s a/b/f l; "
+                                      "mv a/b b2; cat b2/f; cat l; ls; pwd; cd"),
+                         "deep\ncat: open l: No such file or directory\na\nb2\nl\n/home/guest\n")
+        self.assertEqual(self.command("rm /mnt/sd/docs/note.txt; rmdir /mnt/sd/docs; ls /mnt/sd"),
+                         "echo2\nhome\nlost+found\nsh2\n")
+        # in use as long as a directory of it is mounted somewhere else
+        self.assertEqual(self.command("umount /mnt/sd"), "umount: /mnt/sd: Device or resource busy\n")
+        self.assertEqual(self.command("umount /home; umount /dev/sd0p2; ls /mnt/sd /home"), "/home:\n\n/mnt/sd:\n")
+        self.assertEqual(self.command("mount -r /dev/sd0p2 /mnt/sd; cat /mnt/sd/home/guest/b2/f; touch /mnt/sd/x"),
+                         "deep\ntouch: open /mnt/sd/x: Read-only file system\n")
+        self.assertEqual(self.command("umount /mnt/sd"), "")
+        self.sim.close()
+        self.check_card()
+        self.assertEqual(ext2_state(self.image, self.second), "clean")
+        with open(os.path.join(STAGE, "bin", "sh"), "rb") as shell:
+            self.assertEqual(ext2_file(self.image, self.second, "/sh2"), shell.read())
+
+    def test_stopping_the_machine_leaves_the_card_clean(self):
+        self.start(self.image)
+        self.assertEqual(self.command("echo saved > /mnt/sd/file"), "")
+        self.sim.send("reboot\r")
+        self.sim.expect(r"The system is going down\.\n+Restarting\.\n")
+        boot = self.sim.expect(r"(?ms)Pimix \S+\n(.*?)" + PROMPT, timeout=20).group(1)
+        self.assertNotIn("not unmounted cleanly", boot)
+        self.assertEqual(self.command("cat /mnt/sd/file"), "saved\n")
+        self.sim.send("halt\r")
+        self.sim.expect(r"The system is going down\.\n+The system has stopped\.\n")
+        self.sim.close()
+        self.check_card()
+        self.assertEqual(ext2_state(self.image, self.second), "clean")
+
+    def test_a_power_cut(self):
+        self.start(self.image)
+        self.assertEqual(self.command("echo saved > /mnt/sd/file; sync"), "")
+        self.sim.close()
+        # what sync had put on the card is whole, though the card was never unmounted
+        self.check_card()
+        self.assertEqual(ext2_state(self.image, self.second), "not clean")
+        boot = self.start(self.image)
+        self.assertIn("sd0p2: was not unmounted cleanly; check it with fsck.ext2\n", boot)
+        self.assertEqual(self.command("cat /mnt/sd/file"), "saved\n")
+        # and it stays marked as needing a check until it has had one
+        self.assertEqual(self.command("umount /home; umount /mnt/sd"), "")
+        self.sim.close()
+        self.assertEqual(ext2_state(self.image, self.second), "not clean")
 
 
 if __name__ == "__main__":

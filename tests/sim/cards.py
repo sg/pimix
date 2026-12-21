@@ -1,6 +1,8 @@
 """Makes the SD card images that picocalc-sim is given for a test."""
 
 import struct
+import subprocess
+import tempfile
 
 SECTOR = 512
 # where partitioning tools put the first partition: 1 MB in
@@ -23,3 +25,44 @@ def partitioned(path, megabytes=64, first_megabytes=40):
         image.write(table)
         image.truncate(sectors * SECTOR)
     return first, second
+
+
+def ext2(path, partition, tree=None, options=()):
+    """Makes an ext2 file system in a partition of an image, as (first sector, sectors), with
+    the files of the directory tree in it if one is given."""
+    start, count = partition
+    command = ["/usr/sbin/mke2fs", "-q", "-F", "-t", "ext2", "-E", f"offset={start * SECTOR}", *options]
+    if tree:
+        command += ["-d", tree]
+    subprocess.run(command + [path, f"{count // 2}k"], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def _on_partition(path, partition, command):
+    """Runs a command with a copy of one partition of an image as its last argument."""
+    start, count = partition
+    with tempfile.NamedTemporaryFile() as part:
+        with open(path, "rb") as image:
+            image.seek(start * SECTOR)
+            part.write(image.read(count * SECTOR))
+        part.flush()
+        return subprocess.run(command + [part.name], capture_output=True)
+
+
+def check_ext2(path, partition):
+    """Has e2fsck look at a partition of an image; returns its exit status and what it said."""
+    done = _on_partition(path, partition, ["/usr/sbin/e2fsck", "-f", "-n"])
+    return done.returncode, (done.stdout + done.stderr).decode(errors="replace")
+
+
+def ext2_state(path, partition):
+    """What the file system in a partition says of itself: "clean", "not clean" and so on."""
+    done = _on_partition(path, partition, ["/usr/sbin/dumpe2fs", "-h"])
+    for line in done.stdout.decode(errors="replace").splitlines():
+        if line.startswith("Filesystem state:"):
+            return line.split(":", 1)[1].strip()
+    return None
+
+
+def ext2_file(path, partition, name):
+    """The contents of a file in the file system in a partition, as debugfs reads them."""
+    return _on_partition(path, partition, ["/usr/sbin/debugfs", "-R", f"cat {name}"]).stdout
