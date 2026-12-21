@@ -353,8 +353,12 @@ while [ $(gpio 28) = 1 ]; do gpio 4 1; sleep 0.2; gpio 4 0; sleep 0.2; done
 gpio 4 in; gpio 28 in
 ```
 
-On the first RP2350s (revision A2, which Pimix prints at start) a pin pulled down is read
-correctly but an edge on it is noticed up to a hundredth of a second late.
+On the first RP2350s (revision A2, which Pimix prints at start, and which some Pico Plus 2 W
+boards have) a pin set to `down` can be read only by switching its input on for the moment of
+the read, so `gpio PIN wait` looks at such a pin 100 times a second instead of being told of
+each edge. An edge is noticed up to a hundredth of a second late, and **a pulse shorter than
+that can be missed altogether**. For fast signals on those chips use `up`, or `in` with a
+pull-down resistor on the board. Pins set to `up` or `in` are not affected.
 
 **Square waves.** `echo 1000 25 > /dev/pwm/4` puts 1000 Hz on pin 4, high for 25% of each wave
 (50% if no second number is given); `echo off > /dev/pwm/4` stops it. From 10 Hz to 1 MHz. Pins
