@@ -88,6 +88,39 @@ class PinTest(DeviceCase):
         self.sim.expect("(?m)" + PROMPT)
         self.assertEqual(self.command("echo $?"), "130\n")
 
+    def test_square_waves(self):
+        self.assertEqual(self.command("ls /dev/pwm"), "2\n21\n28\n3\n4\n5\n")
+        self.assertEqual(self.command("cat /dev/pwm/2; echo 1000 25 > /dev/pwm/2; cat /dev/pwm/2"), "off\n1000 25\n")
+        # the pin is this driver's until it is told to stop
+        self.assertEqual(self.command("grep pwm /proc/pins; gpio 2"), "2 pwm\ngpio: pin 2: in use for something else\n")
+        # pin 3 is the other output of the same counter, which has one frequency
+        self.assertIn("busy", self.command("echo 2000 > /dev/pwm/3"))
+        self.assertEqual(self.command("echo 1000 75 > /dev/pwm/3; cat /dev/pwm/3"), "1000 75\n")
+        # pins 5 and 21 are the same output
+        self.assertIn("busy", self.command("echo 500 > /dev/pwm/21; echo 500 > /dev/pwm/5"))
+        self.assertEqual(self.command("echo off > /dev/pwm/21; echo 500 > /dev/pwm/5; cat /dev/pwm/5"), "500 50\n")
+        for wrong in ("5", "2000000", "1000 101", "fast"):
+            self.assertIn("Invalid argument", self.command(f"echo {wrong} > /dev/pwm/28"))
+        # a pin that is something else's cannot be made a wave
+        self.assertIn("busy", self.command("gpio 28 up; echo 1000 > /dev/pwm/28"))
+        self.assertEqual(self.command("for pin in 2 3 5; do echo off > /dev/pwm/$pin; done; gpio 28 in; "
+                                      "grep -c -E 'pwm|gpio' /proc/pins; gpio 2"), "0\n0\n")
+
+    def test_the_i2c_bus(self):
+        # nothing is on the bus, so nothing answers
+        self.assertEqual(self.command("i2c scan; echo $?"), "i2c: no device answers at any address\n1\n")
+        self.assertEqual(self.command("i2c read 0x50 4; i2c get 0x1f 0; i2c write 32 1 2 3; i2c -s 400000 read 0x50 1"),
+                         "i2c: no device answers at 0x50\ni2c: no device answers at 0x1f\n"
+                         "i2c: no device answers at 0x20\ni2c: no device answers at 0x50\n")
+        self.assertEqual(self.command("i2c read 3 1; echo $?"), "i2c: 3: not a number from 8 to 119\n2\n")
+        # the bus has its two pins only while a program has it open
+        self.assertEqual(self.command("grep -c i2c /proc/pins"), "0\n")
+        self.assertEqual(self.command("gpio 4 up; i2c scan; gpio 4 in"), "i2c: pins 4 and 5 are in use: see /proc/pins\n")
+        self.assertRegex(self.command("sleep 20000000 < /dev/i2c0 & grep i2c /proc/pins; gpio 5; kill %1; wait"),
+                         r"^\[1\] \d+\n4 i2c0\n5 i2c0\ngpio: pin 5: in use for something else\n$")
+        self.assertEqual(self.command("gpio 5"), "1\n")
+        self.command("gpio 5 in")
+
 
 class ChipTest(DeviceCase):
     def test_the_converter(self):
@@ -106,6 +139,12 @@ class ChipTest(DeviceCase):
         while (reading := self.command("cat /dev/adc/2")) == "0\n" and time.monotonic() < deadline:
             time.sleep(0.05)
         self.assertRegex(reading, r"^329\d\n$")
+
+    def test_the_lights_and_the_battery(self):
+        self.assertEqual(self.command("backlight; backlight 100; backlight; cat /dev/backlight"), "255\n100\n100\n")
+        self.assertEqual(self.command("backlight -k 7; backlight -k; backlight 300; echo $?"),
+                         "7\nusage: backlight [-k] [LEVEL]      LEVEL is 0 to 255\n2\n")
+        self.assertRegex(self.command("battery"), r"^battery: \d+%, (dis)?charging\nsupply:  (4\.9|5\.0)\d V\n$")
 
     def test_random_numbers(self):
         first = self.command("dd if=/dev/urandom bs=16 count=1 2>/dev/null | od -t x1 | head -n 1")
