@@ -27,7 +27,7 @@ fi
 #   chroot flock           system calls Pimix does not have
 #   cron logger            a system log
 #   getconf                a header that sbase's own Makefile generates
-#   bc make                their own build steps; make belongs with the compiler
+#   bc                     its own build step, which makes its parser with yacc
 TOOLS="basename cal cat chgrp chmod chown cksum cmp cols comm cp cut date dc dd dirname du echo
     ed env expand expr false find fold grep head hostname join kill link ln logname ls md5sum
     mkdir mkfifo mknod mktemp mv nl nohup od paste pathchk printenv printf pwd readlink rev rm
@@ -64,4 +64,9 @@ echo $TOOLS | tr " " "\n" | run '
     $CC $CFLAGS $extra -o "$OUT/elf/$0" "$SRC/$0.c" "$OUT/libsbase.a" &&
         arm-none-eabi-strip -o "$OUT/bin/$0" "$OUT/elf/$0"'
 
-echo "sbase: $(echo $TOOLS | wc -w) programs in $OUT/bin"
+# make is of several files and needs nothing of libsbase; its child, made by vfork(), sets
+# signals and its mask before it runs the command, which on Pimix touches only the child.
+$CC $CFLAGS -Dfork=vfork -o "$OUT/elf/make" "$SRC"/make/*.c &&
+    arm-none-eabi-strip -o "$OUT/bin/make" "$OUT/elf/make"
+
+echo "sbase: $(($(echo $TOOLS | wc -w) + 1)) programs in $OUT/bin"
