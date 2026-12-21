@@ -56,21 +56,6 @@ int kbc_power_off(void)
     return kbc_write(KBC_REG_POWER_OFF, 1);
 }
 
-// A device that is read as a line of text: the line is made afresh for every read, which
-// takes its part of it, and the file ends where the line does.
-static long read_text(struct file *f, void *buf, size_t n, const char *text)
-{
-    size_t len = strlen(text);
-
-    if (f->offset >= len)
-        return 0;
-    if (n > len - f->offset)
-        n = len - (size_t)f->offset;
-    memcpy(buf, text + f->offset, n);
-    f->offset += n;
-    return (long)n;
-}
-
 // The device's data is the number of the register that holds the brightness, 0 to 255.
 static long light_read(struct file *f, void *buf, size_t n)
 {
@@ -81,7 +66,7 @@ static long light_read(struct file *f, void *buf, size_t n)
     if (err)
         return err;
     snprintf(text, sizeof text, "%u\n", reply[1]);
-    return read_text(f, buf, n, text);
+    return dev_read_text(f, buf, n, text);
 }
 
 static long light_write(struct file *f, const void *buf, size_t n)
@@ -114,7 +99,7 @@ static long battery_read(struct file *f, void *buf, size_t n)
     if (err)
         return err;
     snprintf(text, sizeof text, "%u %s\n", reply[1] & 0x7f, (reply[1] & 0x80) ? "charging" : "discharging");
-    return read_text(f, buf, n, text);
+    return dev_read_text(f, buf, n, text);
 }
 
 static const struct file_ops light_ops = { .read = light_read, .write = light_write };

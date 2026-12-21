@@ -59,6 +59,8 @@ set(PIMIX_PROCESS_SOURCES
     ${CMAKE_SOURCE_DIR}/kernel/core/uaccess.c
     ${CMAKE_SOURCE_DIR}/kernel/core/user_entry.S
     ${CMAKE_SOURCE_DIR}/kernel/drivers/font.c
+    ${CMAKE_SOURCE_DIR}/kernel/drivers/gpio.c
+    ${CMAKE_SOURCE_DIR}/kernel/drivers/pins.c
     ${CMAKE_SOURCE_DIR}/kernel/block/bcache.c
     ${CMAKE_SOURCE_DIR}/kernel/block/block.c
     ${CMAKE_SOURCE_DIR}/kernel/drivers/i2c.c

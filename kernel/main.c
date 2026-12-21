@@ -11,7 +11,9 @@
 #include "core/signal.h"
 #include "core/sched.h"
 #include "block/bcache.h"
+#include "drivers/gpio.h"
 #include "drivers/kbc.h"
+#include "drivers/pins.h"
 #include "drivers/sd.h"
 #include "drivers/uart.h"
 #include "fs/bootfs.h"
@@ -57,6 +59,7 @@ static void boot(void *arg)
     if (!err) {
         program_init();
         sysinfo_init();
+        pins_init();
     }
     if (!err)
         err = vfs_register_fs(&tmpfs_type);
@@ -87,6 +90,9 @@ static void boot(void *arg)
         kprintf("sd0: the SD card cannot be used: error %d\n", -err);
     else
         bcache_start();
+    err = gpio_dev_init();
+    if (err)
+        kprintf("the header's pins cannot be used: error %d\n", -err);
 #ifdef PIMIX_TEST_DEVICES
     dev_register("panic", &panic_ops, 0200, NULL);
 #endif

@@ -7,7 +7,7 @@
 #include "core/kprintf.h"
 #include "fs/tmpfs.h"
 
-#define DEV_MAX 48
+#define DEV_MAX 64
 
 static struct {
     const struct file_ops *ops;
@@ -24,6 +24,15 @@ static int add(const char *name, const struct file_ops *ops, uint32_t mode, void
     if (strlen(name) > PIMIX_NAME_MAX)
         return -ENAMETOOLONG;
     strcpy(path + 5, name);
+    // a name such as gpio/4 has its directory made the first time one is asked for
+    for (char *slash = strchr(path + 5, '/'); slash; slash = strchr(slash + 1, '/')) {
+        *slash = 0;
+        int made = vfs_mkdir(path, 0755);
+
+        *slash = '/';
+        if (made && made != -EEXIST)
+            return made;
+    }
 
     // a device's number is its place in the table plus one, so that 0 is never a device
     int err = vfs_mknod(path, mode, device_count + 1);
@@ -33,6 +42,19 @@ static int add(const char *name, const struct file_ops *ops, uint32_t mode, void
     devices[device_count].data = data;
     device_count++;
     return 0;
+}
+
+long dev_read_text(struct file *f, void *buf, size_t n, const char *text)
+{
+    size_t len = strlen(text);
+
+    if (f->offset >= len)
+        return 0;
+    if (n > len - f->offset)
+        n = len - (size_t)f->offset;
+    memcpy(buf, text + f->offset, n);
+    f->offset += n;
+    return (long)n;
 }
 
 int dev_register(const char *name, const struct file_ops *ops, uint32_t mode, void *data)

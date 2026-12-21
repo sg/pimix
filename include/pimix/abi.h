@@ -289,6 +289,20 @@ struct pimix_winsize {
 // writes what is waiting to be written, and forgets what has been read
 #define PIMIX_BLKFLSBUF    0x4204
 
+// The request ioctl() takes on a pin, /dev/gpio/N: waits until the pin's level changes in one
+// of the ways given in a struct pimix_gpio_wait, for at most timeout_ms milliseconds, or for
+// ever if that is 0, and stores the level the pin then has. It fails with ETIMEDOUT if the
+// time runs out.
+#define PIMIX_GPIOWAIT   0x4700
+#define PIMIX_GPIO_RISE  1
+#define PIMIX_GPIO_FALL  2
+
+struct pimix_gpio_wait {
+    uint32_t edges;
+    uint32_t timeout_ms;
+    uint32_t level;
+};
+
 // Glyphs for the characters from first to first + count - 1: for each, height bytes, one for
 // each row from the top, whose bit 7 is the leftmost of the width pixels.
 struct pimix_vt_font {
