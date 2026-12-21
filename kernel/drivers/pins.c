@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "fs/procfs.h"
+#include "hardware/gpio.h"
 
 static const char *owners[PIN_COUNT];
 
@@ -43,8 +44,12 @@ int pins_claim(const unsigned char *pins, unsigned count, const char *owner)
 
 void pin_release(unsigned pin, const char *owner)
 {
-    if (pin < PIN_COUNT && owners[pin] && strcmp(owners[pin], owner) == 0)
+    if (pin < PIN_COUNT && owners[pin] && strcmp(owners[pin], owner) == 0) {
         owners[pin] = NULL;
+        // nothing reads a free pin, and on an A2 an input buffer left on holds a pin that was high
+        // near 2 V against the pull-down (erratum E9)
+        gpio_set_input_enabled(pin, false);
+    }
 }
 
 void pins_release(const unsigned char *pins, unsigned count, const char *owner)
