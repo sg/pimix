@@ -7,3 +7,7 @@
 /mnt/sd/home  /home     none  bind,nofail
 /mnt/sd/var   /var      none  bind,nofail
 /mnt/sd/etc   /etc      none  bind,nofail
+# The mainboard's 8 MB of PSRAM, which keeps what it holds through a restart but not without
+# power. It takes pins 2, 3 and 21 of the header while it is mounted, so it is not mounted
+# unless this line has its # removed, and "mkfs.ext2 /dev/ram0" has been run once.
+#/dev/ram0    /mnt/ram  auto  nofail

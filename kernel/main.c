@@ -18,6 +18,7 @@
 #include "drivers/gpio.h"
 #include "drivers/i2cdev.h"
 #include "drivers/pwmdev.h"
+#include "drivers/ram0.h"
 #include "drivers/kbc.h"
 #include "drivers/pins.h"
 #include "drivers/sd.h"
@@ -112,6 +113,8 @@ static void boot(void *arg)
         err = i2c_dev_init();
     if (!err)
         err = uart1_init();
+    if (!err)
+        err = ram0_init();
     if (err)
         kprintf("some devices could not be added: error %d\n", -err);
 #ifdef PIMIX_TEST_DEVICES

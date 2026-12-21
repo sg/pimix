@@ -74,7 +74,7 @@ set(STAGE ${CMAKE_CURRENT_BINARY_DIR}/stage)
 file(GLOB_RECURSE ROOT_FILES CONFIGURE_DEPENDS LIST_DIRECTORIES true ${CMAKE_CURRENT_LIST_DIR}/root/*)
 set(PIMIX_BOOTFS ${CMAKE_CURRENT_BINARY_DIR}/bootfs.img)
 # git keeps no empty directories, so these are made when the archive is
-set(EMPTY_DIRECTORIES --dir dev --dir home --dir mnt/fat --dir mnt/sd --dir proc=555 --dir root=700 --dir tmp=1777
+set(EMPTY_DIRECTORIES --dir dev --dir home --dir mnt/fat --dir mnt/ram --dir mnt/sd --dir proc=555 --dir root=700 --dir tmp=1777
     --dir usr --dir var)
 add_custom_command(OUTPUT ${PIMIX_BOOTFS}
     COMMAND ${CMAKE_CURRENT_LIST_DIR}/stage.sh ${STAGE} ${CMAKE_CURRENT_LIST_DIR}/root

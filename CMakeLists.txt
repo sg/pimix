@@ -65,6 +65,7 @@ set(PIMIX_PROCESS_SOURCES
     ${CMAKE_SOURCE_DIR}/kernel/drivers/font.c
     ${CMAKE_SOURCE_DIR}/kernel/drivers/i2cdev.c
     ${CMAKE_SOURCE_DIR}/kernel/drivers/pwmdev.c
+    ${CMAKE_SOURCE_DIR}/kernel/drivers/ram0.c
     ${CMAKE_SOURCE_DIR}/kernel/drivers/gpio.c
     ${CMAKE_SOURCE_DIR}/kernel/drivers/pins.c
     ${CMAKE_SOURCE_DIR}/kernel/block/bcache.c
@@ -122,6 +123,7 @@ function(pimix_kernel_image target)
         hardware_gpio
         hardware_i2c
         hardware_irq
+        hardware_pio
         hardware_powman
         hardware_pwm
         hardware_psram

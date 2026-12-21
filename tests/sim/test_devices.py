@@ -236,6 +236,50 @@ class ScreenTest(DeviceCase):
         self.sim.expect_screen(r"(?m)^typed$")
 
 
+class RamDiskTest(DeviceCase):
+    def test_the_psram_on_the_mainboard(self):
+        # the chip's select line is the driver's always, and the rest only while it is in use
+        self.assertEqual(self.command("grep ram0 /proc/pins"), "20 ram0\n")
+        self.command("dd if=/dev/urandom of=/tmp/r bs=512 count=64 2>/dev/null")
+        self.assertEqual(self.command("dd if=/tmp/r of=/dev/ram0 bs=512 seek=8 2>/dev/null; "
+                                      "dd if=/dev/ram0 bs=512 skip=8 count=64 2>/dev/null | cmp - /tmp/r; echo $?"), "0\n")
+        # all 8 MB of it, the last sector included
+        self.assertEqual(self.command("dd if=/tmp/r of=/dev/ram0 bs=512 seek=16383 count=1 2>/dev/null; "
+                                      "dd if=/dev/ram0 bs=512 skip=16383 2>/dev/null | cmp - /tmp/r"),
+                         "cmp: EOF on <stdin>\n")
+        self.assertEqual(self.command("grep ram0 /proc/pins"), "20 ram0\n")
+
+        self.assertEqual(self.command("mkfs.ext2 -q /dev/ram0; mount /dev/ram0 /mnt/ram; grep ram0 /proc/mounts"),
+                         "/dev/ram0 /mnt/ram ext2 rw 0 0\n")
+        self.assertEqual(self.command("grep ram0 /proc/pins"), "2 ram0\n3 ram0\n20 ram0\n21 ram0\n")
+        self.assertEqual(self.command("gpio 2; echo 1000 > /dev/pwm/3"),
+                         "gpio: pin 2: in use for something else\n-sh: write error: Device or resource busy\n")
+        # the chip's other two data pins are not needed, so the I2C bus can be used meanwhile
+        self.assertEqual(self.command("i2c scan"), "i2c: no device answers at any address\n")
+        self.assertEqual(self.command("cp /bin/sh /tmp/r /mnt/ram; sync; cmp /bin/sh /mnt/ram/sh; cmp /tmp/r /mnt/ram/r; echo $?"),
+                         "0\n")
+        self.command("cp /tmp/r /tmp/kept")
+
+        # it cannot be mounted while something else has one of its pins
+        self.assertEqual(self.command("umount /mnt/ram; grep ram0 /proc/pins; gpio 2 up"), "20 ram0\n")
+        self.assertEqual(self.command("mount /dev/ram0 /mnt/ram; gpio 2 in"),
+                         "mount: /dev/ram0 on /mnt/ram: Device or resource busy\n")
+        self.assertRegex(self.command("fsck.ext2 -f -n /dev/ram0 | tail -n 1"), r"^/dev/ram0: 13/\d+ files, \d+/8192 blocks\n$")
+
+        # what it holds is still there after a restart
+        self.command("cksum < /bin/sh > /tmp/sum; cat /tmp/sum")
+        want = self.command("cat /tmp/sum")
+        self.sim.send("reboot\r")
+        self.sim.expect(r"The system is going down\.\n+Restarting\.\n")
+        self.sim.expect(r"(?m)Pimix \S+\n(?s:.*?)" + PROMPT, timeout=20)
+        self.assertEqual(self.command("mount /dev/ram0 /mnt/ram; cksum < /mnt/ram/sh"), want)
+        self.assertEqual(self.command("ls /mnt/ram"), "lost+found\nr\nsh\n")
+
+        # nothing was done that the chip's data sheet forbids, which picocalc-sim would have said
+        self.sim.close()
+        self.assertNotIn("PSRAM:", self.sim.log)
+
+
 class SerialTest(DeviceCase):
     def setUp(self):
         with socket.socket() as probe:
