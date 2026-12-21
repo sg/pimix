@@ -150,8 +150,8 @@ serial port is a fifth terminal, `/dev/ttyS0`; `/etc/ttys` lists the terminals t
 | Ctrl+Alt+Del | Restarts the system, after telling every program to end |
 | The power key | Switches the PicoCalc off, after telling every program to end |
 
-A key held down repeats when the keyboard's controller sends it again, as firmware 1.6 does from
-300 ms on, ten times a second. `TERM` is `linux` on the screen and `vt100` on the serial port.
+A key held down repeats when the keyboard's controller sends it again, as every release of its
+firmware does from about a third of a second on, about eight times a second. `TERM` is `linux` on the screen and `vt100` on the serial port.
 
 The terminals take the escape sequences that programs written for a VT100, xterm or the Linux
 console commonly send: moving the cursor, erasing, inserting and deleting lines and characters,
