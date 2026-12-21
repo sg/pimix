@@ -58,6 +58,8 @@ set(PIMIX_PROCESS_SOURCES
     ${CMAKE_SOURCE_DIR}/kernel/core/syscall.c
     ${CMAKE_SOURCE_DIR}/kernel/core/uaccess.c
     ${CMAKE_SOURCE_DIR}/kernel/core/user_entry.S
+    ${CMAKE_SOURCE_DIR}/kernel/drivers/adc.c
+    ${CMAKE_SOURCE_DIR}/kernel/drivers/chipdev.c
     ${CMAKE_SOURCE_DIR}/kernel/drivers/font.c
     ${CMAKE_SOURCE_DIR}/kernel/drivers/gpio.c
     ${CMAKE_SOURCE_DIR}/kernel/drivers/pins.c
@@ -108,11 +110,14 @@ function(pimix_kernel_image target)
     pico_set_double_implementation(${target} compiler)
     target_link_libraries(${target}
         pico_runtime
+        pico_rand
+        hardware_adc
         hardware_clocks
         hardware_dma
         hardware_gpio
         hardware_i2c
         hardware_irq
+        hardware_powman
         hardware_psram
         hardware_spi
         hardware_sync

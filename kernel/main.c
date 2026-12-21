@@ -2,6 +2,7 @@
 #include "core/fault.h"
 #include "core/kmem.h"
 #include "core/kprintf.h"
+#include "core/ktime.h"
 #include "core/memmap.h"
 #include "core/mpu.h"
 #include "core/pmem.h"
@@ -11,6 +12,8 @@
 #include "core/signal.h"
 #include "core/sched.h"
 #include "block/bcache.h"
+#include "drivers/adc.h"
+#include "drivers/chipdev.h"
 #include "drivers/gpio.h"
 #include "drivers/kbc.h"
 #include "drivers/pins.h"
@@ -91,8 +94,12 @@ static void boot(void *arg)
     else
         bcache_start();
     err = gpio_dev_init();
+    if (!err)
+        err = adc_dev_init();
+    if (!err)
+        err = chipdev_init();
     if (err)
-        kprintf("the header's pins cannot be used: error %d\n", -err);
+        kprintf("some devices could not be added: error %d\n", -err);
 #ifdef PIMIX_TEST_DEVICES
     dev_register("panic", &panic_ops, 0200, NULL);
 #endif
@@ -116,6 +123,7 @@ int main(void)
     fault_init();
     banner_print("");
 
+    ktime_init();
     kmem_init();
     pmem_init(PSRAM_BASE, psram_size);
     kprintf("sram: %u KB for the kernel heap\n", (unsigned)(kmem_total() / 1024));

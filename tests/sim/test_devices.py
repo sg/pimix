@@ -1,6 +1,6 @@
 """The devices that are files: the header's pins, the converter, the clock and the rest."""
 
-import os
+import calendar
 import re
 import time
 import unittest
@@ -78,6 +78,53 @@ class PinTest(DeviceCase):
         self.sim.send("\x03")
         self.sim.expect("(?m)" + PROMPT)
         self.assertEqual(self.command("echo $?"), "130\n")
+
+
+class ChipTest(DeviceCase):
+    def test_the_converter(self):
+        self.assertEqual(self.command("ls /dev/adc"), "2\ntemp\nvsys\n")
+        # the supply in millivolts, and the chip's temperature in degrees
+        self.assertRegex(self.command("cat /dev/adc/vsys /dev/adc/temp"), r"^(49|50)\d\d\n2\d\.\d\n$")
+        self.assertEqual(self.command("cat /dev/adc/2"), "0\n")
+        # the header's pin 28 is wired to GPIO42 as well, which is the converter's own pin
+        self.drive(28, 1)
+        self.sim.script("pin 42 1")
+        deadline = time.monotonic() + 3
+        while (reading := self.command("cat /dev/adc/2")) == "0\n" and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertRegex(reading, r"^329\d\n$")
+
+    def test_random_numbers(self):
+        first = self.command("dd if=/dev/urandom bs=16 count=1 2>/dev/null | od -t x1 | head -n 1")
+        second = self.command("dd if=/dev/random bs=16 count=1 2>/dev/null | od -t x1 | head -n 1")
+        self.assertRegex(first, r"^0000000( +[0-9a-f]{1,2}){16}\n$")
+        self.assertNotEqual(first, second)
+        self.assertEqual(self.command("dd if=/dev/urandom bs=1000 count=50 2>/dev/null | wc -c"), "50000\n")
+
+    def test_the_clock_is_kept_through_a_restart(self):
+        self.assertRegex(self.command("date"), r" 2026\n$")
+        set_to = calendar.timegm((2031, 6, 15, 12, 0, 0))
+        self.assertEqual(self.command("date 061512002031; cat /dev/rtc | cut -c 1-8"), f"{set_to // 100}\n")
+        self.sim.send("reboot\r")
+        self.sim.expect(r"The system is going down\.\n+Restarting\.\n")
+        self.sim.expect(r"(?m)Pimix \S+\n(?s:.*?)" + PROMPT, timeout=20)
+        now = self.command("date")
+        # A picocalc-sim without the fix on its protection branch takes the time only from the
+        # last of the four registers the SDK writes it to.
+        if now.endswith(" 2026\n"):
+            self.skipTest("this picocalc-sim does not keep the time that was set")
+        self.assertRegex(now, r"^Sun Jun 15 12:0\d:\d\d GMT 2031\n$")
+        # the clock as a file: seconds since 1970
+        self.assertEqual(self.command("echo 1800000000 > /dev/rtc; date | cut -c 1-13,20-"), "Fri Jan 15 08 GMT 2027\n")
+
+    def test_the_watchdog(self):
+        # written to and then let go of in good order
+        self.assertEqual(self.command("echo keep > /dev/watchdog; printf V > /dev/watchdog; sleep 20; echo still here"),
+                         "watchdog: closed while running; the machine restarts in 8 seconds unless it is written to\nstill here\n")
+        # written to and then left
+        self.sim.send("echo keep > /dev/watchdog; sleep 20; echo still here\r")
+        self.sim.expect(r"(?m)^Pimix \S+\n(?s:.*?)" + PROMPT, timeout=30)
+        self.assertNotIn("still here\n", self.sim.output.split("sleep 20; echo still here")[-1])
 
 
 if __name__ == "__main__":

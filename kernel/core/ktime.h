@@ -9,6 +9,9 @@ uint64_t ktime_monotonic_us(void);
 // clock that keeps time while it is off.
 uint64_t ktime_real_us(void);
 void ktime_set(uint64_t real_us);
+// Takes the time from the chip's always-on timer if a restart left it running, and starts
+// that timer if not.
+void ktime_init(void);
 // Seconds since 1970, for file times.
 int64_t ktime_seconds(void);
 
