@@ -3,7 +3,7 @@
 
 #include <stdint.h>
 
-// The PicoCalc's screen: an ST7365P panel on SPI1 that shows 320 lines of the 480 its memory
+// The PicoCalc's screen: an ST7365P panel on SPI1's pins that shows 320 lines of the 480 its memory
 // holds. Which line of the memory is at the top of the screen can be changed at no cost, so
 // a console scrolls by moving that line and drawing only the line that comes into view.
 //
