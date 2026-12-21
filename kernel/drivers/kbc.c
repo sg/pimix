@@ -6,6 +6,8 @@
 #include <string.h>
 
 #include "core/kprintf.h"
+#include "core/ktime.h"
+#include "core/sched.h"
 #include "drivers/i2c.h"
 #include "fs/dev.h"
 
@@ -16,6 +18,9 @@
 #define KBC_ADDR  0x1f
 // added to a register's number to write it
 #define KBC_WRITE 0x80
+// longer than the controller takes to restart its I2C, which it does after 2.5 s without a
+// transfer, as when a reset of the RP2350 caught it in the middle of one
+#define PROBE_MS  3000
 
 static struct i2c_bus *bus;
 static unsigned version;
@@ -113,8 +118,11 @@ int kbc_init(void)
     if (!bus)
         return -ENXIO;
 
-    int err = kbc_read(KBC_REG_VERSION, reply);
+    uint64_t start = ktime_monotonic_us();
+    int err;
 
+    while ((err = kbc_read(KBC_REG_VERSION, reply)) && ktime_monotonic_us() - start < PROBE_MS * 1000ull)
+        ksleep_ms(100);
     if (err) {
         bus = NULL;
         return err;

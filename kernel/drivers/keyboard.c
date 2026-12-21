@@ -41,8 +41,6 @@
 #define KEY_POWER     0x91
 
 #define POLL_MS        20
-// a key held down is typed again this often, counted in polls
-#define REPEAT_POLLS   2
 #define BATTERY_POLLS  (30000 / POLL_MS)
 // the charge, in percent, at which a warning is given and at which the system shuts down
 #define BATTERY_LOW    10
@@ -50,7 +48,8 @@
 
 // shift has a bit for each of the two Shift keys
 static uint8_t ctrl, alt, shift;
-static uint8_t repeating;
+// the key last pressed and not yet let go, so that the controller's repeats of it are known
+static uint8_t down_key;
 
 // What the keys have done, for programs that have /dev/kbd open: while any has, the keys go
 // to them and type nothing at a terminal. When the queue is full the oldest is dropped.
@@ -73,10 +72,8 @@ static void raw_put(uint8_t what, uint8_t key)
 static int raw_open(struct file *f)
 {
     (void)f;
-    if (!raw_opens++) {
+    if (!raw_opens++)
         raw_head = raw_count = 0;
-        repeating = 0;
-    }
     return 0;
 }
 
@@ -228,24 +225,28 @@ static void key_event(uint8_t what, uint8_t key)
     }
 
     if (what == KBC_KEY_RELEASED) {
-        if (key == repeating)
-            repeating = 0;
-        return;
-    }
-    if (what == KBC_KEY_HELD) {
-        if (key != KEY_POWER && !raw_opens)
-            repeating = key;
+        if (key == down_key)
+            down_key = 0;
         return;
     }
 
-    repeating = 0;
+    // From 300 ms after a key goes down the controller sends it again every 100 ms, as pressed
+    // for keys that type and as held for the others; that is the only repeat, and what a key
+    // does other than type is done only once.
+    int again = what == KBC_KEY_HELD || key == down_key;
+
+    down_key = key;
     if (key == KEY_POWER) {
-        kprintf("power key pressed\n");
-        signal_post(1, PIMIX_SIGPWR);
+        if (!again) {
+            kprintf("power key pressed\n");
+            signal_post(1, PIMIX_SIGPWR);
+        }
     } else if (ctrl && alt && key == KEY_DEL) {
-        signal_post(1, PIMIX_SIGINT);
+        if (!again)
+            signal_post(1, PIMIX_SIGINT);
     } else if (alt && key >= KEY_F1 && key < KEY_F1 + VT_COUNT) {
-        vt_switch(key - KEY_F1);
+        if (!again)
+            vt_switch(key - KEY_F1);
     } else if (!raw_opens) {
         type(key);
     }
@@ -282,7 +283,7 @@ static void check_battery(void)
 
 static void keyboard_task(void *arg)
 {
-    unsigned polls = 0, held_for = 0;
+    unsigned polls = 0;
 
     (void)arg;
     for (;;) {
@@ -301,10 +302,6 @@ static void keyboard_task(void *arg)
             ksleep_ms(500);
             continue;
         }
-        if (!repeating)
-            held_for = 0;
-        else if (++held_for % REPEAT_POLLS == 0)
-            type(repeating);
         if (polls++ % BATTERY_POLLS == 0)
             check_battery();
         ksleep_ms(POLL_MS);

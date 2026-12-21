@@ -150,7 +150,8 @@ serial port is a fifth terminal, `/dev/ttyS0`; `/etc/ttys` lists the terminals t
 | Ctrl+Alt+Del | Restarts the system, after telling every program to end |
 | The power key | Switches the PicoCalc off, after telling every program to end |
 
-A key held down repeats. `TERM` is `linux` on the screen and `vt100` on the serial port.
+A key held down repeats when the keyboard's controller sends it again, as firmware 1.6 does from
+300 ms on, ten times a second. `TERM` is `linux` on the screen and `vt100` on the serial port.
 
 The terminals take the escape sequences that programs written for a VT100, xterm or the Linux
 console commonly send: moving the cursor, erasing, inserting and deleting lines and characters,
@@ -187,6 +188,10 @@ only in the font the system starts with; in the others they are `+`, `-` and `|`
 | `/dev/backlight` | the screen's brightness, 0 to 255 | sets it: `echo 80 > /dev/backlight` |
 | `/dev/kbdlight` | the keyboard's brightness, 0 to 255 | sets it |
 | `/dev/battery` | the charge in percent and `charging` or `discharging` | |
+
+The keyboard's controller rounds what is written, and reading gives the rounded value. Firmware
+1.6 keeps the screen's light between 16 and 240 in steps of 16, so it never goes fully dark, and
+the keyboard's in steps of 32 up to 224, with anything under 32 turning it off.
 
 `backlight 80` and `backlight -k 80` set the two, and print them when given no number.
 `battery` prints the charge and the voltage that reaches the processor's board.
