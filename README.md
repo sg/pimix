@@ -229,18 +229,49 @@ in `/usr` of its own: programs put in the card's `usr/bin` are found like those 
 | `umount /mnt/sd`, `umount -a` | takes one off, or all of them; "busy" means a program is still in it, or a directory of it is mounted somewhere else |
 | `df`, `df -h` | how full each file system is |
 | `sync` | writes what is waiting to the card |
+| `fdisk -l`, `fdisk /dev/sd0` | shows the partition table, or changes it: `m` lists the commands, and nothing is written before `w` |
+| `mkfs.ext2 /dev/sd0p2` | makes an empty ext2 file system; `-L` gives it a label |
+| `mkfs.fat /dev/sd0p1` | makes an empty FAT32 file system, or FAT16 on a small partition; `-n` gives it a label |
+| `fsck.ext2 /dev/sd0p2` | checks an ext2 file system and asks before each repair; `-y` repairs without asking, `-n` only looks, `-f` checks one that says it is clean |
+
+### Taking the card out, and losing power
 
 What is written goes to the card within five seconds, and at once with `sync`. **Take the
 card out only after `umount`, or after `halt`, `reboot` or the power key have stopped the
-machine**: those leave the file system marked as clean. One that was not unmounted is still
-mounted the next time, with the message `sd0p2: was not unmounted cleanly; check it with
-fsck.ext2`, and stays so marked until it has been checked, which for now means `e2fsck` on a
-PC. A fault found in the file system while it is in use makes it read-only and says so.
+machine**: those leave the file systems marked as clean.
 
-To make a card on a PC, give it a partition table (`fdisk`, `gparted`) with a FAT32 partition
-first and a Linux partition second, and then, with the card's own device in place of `sdX`:
+An ext2 file system that was not unmounted is checked and put right when the system next
+starts, by `fsck.ext2 -p` in `/etc/rc`, which says what it repaired. Files that were being
+written when the power went may be short or gone, and any that lost their names are put in
+`lost+found`; what was not being written is as it was. The check reads every inode, which is
+quick on a file system made by `mkfs.ext2` (at most 32 MB of them, whatever the card's size)
+and can take minutes on a large one made by a PC's `mke2fs` with its usual settings.
+`fsck.ext2` has the memory for a file system of about 40 GB; one that it cannot check or
+cannot put right is mounted so that it can be read and not written, for `e2fsck` on a PC to
+deal with. A fault found in a file system while it is in use makes it read-only and says so.
+
+There is no check for FAT on the device. A FAT partition that was not unmounted is used all
+the same, with a message at each start until `fsck.fat` or Windows has looked at it.
+
+### Making a card
+
+On the PicoCalc itself, with a card that has nothing on it that is wanted:
+
+    fdisk /dev/sd0          o (a new table), n (a partition; +SIZE for its end), t and c
+                            (FAT32's type for the first), n (the second, of the rest), w
+    mkfs.fat /dev/sd0p1
+    mkfs.ext2 /dev/sd0p2
+    mount -a
+    mkdir /mnt/sd/home /mnt/sd/usr /mnt/sd/var
+    mount -a
+
+On a PC, give the card a partition table (`fdisk`, `gparted`) with a FAT32 partition first
+and a Linux partition second, and then, with the card's own device in place of `sdX`:
 
     sudo mke2fs -t ext2 /dev/sdX2
+
+The PicoCalc's boot loader wants its own files in the FAT partition; neither way of making a
+card puts them there.
 
 For the simulator, `./build.sh card` makes `build/card.img` with both partitions, to be given
 to `picocalc-sim --card`; `tools/mkcard` makes one of another size or with a directory's files
@@ -325,6 +356,18 @@ Signals have the numbers they have on Linux, so `kill -9`, `kill -19` and the ex
 command ended by a signal (128 plus the number) are what they would be there. `kill -l` lists
 the names.
 
+### Looking at the system
+
+| Command | What it shows |
+| --- | --- |
+| `ps` | every process: its number, its parent's, its state, its terminal, its memory and the time it has run |
+| `free` | memory in KB: the 8 MB of PSRAM that programs get, and the kernel's own SRAM |
+| `dmesg` | what the kernel has said since it started |
+| `cat /proc/mounts`, `/proc/programs`, `/proc/uptime`, `/proc/version` | what `mount` lists; the programs read from the card that are held in memory; seconds since the start; the kernel's version |
+
+A program run from the card is read into memory once however many processes run it, and is
+kept there after the last has ended, until its file changes or the memory is wanted.
+
 ## Layout
 
 | Directory | Contents |
@@ -334,7 +377,7 @@ the names.
 | `lib` | the C library for programs |
 | `user` | `init`, the shell, the editor, Pimix's own small programs (`bin`), how sbase's utilities are built, and the files the system starts with |
 | `tools` | tools for the build machine: `pimix-cc`, `mkbootfs`, `mkcard`, `chmem` |
-| `tests` | tests for the build machine (`host`, `sh`), the simulator (`sim`) and the firmware they run |
+| `tests` | tests for the build machine (`host`, `tools`, `sh`), the simulator (`sim`) and the firmware they run |
 | `trials` | experiments that settled design questions in PLAN.md |
 | `third_party` | `fetch.sh`, which clones what Pimix builds from but does not contain |
 
