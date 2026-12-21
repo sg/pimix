@@ -90,8 +90,11 @@ struct fat_fs {
     uint32_t root_sectors;
     uint32_t data_start;
     uint32_t clusters;
-    // UNKNOWN until they have been counted, which takes reading the whole table
+    // The count the volume came with, kept up as clusters are taken and freed, or UNKNOWN if
+    // it came with none. It is believed only once free_counted says that the whole table was
+    // read to check it, which is put off until something asks how much room there is.
     uint32_t free_clusters;
+    uint8_t free_counted;
     uint32_t next_free;
     // FAT32's sector for the two numbers above, 0 if there is none to be trusted
     uint32_t info_sector;
@@ -342,6 +345,7 @@ static int count_free(struct fat_fs *fs)
         buf_put(&b);
     }
     fs->free_clusters = free;
+    fs->free_counted = 1;
     return 0;
 }
 
@@ -353,7 +357,7 @@ static int cluster_alloc(struct fat_fs *fs, uint32_t near, uint32_t *out)
     uint32_t size = fs->fat32 ? 4 : 2, per = SECTOR_SIZE / size, last = fs->clusters + 1;
     uint32_t c = valid(fs, near) ? near : fs->next_free, left = fs->clusters;
 
-    if (!fs->free_clusters)
+    if (fs->free_counted && !fs->free_clusters)
         return -ENOSPC;
     while (left) {
         struct buf b;
@@ -372,8 +376,9 @@ static int cluster_alloc(struct fat_fs *fs, uint32_t near, uint32_t *out)
             err = fat_set(fs, found, END_OF_CHAIN);
             if (err)
                 return err;
+            // a count of none that the volume came with has just been shown to be wrong
             if (fs->free_clusters != UNKNOWN)
-                fs->free_clusters--;
+                fs->free_clusters = fs->free_clusters ? fs->free_clusters - 1 : UNKNOWN;
             fs->next_free = found < last ? found + 1 : 2;
             *out = found;
             return 0;
@@ -382,6 +387,7 @@ static int cluster_alloc(struct fat_fs *fs, uint32_t near, uint32_t *out)
             c = 2;
     }
     fs->free_clusters = 0;
+    fs->free_counted = 1;
     return -ENOSPC;
 }
 
@@ -1840,6 +1846,7 @@ static void begin_writing(struct fat_fs *fs)
         kprintf("%s: was not unmounted cleanly; check it with fsck.fat\n", fs->dev->name);
         // the count that was kept is of before whatever was cut off
         fs->free_clusters = UNKNOWN;
+        fs->free_counted = 0;
     }
     clean = 0;
     clean_bit(fs, 1, &clean);
@@ -1849,6 +1856,9 @@ static void end_writing(struct fat_fs *fs)
 {
     int clean = 1;
 
+    // a volume that came without a count is given one, so that this is needed only once
+    if (fs->info_sector && fs->free_clusters == UNKNOWN && !fs->errors)
+        count_free(fs);
     info_write(fs);
     if (fs->was_clean && !fs->errors)
         clean_bit(fs, 1, &clean);
@@ -1899,7 +1909,7 @@ static int fat_statfs(struct mount *m, struct pimix_statfs *st)
     int err = 0;
 
     mutex_lock(&fs->lock);
-    if (fs->free_clusters == UNKNOWN)
+    if (!fs->free_counted)
         err = count_free(fs);
     st->bsize = fs->cluster_bytes;
     st->blocks = fs->clusters;

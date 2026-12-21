@@ -972,6 +972,22 @@ static void test_volume(const char *image, int fat16)
     whole_suite(fat16);
     CHECK(vfs_umount("/mnt") == 0 && fsck_ok());
     CHECK(blocks_live == blocks);
+    if (!fat16) {
+        // FAT32's count of free clusters, where the volume came without one or with one that
+        // is wrong: neither is believed, and a volume without one is given one
+        uint8_t *info = disk + (size_t)(disk[48] + disk[49] * 256) * SECTOR_SIZE;
+        uint32_t right;
+
+        memcpy(&right, info + 488, 4);
+        memset(info + 488, 0xff, 4);
+        blockdev_changed(&ram, disk_sectors);
+        CHECK(mount_it(0) == 0 && put("/mnt/counted", "x") == 0 && vfs_umount("/mnt") == 0 && fsck_ok());
+        CHECK(memcmp(info + 488, &(uint32_t){ right - 1 }, 4) == 0);
+        memset(info + 488, 0, 4);
+        blockdev_changed(&ram, disk_sectors);
+        CHECK(mount_it(0) == 0 && put("/mnt/room", "x") == 0 && vfs_umount("/mnt") == 0 && fsck_ok());
+        CHECK(mount_it(0) == 0 && free_clusters() == right - 2 && vfs_umount("/mnt") == 0);
+    }
 }
 
 // Clusters of 16 KB, which the cache holds in four pieces each, on a volume where they do
