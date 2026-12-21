@@ -13,8 +13,8 @@ and joins a WiFi network.
 What exists so far:
 
 - A kernel core: preemptive scheduler, timers, memory allocators, fault reports.
-- Processes that run C programs in place from flash, with system calls, memory protection and
-  stack limits.
+- Processes that run C programs in place from flash, with system calls and stack limits. Each
+  can reach its own memory and nothing else, and cannot run what it wrote into its data.
 - A file layer: an in-memory root file system unpacked from an archive in the firmware image,
   `/dev`, pipes, symbolic links.
 - A C library for programs (picolibc plus Pimix's own layer) and `tools/pimix-cc` to build them.
@@ -37,10 +37,11 @@ What exists so far:
 - The network: the radio joined to a WiFi network, IPv4 with DHCP and DNS, sockets, `poll` and
   `select`, pseudo terminals; `wifi`, `ifconfig`, `ping`, `host`, `nc`, `telnet`, `wget`,
   `ftp` and `ntpdate`, and the servers `telnetd`, `ftpd` and `httpd`.
+- Users: accounts with passwords, owners and modes that are enforced on every file and device,
+  set-user-id programs, `login`, `su`, `passwd`, `adduser` and `id`.
 
-Not yet: users and passwords (every program runs as root, and the servers let anyone in), a
-compiler on the device. What is written anywhere but the SD card is in memory, and is lost at
-power-off.
+Not yet: a compiler on the device. What is written anywhere but the SD card is in memory, and
+is lost at power-off.
 
 Everything above has been run in [picocalc-sim](#building). Of it, only the kernel core and
 the first trials of running programs have so far been run on a PicoCalc.
@@ -487,16 +488,21 @@ can be given for ports.
 
 ### Servers
 
-**None of these asks for a password, and whoever connects is root.** They are for a network on
-which everyone is trusted, and are not started unless asked for.
+None is started unless asked for.
 
 | Command | What it serves |
 | --- | --- |
-| `telnetd &` | a shell, to up to four `telnet` connections at a time (port 23) |
-| `ftpd &` | every file, to FTP clients in passive mode, which is what they use unless told otherwise (port 21) |
+| `telnetd &` | a terminal that asks for a name and password, to up to four `telnet` connections at a time (port 23) |
+| `ftpd &` | a user's files, once the user's name and password have been given, to FTP clients in passive mode, which is what they use unless told otherwise (port 21) |
 | `httpd [-p PORT] [DIRECTORY] &` | the files of a directory, `/var/www` if none is given, to web browsers (port 80); a directory without an `index.html` is listed |
 
 To have them start with the system, take the `#` from their lines in `/etc/rc.network`.
+
+**Telnet and FTP send everything as it is typed, passwords included**, so anyone who can listen
+on the network can read them: they are for a network of your own. An account that has no
+password, as root has until `passwd` gives it one, cannot be entered through either. `ftpd`
+does what the user who logged in could do at a terminal and no more. `httpd` reads files as
+the user `nobody`, so it serves only what everyone may read; it asks nobody for a password.
 
 A shell that came in by `telnetd` has a terminal of its own, `/dev/pts/0` to `/dev/pts/3`, with
 the size of the window the client reported, and job control works in it. If the connection
@@ -514,6 +520,58 @@ directory (`mkdir /mnt/sd/var`, once; a card made by `tools/mkcard` has one).
 
 `/dev/led` is the light on the processor's board, which is wired to the radio: `echo 1 >
 /dev/led` turns it on, `echo 0` off, and reading it gives what was last written.
+
+## Users
+
+Every process belongs to a user, and every file and device has an owner, a group and a mode
+that say who may read, write and run it. Root (user 0) may do anything; the system starts with
+root as its only user, **without a password**.
+
+| Command | What it does |
+| --- | --- |
+| `adduser NAME [GROUP...]` | makes an account with a home in `/home/NAME`, and asks for its password; the groups are extra ones to put the user in |
+| `passwd` | changes your password; as root, `passwd NAME` changes anyone's, `passwd -l NAME` locks an account and `passwd -d NAME` takes its password away |
+| `su NAME`, `su - NAME` | a shell as another user, after that user's password; root if no name is given; with `-`, as if NAME had logged in |
+| `login NAME` | as root: starts a session for NAME on this terminal |
+| `id`, `whoami` | who you are, and the groups you are in |
+| `chown`, `chgrp`, `chmod` | change a file's owner (root only), its group and its mode |
+| `ps` | shows whose each process is |
+
+What an account without a password means: it can be entered at a login prompt on one of the
+machine's own terminals without being asked anything, and **not** through `su`, `telnetd` or
+`ftpd`. So root with no password is open to whoever holds the PicoCalc and to nobody on the
+network.
+
+The terminals start as they always have, with root's shell and no questions. To have one ask
+for a name and password, put the word `login` after its line in `/etc/ttys`:
+
+```
+tty0   linux   login
+```
+
+The accounts are in `/etc/passwd` and `/etc/group`, and what is kept of each password in
+`/etc/shadow`, which only root can read. All of `/etc` is in memory and starts afresh at every
+power-on unless the card has an `etc` directory (`cp -r /etc /mnt/sd/etc`, once; see
+[The SD card](#the-sd-card)), and `/home` likewise needs a `home` directory on the card.
+There is no command that removes an account: delete its lines from the three files and remove
+its home.
+
+What only root may do: mount and unmount, set the clock and the host's name, stop or restart
+the machine, make device files, listen on ports below 1024, join or leave a WiFi network and
+set addresses, signal other users' processes, give a file to another owner.
+
+The group `hw` is for the hardware someone could spy or play tricks with: the keys as they are
+pressed (`/dev/kbd`), the screen's pixels, sound, the header's pins, I2C and the lights.
+`adduser NAME hw` puts a user in it. Disks (`/dev/sd0` and the rest) are root's alone, since
+reading one reads every file on it whatever its mode.
+
+A file on a FAT file system has no owner or mode of its own: all of it is root's, readable by
+everyone and writable by root.
+
+A password is kept as `$pbkdf2-sha256$ROUNDS$SALT$HASH`: PBKDF2 with HMAC-SHA-256, 2000 rounds.
+That is far fewer rounds than a desktop system uses, because of how slow the processor is, so
+someone who got hold of `/etc/shadow` (which takes root, or the SD card in a reader) could try
+guesses quickly. Use a long password where that matters.
 
 ## The editor
 
