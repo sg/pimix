@@ -7,7 +7,8 @@
 #
 # PIMIX_SYSROOT is where the Pimix C library is installed; the default is build/sysroot beside
 # the directory this script is in. tools/chmem changes how much memory the finished program
-# asks for.
+# asks for. PIMIX_LD is a build for this machine of Pimix's own linker (user/bin/ld.c), to link
+# with in place of the GNU linker.
 set -e
 
 SYSROOT=${PIMIX_SYSROOT:-$(cd "$(dirname "$0")/.." && pwd)/build/sysroot}
@@ -46,12 +47,42 @@ if [ $link = 0 ]; then
     exec "$CC" $FLAGS "$@"
 fi
 
-"$CC" $FLAGS -nostdlib -nostartfiles -pie \
-    -Wl,--no-dynamic-linker -Wl,--no-enum-size-warning -Wl,--gc-sections \
-    -Wl,-z,max-page-size=16 -Wl,-z,common-page-size=16 \
-    -T "$SYSROOT/lib/pimix.ld" -L"$SYSROOT/lib" \
-    "$SYSROOT/lib/crt0.o" "$@" \
-    -Wl,--start-group -lpimix -lc -lgcc -Wl,--end-group
+if [ -n "$PIMIX_LD" ]; then
+    work=$(mktemp -d)
+    trap 'rm -rf "$work"' EXIT
+    n=0
+    skip=0
+    options=
+    inputs=
+    for arg in "$@"; do
+        if [ $skip = 1 ]; then
+            skip=0
+            continue
+        fi
+        case "$arg" in
+            -o) skip=1 ;;
+            -o*) ;;
+            -l*|-L*|*.o|*.a) inputs="$inputs $arg" ;;
+            *.c|*.S|*.s) n=$((n+1)); inputs="$inputs $work/$n.o" ;;
+            *) options="$options $arg" ;;
+        esac
+    done
+    n=0
+    for arg in "$@"; do
+        case "$arg" in
+            *.c|*.S|*.s) n=$((n+1)); "$CC" $FLAGS $options -c -o "$work/$n.o" "$arg" ;;
+        esac
+    done
+    "$PIMIX_LD" -o "$output" "$SYSROOT/lib/crt0.o" $inputs -L"$SYSROOT/lib" -lpimix -lc \
+        "$("$CC" $FLAGS -print-libgcc-file-name)"
+else
+    "$CC" $FLAGS -nostdlib -nostartfiles -pie \
+        -Wl,--no-dynamic-linker -Wl,--no-enum-size-warning -Wl,--gc-sections \
+        -Wl,-z,max-page-size=16 -Wl,-z,common-page-size=16 \
+        -T "$SYSROOT/lib/pimix.ld" -L"$SYSROOT/lib" \
+        "$SYSROOT/lib/crt0.o" "$@" \
+        -Wl,--start-group -lpimix -lc -lgcc -Wl,--end-group
+fi
 
 fail() {
     echo "pimix-cc: $output: $1" >&2
