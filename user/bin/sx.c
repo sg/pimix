@@ -1,8 +1,8 @@
 // sx: sends a file with the XMODEM protocol to a terminal program, over the terminal that sx
 // is run from.
 //
-//   sx [-k] FILE     -k sends blocks of 1024 bytes in place of 128, which not every
-//                    receiver takes
+//   sx [-k] FILE     -k sends blocks of 1024 bytes while the file has that much left, in
+//                    place of 128, which not every receiver takes
 //
 // XMODEM does not say how long the file is: its last block is filled up with the character
 // 0x1a, which the receiver may or may not take off.
@@ -79,6 +79,43 @@ static unsigned crc16(const unsigned char *p, size_t n)
     return crc & 0xffff;
 }
 
+// Sends one block, filled up to its size, until the receiver has it; returns NULL or what
+// went wrong.
+static const char *send_block(const unsigned char *data, size_t n, size_t size, unsigned char number, int crc)
+{
+    static unsigned char packet[3 + 1024 + 2];
+    size_t length = 3 + size;
+
+    memcpy(packet + 3, data, n);
+    memset(packet + 3 + n, PAD, size - n);
+    packet[0] = size == 128 ? SOH : STX;
+    packet[1] = number;
+    packet[2] = (unsigned char)~number;
+    if (crc) {
+        unsigned check = crc16(packet + 3, size);
+
+        packet[length++] = (unsigned char)(check >> 8);
+        packet[length++] = (unsigned char)check;
+    } else {
+        unsigned sum = 0;
+
+        for (size_t i = 0; i < size; i++)
+            sum += packet[3 + i];
+        packet[length++] = (unsigned char)sum;
+    }
+    for (int tries = 0; tries < 10; tries++) {
+        int c;
+
+        put(packet, length);
+        c = get(100);
+        if (c == ACK)
+            return NULL;
+        if (c == CAN && get(10) == CAN)
+            return "the receiver gave up";
+    }
+    return "the receiver did not take a block";
+}
+
 // Reads a whole block's worth unless the file ends first; -1 for an error.
 static long read_block(int fd, unsigned char *p, size_t n)
 {
@@ -100,11 +137,11 @@ static long read_block(int fd, unsigned char *p, size_t n)
 
 int main(int argc, char *argv[])
 {
-    static unsigned char packet[3 + 1024 + 2];
+    static unsigned char data[1024];
     const unsigned char end = EOT, cancel[8] = { CAN, CAN, CAN, CAN, CAN, CAN, CAN, CAN };
     const char *failure = NULL, *name;
     struct stat st;
-    size_t size = 128;
+    size_t size = 128, piece;
     long total = 0, got;
     int crc = -1, in, c;
     unsigned char number = 1;
@@ -154,43 +191,20 @@ int main(int argc, char *argv[])
     // it may have asked more than once before it was heard
     tcflush(0, TCIFLUSH);
 
-    while (!failure && (got = read_block(in, packet + 3, size)) != 0) {
-        size_t length = 3 + size;
-
+    while (!failure && (got = read_block(in, data, size)) != 0) {
         if (got < 0) {
             failure = strerror(errno);
             break;
         }
-        memset(packet + 3 + got, PAD, size - (size_t)got);
-        packet[0] = size == 128 ? SOH : STX;
-        packet[1] = number;
-        packet[2] = (unsigned char)~number;
-        if (crc) {
-            unsigned check = crc16(packet + 3, size);
+        // what is left over at the end of the file goes in small blocks, to be filled up less
+        for (long at = 0; at < got && !failure; at += (long)piece) {
+            size_t length;
 
-            packet[length++] = (unsigned char)(check >> 8);
-            packet[length++] = (unsigned char)check;
-        } else {
-            unsigned sum = 0;
-
-            for (size_t i = 0; i < size; i++)
-                sum += packet[3 + i];
-            packet[length++] = (unsigned char)sum;
-        }
-        for (int tries = 0; !failure; tries++) {
-            if (tries == 10) {
-                failure = "the receiver did not take a block";
-                break;
-            }
-            put(packet, length);
-            c = get(100);
-            if (c == ACK)
-                break;
-            if (c == CAN && get(10) == CAN)
-                failure = "the receiver gave up";
+            piece = got == (long)size ? size : 128;
+            length = (size_t)(got - at) < piece ? (size_t)(got - at) : piece;
+            failure = send_block(data + at, length, piece, number++, crc);
         }
         total += got;
-        number++;
     }
     for (int tries = 0; !failure; tries++) {
         if (tries == 10) {

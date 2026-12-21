@@ -237,6 +237,45 @@ class Simulator:
             time.sleep(0.005)
         self._raw_seen = at + len(marker)
 
+    def run_on_port(self, command, cwd=None, timeout=120):
+        """Runs a program with UART0 as its standard input and output, which is how a terminal
+        program runs the command that sends or receives a file. What UART0 sent before the
+        place read_bytes() and read_past() have reached is not given to it. Returns the
+        program's exit status and what it wrote to its standard error."""
+        proc = subprocess.Popen(command, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        said = bytearray()
+
+        def to_port():
+            while chunk := proc.stdout.read1(4096):
+                self._sock.sendall(chunk)
+
+        threads = [threading.Thread(target=to_port, daemon=True),
+                   threading.Thread(target=self._drain, args=(proc.stderr, said), daemon=True)]
+        for thread in threads:
+            thread.start()
+        deadline = time.monotonic() + timeout
+        while proc.poll() is None:
+            if time.monotonic() > deadline:
+                proc.kill()
+                raise AssertionError(f"{command[0]} still running after {timeout} s: {said.decode(errors='replace')}\n{self._report()}")
+            if len(self._raw) > self._raw_seen:
+                data = bytes(self._raw[self._raw_seen:])
+                self._raw_seen += len(data)
+                try:
+                    proc.stdin.write(data)
+                    proc.stdin.flush()
+                except BrokenPipeError:
+                    break
+            else:
+                time.sleep(0.002)
+        status = proc.wait()
+        for thread in threads:
+            thread.join(timeout=5)
+        proc.stdin.close()
+        proc.stdout.close()
+        proc.stderr.close()
+        return status, said.decode(errors="replace")
+
     def _report(self):
         report = f"--- UART0 ---\n{self.output}\n--- picocalc-sim ---\n{self.log}"
         if self._terminal is not None:

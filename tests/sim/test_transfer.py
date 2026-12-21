@@ -69,14 +69,17 @@ class TransferTest(unittest.TestCase):
         self.sim.send_bytes(EOT)
         self.assertEqual(self.sim.read_bytes(1), ACK)
 
-    def receive_file(self, command, size=128):
-        """Types a command that sends, and plays the part of the terminal program that receives."""
+    def receive_file(self, command):
+        """Types a command that sends, and plays the part of the terminal program that receives.
+        Returns what came and the kinds of block it came in."""
         self.sim.send(command + "\r")
         self.sim.read_past(b"start the XMODEM receive now\r\n")
         self.sim.send_bytes(b"C")
-        data, number = b"", 1
+        data, kinds, number = b"", b"", 1
         while (kind := self.sim.read_bytes(1)) != EOT:
-            self.assertEqual(kind, SOH if size == 128 else STX)
+            self.assertIn(kind, (SOH, STX))
+            kinds += kind
+            size = 128 if kind == SOH else 1024
             rest = self.sim.read_bytes(2 + size + 2)
             self.assertEqual(rest[:2], bytes([number & 0xff, ~number & 0xff]))
             self.assertEqual(crc16(rest[2:2 + size]), int.from_bytes(rest[-2:], "big"))
@@ -84,7 +87,7 @@ class TransferTest(unittest.TestCase):
             number += 1
             self.sim.send_bytes(ACK)
         self.sim.send_bytes(ACK)
-        return data
+        return data, kinds
 
     def test_receiving(self):
         self.start()
@@ -156,12 +159,14 @@ class TransferTest(unittest.TestCase):
         self.start()
         with open(os.path.join(STAGE, "bin", "echo"), "rb") as f:
             program = f.read()
-        data = self.receive_file("sx /bin/echo")
+        padded = program + PAD * (-len(program) % 128)
+        data, kinds = self.receive_file("sx /bin/echo")
         self.sim.expect("(?m)" + rf"sx: /bin/echo: {len(program)} bytes\n" + PROMPT)
-        self.assertEqual(data, program + PAD * (-len(program) % 128))
-        data = self.receive_file("sx -k /bin/echo", size=1024)
+        self.assertEqual((data, kinds), (padded, SOH * (len(padded) // 128)))
+        # large blocks for as long as the file fills them, and small ones for the rest
+        data, kinds = self.receive_file("sx -k /bin/echo")
         self.sim.expect("(?m)" + rf"sx: /bin/echo: {len(program)} bytes\n" + PROMPT)
-        self.assertEqual(data, program + PAD * (-len(program) % 1024))
+        self.assertEqual((data, kinds), (padded, STX * (len(program) // 1024) + SOH * (len(padded) % 1024 // 128)))
 
         # a block the receiver did not get whole is sent again
         self.assertEqual(self.command("printf 'a short file\\n' > /tmp/s"), "")
@@ -177,6 +182,35 @@ class TransferTest(unittest.TestCase):
         self.sim.expect("(?m)" + r"sx: /tmp/s: 13 bytes\n" + PROMPT)
         self.assertEqual(block, packet(1, b"a short file\n"))
         self.assertEqual(self.command("sx /nowhere"), "sx: /nowhere: No such file or directory\n")
+
+    def test_with_the_programs_a_terminal_program_runs(self):
+        # lrzsz's, which picocom, minicom and others run to send and receive a file
+        if not (os.path.exists("/usr/bin/sx") and os.path.exists("/usr/bin/rx")):
+            self.skipTest("lrzsz is not installed")
+        directory = tempfile.mkdtemp(prefix="pimix-xmodem-")
+        self.addCleanup(shutil.rmtree, directory, ignore_errors=True)
+        original = os.path.join(STAGE, "bin", "echo")
+        with open(original, "rb") as f:
+            program = f.read()
+        self.start()
+
+        for options in ([], ["-k"]):
+            self.sim.send("rx /tmp/got\r")
+            self.sim.read_past(b"start the XMODEM send now\r\n")
+            status, said = self.sim.run_on_port(["/usr/bin/sx", *options, original])
+            self.assertEqual(status, 0, said)
+            self.sim.expect("(?m)" + rf"rx: /tmp/got: {len(program) + -len(program) % 128} bytes\n" + PROMPT)
+            self.assertEqual(self.command("cmp /bin/echo /tmp/got"), "cmp: EOF on /bin/echo\n")
+
+        # lrzsz asks for blocks with a sum unless told to ask for a CRC
+        for number, options in enumerate(([], ["-c"])):
+            self.sim.send("sx /bin/echo\r")
+            self.sim.read_past(b"start the XMODEM receive now\r\n")
+            status, said = self.sim.run_on_port(["/usr/bin/rx", *options, f"got{number}"], cwd=directory)
+            self.assertEqual(status, 0, said)
+            self.sim.expect("(?m)" + rf"sx: /bin/echo: {len(program)} bytes\n" + PROMPT)
+            with open(os.path.join(directory, f"got{number}"), "rb") as f:
+                self.assertEqual(f.read(), program + PAD * (-len(program) % 128))
 
     def test_a_received_file_is_still_on_the_card_after_a_restart(self):
         directory = tempfile.mkdtemp(prefix="pimix-card-")
