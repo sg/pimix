@@ -17,6 +17,7 @@
 #include "lwip/netif.h"
 #include "lwip/tcpip.h"
 #include "net/net.h"
+#include "net/socket.h"
 #include "pico/bootrom.h"
 #include "pimix/abi.h"
 
@@ -463,6 +464,8 @@ static const struct file_ops led_ops = { .read = led_read, .write = led_write };
 void net_init(void)
 {
     tcpip_init(NULL, NULL);
+    if (sock_proc_init())
+        kprintf("net: no room in /proc for the connections\n");
     dev_register("wlan0", &wlan_ops, 0644, NULL);
     dev_register("led", &led_ops, 0664, NULL);
     if (!kthread_create("radio", radio_task, NULL, PRIO_KERNEL, 4096))

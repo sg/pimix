@@ -23,5 +23,7 @@ int sock_getopt(int fd, int level, int option, void *value, uint32_t *size);
 // Looks a host up by name, or reads an address written as numbers; -ENOENT if there is no such
 // host.
 int sock_resolve(const char *name, uint32_t *address);
+// Makes /proc/net/tcp and /proc/net/udp, which list the connections as Linux does.
+int sock_proc_init(void);
 
 #endif

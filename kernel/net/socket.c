@@ -6,10 +6,13 @@
 #include "core/kmem.h"
 #include "core/sched.h"
 #include "fs/poll.h"
+#include "fs/procfs.h"
 #include "fs/vfs.h"
 #include "lwip/api.h"
 #include "lwip/ip.h"
+#include "lwip/priv/tcp_priv.h"
 #include "lwip/tcp.h"
+#include "lwip/udp.h"
 #include "net/net.h"
 #include "pimix/abi.h"
 
@@ -42,9 +45,14 @@ struct sock {
     int32_t error;
     uint32_t receive_ticks;
     uint32_t send_ticks;
+    // the user whose program made it, for /proc/net
+    uint32_t uid;
+    struct list link;
 };
 
 static const struct file_ops socket_ops;
+// every socket a program has a descriptor for, changed and read with the network's lock held
+static struct list socks = { &socks, &socks };
 
 // Called by lwIP, which holds the lock, whenever something about a connection changes.
 static void changed(struct netconn *conn, enum netconn_evt what, u16_t len)
@@ -153,7 +161,9 @@ static struct sock *sock_new(struct netconn *conn, int type)
     if (s) {
         s->conn = conn;
         s->type = (uint8_t)type;
+        s->uid = cred_current()->euid;
         list_init(&s->wait.tasks);
+        list_init(&s->link);
     }
     return s;
 }
@@ -167,6 +177,9 @@ static int sock_install(struct sock *s, int flags)
 
     if (f) {
         f->data = s;
+        net_lock();
+        list_add_tail(&socks, &s->link);
+        net_unlock();
         fd = fd_install(f, 0, (flags & PIMIX_SOCK_CLOEXEC) != 0);
         if (fd < 0)
             file_put(f);
@@ -713,11 +726,95 @@ static void file_close(struct file *f)
 
     net_lock();
     netconn_set_callback_arg(s->conn, NULL);
+    list_del(&s->link);
     net_unlock();
     netconn_delete(s->conn);
     if (s->held)
         pbuf_free(s->held);
     kfree(s);
+}
+
+// The user of the program whose socket is this connection of lwIP's, found by comparing
+// pointers only, since lwIP's own connections (DHCP's and DNS's) keep something else there;
+// those, and connections no program has accepted yet, are the kernel's own.
+static uint32_t owner(const void *conn)
+{
+    for (struct list *n = socks.next; n != &socks; n = n->next) {
+        const struct sock *s = list_entry(n, struct sock, link);
+
+        if (conn && s->conn == conn)
+            return s->uid;
+    }
+    return 0;
+}
+
+// Linux's numbers for lwIP's states, in the order of enum tcp_state.
+static const uint8_t linux_state[] = { 7, 10, 2, 3, 1, 4, 5, 8, 11, 9, 6 };
+
+// A line of /proc/net/tcp or udp as Linux writes it, with 0 for the timers and the inode,
+// which Pimix does not keep; addresses are in the order of their bytes on the network.
+static void show_line(struct proc_text *t, unsigned n, const ip_addr_t *local, u16_t local_port,
+                      const ip_addr_t *remote, u16_t remote_port, unsigned state, unsigned send_q, unsigned receive_q,
+                      uint32_t uid)
+{
+    proc_printf(t, "%4u: %08lX:%04X %08lX:%04X %02X %08X:%08X 00:00000000 00000000 %5lu        0 0\n", n,
+                (unsigned long)ip4_addr_get_u32(ip_2_ip4(local)), local_port,
+                (unsigned long)ip4_addr_get_u32(ip_2_ip4(remote)), remote_port, state, send_q, receive_q,
+                (unsigned long)uid);
+}
+
+static const char net_header[] =
+    "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n";
+
+static void show_tcp_list(struct proc_text *t, unsigned *n, struct tcp_pcb *pcb)
+{
+    for (; pcb; pcb = pcb->next) {
+        // what has been taken from the program and not yet acknowledged, and what has arrived
+        // and not yet been taken by it
+        unsigned send_q = pcb->state > LISTEN ? (unsigned)(TCP_SND_BUF - tcp_sndbuf(pcb)) : 0;
+        unsigned receive_q = pcb->state > LISTEN && pcb->rcv_wnd < TCP_WND ? (unsigned)(TCP_WND - pcb->rcv_wnd) : 0;
+
+        show_line(t, (*n)++, &pcb->local_ip, pcb->local_port, &pcb->remote_ip, pcb->remote_port,
+                  linux_state[pcb->state], send_q, receive_q, owner(pcb->callback_arg));
+    }
+}
+
+static void show_tcp(struct proc_text *t)
+{
+    unsigned n = 0;
+
+    proc_printf(t, "%s", net_header);
+    net_lock();
+    for (struct tcp_pcb_listen *l = tcp_listen_pcbs.listen_pcbs; l; l = l->next)
+        show_line(t, n++, &l->local_ip, l->local_port, &l->remote_ip, 0, linux_state[LISTEN], 0, 0,
+                  owner(l->callback_arg));
+    // as on Linux, a socket that has been bound and has not listened or connected is left out
+    show_tcp_list(t, &n, tcp_active_pcbs);
+    show_tcp_list(t, &n, tcp_tw_pcbs);
+    net_unlock();
+}
+
+static void show_udp(struct proc_text *t)
+{
+    unsigned n = 0;
+
+    proc_printf(t, "%s", net_header);
+    net_lock();
+    for (struct udp_pcb *pcb = udp_pcbs; pcb; pcb = pcb->next) {
+        // DHCP's socket is connected to any address, so it still takes datagrams from anyone
+        int connected = (pcb->flags & UDP_FLAGS_CONNECTED) && !ip_addr_isany(&pcb->remote_ip);
+
+        show_line(t, n++, &pcb->local_ip, pcb->local_port, &pcb->remote_ip, pcb->remote_port, connected ? 1 : 7, 0,
+                  0, owner(pcb->recv_arg));
+    }
+    net_unlock();
+}
+
+int sock_proc_init(void)
+{
+    int err = proc_add("net/tcp", show_tcp);
+
+    return err ? err : proc_add("net/udp", show_udp);
 }
 
 static unsigned file_poll(struct file *f)

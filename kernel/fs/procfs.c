@@ -9,7 +9,7 @@
 #include "core/kmem.h"
 #include "fs/vfs.h"
 
-#define FILES_MAX 16
+#define FILES_MAX 24
 
 struct proc_text {
     char *buf;
@@ -19,10 +19,15 @@ struct proc_text {
     int failed;
 };
 
+// A file, or a directory when show is NULL.
 struct proc_file {
     struct vnode v;
     const char *name;
+    // what it is in: the root, or one of the directories here
+    struct vnode *dir;
     void (*show)(struct proc_text *t);
+    // a directory's name, which comes from the path given for a file in it
+    char dir_name[12];
 };
 
 static struct proc_file files[FILES_MAX];
@@ -59,49 +64,64 @@ void proc_printf(struct proc_text *t, const char *fmt, ...)
     }
 }
 
-static int proc_lookup(struct vnode *dir, const char *name, struct vnode **out)
+static struct proc_file *find(struct vnode *dir, const char *name, size_t len)
 {
-    (void)dir;
-    if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0) {
-        *out = vnode_ref(&root);
-        return 0;
-    }
-    for (unsigned i = 0; i < file_count; i++) {
-        if (strcmp(files[i].name, name) == 0) {
-            *out = vnode_ref(&files[i].v);
-            return 0;
-        }
-    }
-    return -ENOENT;
+    for (unsigned i = 0; i < file_count; i++)
+        if (files[i].dir == dir && strncmp(files[i].name, name, len) == 0 && files[i].name[len] == 0)
+            return &files[i];
+    return NULL;
 }
 
-static int proc_readdir(struct vnode *dir, uint64_t *pos, struct pimix_dirent *out, char *name)
+static int proc_lookup(struct vnode *dir, const char *name, struct vnode **out)
 {
-    (void)dir;
-    if (*pos < 2) {
-        strcpy(name, *pos == 0 ? "." : "..");
-        out->ino = root.ino;
-        out->type = PIMIX_DT_DIR;
-    } else if (*pos - 2 < file_count) {
-        const struct proc_file *f = &files[*pos - 2];
+    struct proc_file *f;
 
-        strcpy(name, f->name);
-        out->ino = f->v.ino;
-        out->type = PIMIX_DT_REG;
-    } else {
+    if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0) {
+        *out = vnode_ref(name[1] ? &root : dir);
         return 0;
     }
-    (*pos)++;
-    return 1;
+    f = find(dir, name, strlen(name));
+    if (!f)
+        return -ENOENT;
+    *out = vnode_ref(&f->v);
+    return 0;
+}
+
+// The position is 2 more than the index of the next entry to look at, after . and ..
+static int proc_readdir(struct vnode *dir, uint64_t *pos, struct pimix_dirent *out, char *name)
+{
+    if (*pos < 2) {
+        strcpy(name, *pos == 0 ? "." : "..");
+        out->ino = *pos == 0 ? dir->ino : root.ino;
+        out->type = PIMIX_DT_DIR;
+        (*pos)++;
+        return 1;
+    }
+    for (uint64_t i = *pos - 2; i < file_count; i++) {
+        const struct proc_file *f = &files[i];
+
+        if (f->dir != dir)
+            continue;
+        strcpy(name, f->name);
+        out->ino = f->v.ino;
+        out->type = f->show ? PIMIX_DT_REG : PIMIX_DT_DIR;
+        *pos = i + 3;
+        return 1;
+    }
+    *pos = file_count + 2;
+    return 0;
 }
 
 // The whole text is made again for each read, and the part asked for taken from it.
 static long proc_read(struct vnode *v, void *buf, size_t n, uint64_t offset)
 {
     struct proc_file *f = (struct proc_file *)v;
-    struct proc_text t = { .buf = kmalloc(256), .size = 256 };
+    struct proc_text t = { .buf = NULL, .size = 256 };
     long got = 0;
 
+    if (v == &root || !f->show)
+        return -EISDIR;
+    t.buf = kmalloc(t.size);
     if (!t.buf)
         return -ENOMEM;
     t.buf[0] = 0;
@@ -122,18 +142,51 @@ static const struct vnode_ops proc_ops = {
     .read = proc_read,
 };
 
-int proc_add(const char *name, void (*show)(struct proc_text *t))
+static struct proc_file *add(struct vnode *dir, const char *name, unsigned mode)
 {
     struct proc_file *f = &files[file_count];
 
     if (file_count == FILES_MAX)
-        return -ENOSPC;
-    vnode_init(&f->v, &proc_ops, &mount, S_IFREG | 0444);
+        return NULL;
+    vnode_init(&f->v, &proc_ops, &mount, mode);
     f->v.ino = file_count + 2;
-    f->v.nlink = 1;
+    f->v.nlink = S_ISDIR(mode) ? 2 : 1;
     f->name = name;
-    f->show = show;
+    f->dir = dir;
     file_count++;
+    return f;
+}
+
+int proc_add(const char *path, void (*show)(struct proc_text *t))
+{
+    const char *slash = strchr(path, '/');
+    struct vnode *dir = &root;
+    struct proc_file *f;
+
+    if (slash) {
+        size_t len = (size_t)(slash - path);
+
+        f = find(&root, path, len);
+        if (f && f->show)
+            return -ENOTDIR;
+        if (!f) {
+            if (len >= sizeof f->dir_name)
+                return -ENAMETOOLONG;
+            f = add(&root, NULL, S_IFDIR | 0555);
+            if (!f)
+                return -ENOSPC;
+            memcpy(f->dir_name, path, len);
+            f->dir_name[len] = 0;
+            f->name = f->dir_name;
+            root.nlink++;
+        }
+        dir = &f->v;
+        path = slash + 1;
+    }
+    f = add(dir, path, S_IFREG | 0444);
+    if (!f)
+        return -ENOSPC;
+    f->show = show;
     return 0;
 }
 
