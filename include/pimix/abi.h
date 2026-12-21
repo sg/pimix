@@ -289,6 +289,18 @@ struct pimix_winsize {
 // writes what is waiting to be written, and forgets what has been read
 #define PIMIX_BLKFLSBUF    0x4204
 
+// The request ioctl() takes on the screen's pixels, /dev/fb0: stores its size in a struct
+// pimix_fb_info. A pixel is 16 bits, low byte first: 5 of red, 6 of green and 5 of blue,
+// red in the highest. The file is the rows from the top, each from the left.
+#define PIMIX_FBGETINFO  0x4600
+
+struct pimix_fb_info {
+    uint32_t width;
+    uint32_t height;
+    uint32_t bits_per_pixel;
+    uint32_t row_bytes;
+};
+
 // The request ioctl() takes on a pin, /dev/gpio/N: waits until the pin's level changes in one
 // of the ways given in a struct pimix_gpio_wait, for at most timeout_ms milliseconds, or for
 // ever if that is 0, and stores the level the pin then has. It fails with ETIMEDOUT if the

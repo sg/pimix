@@ -85,6 +85,19 @@ static volatile uint8_t font_waiting;
 static struct waitq font_wait = WAITQ_INIT(font_wait);
 static struct mutex font_lock = MUTEX_INIT(font_lock);
 
+// What the frame buffer's device asks of the task: to take the screen from the terminals or
+// give it back, or to draw rows of pixels. While it has the screen, terminals go on taking
+// what is written to them and draw none of it.
+enum { ASK_NOTHING, ASK_TAKE, ASK_GIVE, ASK_DRAW };
+static struct {
+    volatile uint8_t what;
+    unsigned y, rows;
+    const uint16_t *pixels;
+} asked;
+static uint8_t pictures;
+static struct waitq asked_wait = WAITQ_INIT(asked_wait);
+static struct mutex asked_lock = MUTEX_INIT(asked_lock);
+
 static struct waitq wake = WAITQ_INIT(wake);
 // set once the task has the panel and the first terminal ready, and when the machine is
 // stopping and the task will not run again
@@ -160,6 +173,12 @@ static void draw_cell(struct vt *vt, unsigned y, unsigned x, int as_cursor)
     lcd_draw(x * font.width, y * font.height, font.width, font.height, pixels);
 }
 
+// Whether what is written to a terminal is to be drawn as well as remembered.
+static int on_screen(const struct vt *vt)
+{
+    return vt == seen && !pictures;
+}
+
 static void cursor_hide(void)
 {
     if (cursor_drawn) {
@@ -170,7 +189,7 @@ static void cursor_hide(void)
 
 static void cursor_show(void)
 {
-    if (!cursor_drawn && seen->cursor_on && blink_on && seen->cells) {
+    if (!cursor_drawn && !pictures && seen->cursor_on && blink_on && seen->cells) {
         draw_cell(seen, seen->y, seen->x, 1);
         cursor_drawn = 1;
     }
@@ -184,7 +203,7 @@ static void set_cell(struct vt *vt, unsigned y, unsigned x, struct cell c)
     if (at->glyph == c.glyph && at->attr == c.attr)
         return;
     *at = c;
-    if (vt == seen)
+    if (on_screen(vt))
         draw_cell(vt, y, x, 0);
 }
 
@@ -202,13 +221,15 @@ static void erase(struct vt *vt, unsigned y, unsigned x0, unsigned x1)
             changed = 1;
         }
     }
-    if (changed && vt == seen)
+    if (changed && on_screen(vt))
         lcd_fill(x0 * font.width, y * font.height, (x1 - x0) * font.width, font.height, palette[(b.attr >> 4) & 7]);
 }
 
 // Draws the whole of a terminal, whatever the panel shows now.
 static void redraw(struct vt *vt)
 {
+    if (pictures)
+        return;
     lcd_scroll_reset();
     lcd_fill(0, 0, LCD_WIDTH, LCD_HEIGHT, palette[DEFAULT_BG]);
     for (unsigned y = 0; y < rows; y++)
@@ -241,7 +262,7 @@ static void scroll_up(struct vt *vt, unsigned first, unsigned last, unsigned n)
         n = last - first + 1;
     if (!n)
         return;
-    if (vt == seen && first == 0 && last == rows - 1) {
+    if (on_screen(vt) && first == 0 && last == rows - 1) {
         // the whole screen: the panel moves its picture, and only the new rows are drawn
         memmove(cell_at(vt, 0, 0), cell_at(vt, n, 0), (rows - n) * MAX_COLS * sizeof(struct cell));
         for (unsigned y = rows - n; y < rows; y++)
@@ -266,7 +287,7 @@ static void scroll_down(struct vt *vt, unsigned first, unsigned last, unsigned n
         n = last - first + 1;
     if (!n)
         return;
-    if (vt == seen && first == 0 && last == rows - 1) {
+    if (on_screen(vt) && first == 0 && last == rows - 1) {
         memmove(cell_at(vt, n, 0), cell_at(vt, 0, 0), (rows - n) * MAX_COLS * sizeof(struct cell));
         for (unsigned y = 0; y < n; y++)
             for (unsigned x = 0; x < cols; x++)
@@ -897,7 +918,7 @@ static int drain_log(void)
 
 static int work_waiting(void)
 {
-    if (log_waiting || blink_waiting || font_waiting || wanted != (uint8_t)(seen - vts))
+    if (log_waiting || blink_waiting || font_waiting || asked.what || wanted != (uint8_t)(seen - vts))
         return 1;
     for (unsigned i = 0; i < VT_COUNT; i++)
         if (vts[i].out_count && !vts[i].tty.stopped)
@@ -927,6 +948,7 @@ static void log_grew(int now)
     // whatever the task was in the middle of.
     if (!stopping) {
         stopping = 1;
+        pictures = 0;
         lcd_recover();
         seen = &vts[0];
         redraw(seen);
@@ -972,6 +994,22 @@ static void console_task(void *arg)
             show(&vts[wanted]);
             wanted = (uint8_t)(seen - vts);
         }
+        if (asked.what) {
+            if (asked.what == ASK_TAKE) {
+                pictures = 1;
+                lcd_scroll_reset();
+                lcd_fill(0, 0, LCD_WIDTH, LCD_HEIGHT, 0);
+            } else if (asked.what == ASK_GIVE) {
+                pictures = 0;
+                redraw(seen);
+            } else if (pictures) {
+                lcd_draw(0, asked.y, LCD_WIDTH, asked.rows, asked.pixels);
+            }
+            state = irq_save();
+            asked.what = ASK_NOTHING;
+            waitq_wake_all(&asked_wait);
+            irq_restore(state);
+        }
         // The kernel's messages go first and whole, so that none is cut in two by what a
         // program writes. The terminals then get a share each in turn, so that one that is
         // written to without end does not keep the others waiting.
@@ -982,7 +1020,7 @@ static void console_task(void *arg)
             for (unsigned i = 0; i < VT_COUNT; i++)
                 more |= drain(&vts[i]);
             wrote |= more;
-            if (font_waiting || wanted != seen - vts)
+            if (font_waiting || asked.what || wanted != seen - vts)
                 break;
         }
         // the cursor stays lit while things are being written, and blinks once they stop
@@ -1062,6 +1100,38 @@ static int set_font(const struct pimix_vt_font *given)
     irq_restore(state);
     mutex_unlock(&font_lock);
     return 0;
+}
+
+// Hands one thing to the task that draws and waits until it has done it.
+static void ask(uint8_t what, unsigned y, unsigned count, const uint16_t *pixels)
+{
+    mutex_lock(&asked_lock);
+
+    uint32_t state = irq_save();
+
+    asked.y = y;
+    asked.rows = count;
+    asked.pixels = pixels;
+    asked.what = what;
+    waitq_wake_one(&wake);
+    while (asked.what)
+        waitq_sleep(&asked_wait, 0);
+    irq_restore(state);
+    mutex_unlock(&asked_lock);
+}
+
+int vt_pictures(int on)
+{
+    if (!ready || stopping)
+        return -ENXIO;
+    ask(on ? ASK_TAKE : ASK_GIVE, 0, 0, NULL);
+    return 0;
+}
+
+void vt_draw_rows(unsigned y, unsigned count, const uint16_t *pixels)
+{
+    if (ready && !stopping && count && y < LCD_HEIGHT && count <= LCD_HEIGHT - y)
+        ask(ASK_DRAW, y, count, pixels);
 }
 
 static int ioctl(struct tty *tty, unsigned long request, void *arg)

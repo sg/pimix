@@ -82,6 +82,7 @@ set(PIMIX_PROCESS_SOURCES
     ${CMAKE_SOURCE_DIR}/kernel/fs/vfs.c
     ${CMAKE_SOURCE_DIR}/kernel/tty/job.c
     ${CMAKE_SOURCE_DIR}/kernel/tty/tty.c
+    ${CMAKE_SOURCE_DIR}/kernel/tty/fb.c
     ${CMAKE_SOURCE_DIR}/kernel/tty/vt.c
 )
 

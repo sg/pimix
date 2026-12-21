@@ -27,6 +27,7 @@
 #include "fs/tmpfs.h"
 #include "fs/vfs.h"
 #include "tty/tty.h"
+#include "tty/fb.h"
 #include "tty/vt.h"
 
 extern const uint8_t bootfs_start[], bootfs_end[];
@@ -77,6 +78,8 @@ static void boot(void *arg)
     err = tty_register(serial, "ttyS0");
     if (!err)
         err = vt_init();
+    if (!err)
+        err = fb_init();
     if (!err)
         err = tty_register_console(serial, vt_tty(0));
     if (!err)

@@ -131,5 +131,45 @@ class ChipTest(DeviceCase):
         self.assertNotIn("still here\n", self.sim.output.split("sleep 20; echo still here")[-1])
 
 
+class ScreenTest(DeviceCase):
+    def test_pixels(self):
+        # two rows of red, low byte first, and one of green
+        self.command("i=0; while [ $i -lt 320 ]; do printf '\\000\\370'; i=$((i+1)); done > /tmp/red")
+        self.command("i=0; while [ $i -lt 320 ]; do printf '\\340\\007'; i=$((i+1)); done > /tmp/green")
+        before = self.sim.screen()
+        self.assertRegex(before.text, r"\S")
+
+        # the screen is the program's for as long as it has the device open
+        self.command("(cat /tmp/red /tmp/red; sleep 20000000) > /dev/fb0 &")
+        self.command("dd if=/tmp/green of=/dev/fb0 bs=640 seek=100 2>/dev/null")
+        # what is written to a terminal meanwhile is kept for later
+        self.command("echo behind the picture > /dev/tty0")
+        deadline = time.monotonic() + 10
+        while (screen := self.sim.screen()).pixels[100][319] == (0, 0, 0) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertEqual(screen.pixels[2], [(0, 0, 0)] * 320)
+        self.assertEqual(screen.pixels[100][0], screen.pixels[100][319])
+        self.assertNotEqual(screen.pixels[100][0], screen.pixels[0][0])
+        self.assertEqual(screen.pixels[0], screen.pixels[1])
+        # A picocalc-sim without the fix on its protection branch shows the wrong colours.
+        if before.colours(0, 1)[1] != (173, 182, 107):
+            self.assertEqual(screen.pixels[0], [(255, 0, 0)] * 320)
+            self.assertEqual(screen.pixels[100], [(0, 255, 0)] * 320)
+        self.assertEqual(sum(row != [(0, 0, 0)] * 320 for row in screen.pixels), 3)
+
+        # what was written can be read back, and the size is that of the whole screen
+        self.assertEqual(self.command("dd if=/dev/fb0 bs=640 skip=100 count=1 2>/dev/null | cmp - /tmp/green; echo $?"), "0\n")
+        self.command("dd if=/dev/zero of=/tmp/black bs=640 count=1 2>/dev/null")
+        self.assertEqual(self.command("dd if=/dev/fb0 bs=640 skip=99 count=1 2>/dev/null | cmp - /tmp/black; echo $?"), "0\n")
+        self.assertEqual(self.command("wc -c < /dev/fb0"), "204800\n")
+
+        # the terminals have the screen again when the last program closes the device
+        self.command("kill %1")
+        deadline = time.monotonic() + 10
+        while "behind the picture" not in (after := self.sim.screen()).text and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertEqual(after.text, before.text + " behind the picture")
+
+
 if __name__ == "__main__":
     unittest.main()

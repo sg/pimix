@@ -2,6 +2,7 @@
 #define PIMIX_TTY_VT_H
 
 #include <stddef.h>
+#include <stdint.h>
 
 #include "tty/tty.h"
 
@@ -18,6 +19,11 @@ struct tty *vt_tty(unsigned n);
 void vt_key(const char *bytes, size_t n);
 // Puts another terminal on the screen.
 void vt_switch(unsigned n);
+// For the frame buffer's device. The first takes the screen from the terminals and clears
+// it, or gives it back to them, and the second draws whole rows of pixels while the
+// terminals do not have it. Both wait for the task that draws to have done it.
+int vt_pictures(int on);
+void vt_draw_rows(unsigned y, unsigned count, const uint16_t *pixels);
 // Whether the program at the terminal on the screen has asked for the cursor keys to send
 // their other sequences (DECCKM).
 int vt_application_keys(void);
