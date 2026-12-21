@@ -444,6 +444,11 @@ static int mount_fs(const char *source, const char *type, uint32_t flags, const 
         // claimed before the file system reads it, which is a sleep in which another mount of
         // the same device could otherwise begin
         dev->mounted = 1;
+        err = blockdev_get(dev);
+        if (err) {
+            dev->mounted = 0;
+            return err;
+        }
         bcache_forget(dev);
     }
     if (t) {
@@ -457,8 +462,10 @@ static int mount_fs(const char *source, const char *type, uint32_t flags, const 
         }
     }
     if (err) {
-        if (dev)
+        if (dev) {
             dev->mounted = 0;
+            blockdev_put(dev);
+        }
         return err;
     }
     (*out)->bdev = dev;
@@ -561,6 +568,7 @@ int vfs_umount(const char *target)
     if (dev) {
         err = bcache_sync(dev);
         dev->mounted = 0;
+        blockdev_put(dev);
     }
     vnode_put(covers);
     mount_unuse(parent);

@@ -17,6 +17,11 @@ struct blockdev_ops {
     // Both may sleep, take buf anywhere in memory, and return 0 or an error.
     int (*read)(struct blockdev *dev, uint32_t sector, uint32_t count, void *buf);
     int (*write)(struct blockdev *dev, uint32_t sector, uint32_t count, const void *buf);
+    // For a device that is something only while it is in use: called when it is opened or
+    // mounted and was neither, which an error refuses, and when it is no longer either. Both
+    // may sleep, and both may be NULL.
+    int (*start)(struct blockdev *dev);
+    void (*stop)(struct blockdev *dev);
 };
 
 struct blockdev {
@@ -36,6 +41,8 @@ struct blockdev {
     uint8_t type;
     uint8_t readonly;
     uint8_t mounted;
+    // how many open files and mounts a whole device has, its partitions' included
+    uint16_t users;
 };
 
 // Makes /dev/NAME for the device and for each of its partitions.
@@ -47,6 +54,11 @@ void blockdev_changed(struct blockdev *dev, uint32_t sectors);
 int blockdev_rescan(struct blockdev *dev);
 // The device a file under /dev stands for, or NULL if it is not a block device.
 struct blockdev *blockdev_of(struct vnode *v);
+
+// Counts one more use of the device, starting it if it was not in use, and one fewer, which
+// writes what the cache holds for it before it is stopped.
+int blockdev_get(struct blockdev *dev);
+void blockdev_put(struct blockdev *dev);
 
 // Straight to the device, past the cache.
 int blockdev_read(struct blockdev *dev, uint32_t sector, uint32_t count, void *buf);

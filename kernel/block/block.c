@@ -142,10 +142,39 @@ int blockdev_rescan(struct blockdev *dev)
     return err;
 }
 
+int blockdev_get(struct blockdev *dev)
+{
+    struct blockdev *whole = dev->whole ? dev->whole : dev;
+
+    if (!whole->users && whole->ops->start) {
+        int err = whole->ops->start(whole);
+
+        if (err)
+            return err;
+    }
+    whole->users++;
+    return 0;
+}
+
+void blockdev_put(struct blockdev *dev)
+{
+    struct blockdev *whole = dev->whole ? dev->whole : dev;
+
+    if (whole->users > 1 || !whole->ops->stop) {
+        whole->users--;
+        return;
+    }
+    // counted as in use until this is done, since writing sleeps and another may open it
+    bcache_sync(whole);
+    if (!--whole->users)
+        whole->ops->stop(whole);
+}
+
 static int block_open(struct file *f)
 {
     struct blockdev *dev = f->data;
     struct opened *o;
+    int err;
 
     f->data = NULL;
     if (!dev->sectors)
@@ -157,9 +186,14 @@ static int block_open(struct file *f)
         if (dev->mounted || (dev->whole && dev->whole->mounted) || (dev->parts && any_mounted(dev)))
             return -EBUSY;
     }
+    err = blockdev_get(dev);
+    if (err)
+        return err;
     o = kmalloc(sizeof *o);
-    if (!o)
+    if (!o) {
+        blockdev_put(dev);
         return -ENOMEM;
+    }
     // a mounted file system's view of its device is the one that counts, and is left alone
     if (!dev->mounted)
         bcache_forget(dev);
@@ -254,7 +288,10 @@ static void block_close(struct file *f)
     // what a program such as mkfs wrote is on the device by the time it has ended
     if (dev && (f->flags & PIMIX_O_ACCMODE) != PIMIX_O_RDONLY)
         bcache_sync(dev);
-    kfree(f->data);
+    if (f->data) {
+        blockdev_put(((struct opened *)f->data)->dev);
+        kfree(f->data);
+    }
 }
 
 static const struct file_ops block_ops = {
