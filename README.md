@@ -56,7 +56,8 @@ Needed on the build machine:
 - the Pico SDK 2.3.1 in `../pico-sdk`, or wherever `PICO_SDK_PATH` says
 - a native `gcc` for the tests that run on the build machine
 - picocalc-sim in `../picocalc_sim/build/picocalc-sim`, or wherever `PICOCALC_SIM` says, for the
-  tests that run in the simulator
+  tests that run in the simulator; `PICOCALC_SIM_ARGS` adds options to every run of it, such as
+  `--rp2350-rom A2` to test on the first RP2350s
 
 ```sh
 third_party/fetch.sh    # once: clones picolibc, sbase and the C compiler at fixed versions
@@ -362,7 +363,8 @@ boards have) a pin set to `down` can be read only by switching its input on for 
 the read, so `gpio PIN wait` looks at such a pin 100 times a second instead of being told of
 each edge. An edge is noticed up to a hundredth of a second late, and **a pulse shorter than
 that can be missed altogether**. For fast signals on those chips use `up`, or `in` with a
-pull-down resistor on the board. Pins set to `up` or `in` are not affected.
+pull-down resistor on the board. Pins set to `up` or `in` are not affected. A pin that no
+driver holds has its input switched off, so that on those chips it rests low and not near 2 V.
 
 **Square waves.** `echo 1000 25 > /dev/pwm/4` puts 1000 Hz on pin 4, high for 25% of each wave
 (50% if no second number is given); `echo off > /dev/pwm/4` stops it. From 10 Hz to 1 MHz. Pins

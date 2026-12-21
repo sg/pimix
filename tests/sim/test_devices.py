@@ -123,6 +123,28 @@ class PinTest(DeviceCase):
         self.command("gpio 5 in")
 
 
+
+class FirstChipTest(DeviceCase):
+    """The A2, the first RP2350, is on some Pico Plus 2 W boards."""
+    ARGS = ("--rp2350-rom", "A2")
+
+    def test_a_pulled_down_pin(self):
+        # erratum E9 keeps a pin that was high from falling to its pull-down while its input
+        # buffer is on, so the driver has the buffer on only while it reads the pin
+        self.assertEqual(self.command("gpio 28 up; gpio 28; gpio 28 down; gpio 28"), "1\n0\n")
+        self.drive(28, 1)
+        self.sim.script("pin 28 z")
+        self.assertEqual(self.command("gpio 28"), "0\n")
+        # with the buffer off there are no edge interrupts, and a wait looks at the pin each tick
+        self.sim.send("gpio 28 wait rise\r")
+        time.sleep(0.2)
+        self.sim.script("pin 28 1")
+        self.sim.expect("(?m)" + r"gpio 28 wait rise\n1\n" + PROMPT)
+        self.sim.send("gpio 28 wait fall\r")
+        time.sleep(0.2)
+        self.sim.script("pin 28 z")
+        self.sim.expect("(?m)" + r"gpio 28 wait fall\n0\n" + PROMPT)
+
 class ChipTest(DeviceCase):
     def test_the_converter(self):
         self.assertEqual(self.command("ls /dev/adc"), "2\ntemp\nvsys\n")

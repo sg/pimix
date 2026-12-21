@@ -2,6 +2,7 @@
 
 import os
 import re
+import shlex
 import shutil
 import socket
 import subprocess
@@ -55,7 +56,8 @@ class Simulator:
             command += ["--script", fifo]
         elif not throttled:
             command += ["--unthrottled"]
-        command += list(args) + [uf2]
+        # PICOCALC_SIM_ARGS, such as --rp2350-rom A2, comes first so that a test's own options win
+        command += shlex.split(os.environ.get("PICOCALC_SIM_ARGS", "")) + list(args) + [uf2]
         self._proc = subprocess.Popen(command, stdin=subprocess.DEVNULL,
                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self._uart = bytearray()
