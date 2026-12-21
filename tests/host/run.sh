@@ -25,9 +25,9 @@ printf 'an added file\n' > "$work/added"
     --dir tmp=1777 --dir var/empty "$work/root"
 
 # FAT volumes for the FAT driver's test: empty ones from mkfs.fat, the third with clusters of
-# 16 KB that do not begin where the block cache's pieces do, and a card from the simulator's
-# tool that has files on it. Without dosfstools that test is left out; without the tool, the
-# part of it that reads the card is.
+# 16 KB that do not begin where the block cache's pieces do, two from Pimix's own mkfs.fat,
+# and a card from the simulator's tool that has files on it. Without dosfstools that test is
+# left out; without the tool, the part of it that reads the card is.
 PATH=$PATH:/usr/sbin:/sbin
 mkcard=${PICOCALC_MKCARD:-$(dirname "${PICOCALC_SIM:-$repo/../picocalc_sim/build/picocalc-sim}")/tools/mkcard/picocalc-sim-mkcard}
 fat=0
@@ -36,6 +36,12 @@ if command -v mkfs.fat > /dev/null && command -v fsck.fat > /dev/null; then
     mkfs.fat -F 16 -s 4 -C "$work/fat16.img" 10240 > /dev/null
     mkfs.fat -F 32 -s 1 -C "$work/fat32.img" 36000 > /dev/null
     mkfs.fat -F 16 -s 32 -a -R 3 -C "$work/fat16big.img" 70000 > /dev/null
+    ${CC:-cc} -std=c11 -D_XOPEN_SOURCE=700 -Wall -Wextra -g -O1 -fsanitize=address,undefined \
+        -fno-sanitize-recover=undefined -o "$work/mkfs.fat" "$repo/user/bin/mkfs.fat.c"
+    truncate -s 6M "$work/own16.img"
+    truncate -s 40M "$work/own32.img"
+    "$work/mkfs.fat" "$work/own16.img" > /dev/null
+    "$work/mkfs.fat" -n 'PIMIX CARD' "$work/own32.img" > /dev/null
     if [ -x "$mkcard" ]; then
         mkdir -p "$work/card/sub"
         printf 'hello\n' > "$work/card/hello.txt"

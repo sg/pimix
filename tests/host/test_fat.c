@@ -1205,6 +1205,8 @@ int main(int argc, char **argv)
     test_volume("fat16.img", 1);
     test_volume("fat32.img", 0);
     test_large_clusters("fat16big.img");
+    test_volume("own16.img", 1);
+    test_volume("own32.img", 0);
     test_card("card.img");
     test_foreign_entries("fat16.img");
     test_not_fat("fat16.img");
