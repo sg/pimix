@@ -4,6 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "core/mpu.h"
 #include "core/list.h"
 #include "core/lock.h"
 #include "core/timer.h"
@@ -63,6 +64,8 @@ struct task {
     uint32_t signal_due;
     // NULL for a task that only ever runs kernel code
     struct process *proc;
+    // the PSRAM the task's program may touch: its data, and its code if that is not in flash
+    struct mem_span user_mem[2];
     // on a run queue, a wait queue or the list of dead tasks, according to state
     struct list link;
     struct list all;

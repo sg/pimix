@@ -47,6 +47,8 @@ static struct task idle_task = {
     .link = { &idle_task.link, &idle_task.link },
     .timer = { .link = { &idle_task.timer.link, &idle_task.timer.link } },
 };
+__attribute__((weak)) void mpu_user(const struct mem_span span[2]);
+
 struct task *current_task = &idle_task;
 
 static struct list run_queue[TASK_PRIORITIES + 1];
@@ -137,6 +139,9 @@ struct task *sched_pick(void)
         next->switches++;
         switch_count++;
         current_task = next;
+        // firmware built without the process layer has no programs to confine
+        if (mpu_user)
+            mpu_user(next->user_mem);
     }
     return next;
 }

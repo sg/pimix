@@ -305,10 +305,16 @@ class SystemTest(unittest.TestCase):
         self.assertEqual(self.command("jobs; echo none"), "none\n")
 
     def test_protection(self):
-        """A program is stopped at the kernel's memory and at the end of its own stack."""
+        """A program is stopped at the kernel's memory, at another process's, at the end of
+        its own stack, and when it runs what it wrote."""
         if self.command("crash kernel-read > /dev/null; echo $?") == "0\n":
             self.skipTest("this picocalc-sim does not enforce memory protection")
-        for what in ("kernel-read", "kernel-write", "overflow"):
+        # the kernel refuses to fetch the other process's memory, and then the processor does
+        self.assertRegex(self.command("crash other; echo status $?"),
+                         r"^pid \d+ \(crash\) killed: MemManage, access to a protected address, pc 1[0-9a-f]{7}, "
+                         r"address 11[0-9a-f]{6}\n"
+                         rf"crash: the reader was ended by signal {int(SEGV) - 128}\nstatus 0\n$")
+        for what in ("kernel-read", "kernel-write", "overflow", "run-data"):
             with self.subTest(what=what):
                 result = self.command(f"crash {what}; echo status $?")
                 self.assertIn("Segmentation fault", result)

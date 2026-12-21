@@ -31,6 +31,7 @@ struct image {
     uint8_t *block;
     size_t block_size;
     void *text_copy;
+    size_t text_size;
     struct program *program;
     uint32_t brk;
     // where the exception frame that starts the program is
@@ -287,6 +288,7 @@ static int image_build(const uint8_t *file, size_t size, const char *const argv[
         im->text_copy = pmem_alloc(l.text_size);
         if (!im->text_copy)
             return -ENOMEM;
+        im->text_size = l.text_size;
         memcpy(im->text_copy, file + l.text_offset, l.text_size);
         text = (uintptr_t)im->text_copy;
     }
@@ -321,12 +323,41 @@ static int image_build(const uint8_t *file, size_t size, const char *const argv[
     return 0;
 }
 
+static uint32_t whole_pages(size_t size)
+{
+    return (uint32_t)((size + PMEM_PAGE_SIZE - 1) & ~(size_t)(PMEM_PAGE_SIZE - 1));
+}
+
+// Sets which memory the task's program may touch: the process's own, or its parent's for as
+// long as it runs in that. The processor is told at once if the task is the one running.
+static void memory_protect(const struct process *p, struct task *t)
+{
+    const struct process *owner = p->lender ? p->lender : p;
+    struct mem_span data = { 0, 0 }, text = { 0, 0 };
+
+    if (owner->block)
+        data = (struct mem_span){ (uint32_t)owner->block, (uint32_t)owner->block_size };
+    if (owner->text_copy)
+        text = (struct mem_span){ (uint32_t)owner->text_copy, whole_pages(owner->text_size) };
+    else if (owner->program)
+        text = (struct mem_span){ (uint32_t)owner->program->bytes, whole_pages(owner->program->size) };
+
+    uint32_t state = irq_save();
+
+    t->user_mem[0] = data;
+    t->user_mem[1] = text;
+    if (t == current_task)
+        mpu_user(t->user_mem);
+    irq_restore(state);
+}
+
 // Points the task at a program that has yet to run its first instruction.
 static void image_install(struct process *p, struct task *t, const struct image *im)
 {
     p->block = im->block;
     p->block_size = im->block_size;
     p->text_copy = im->text_copy;
+    p->text_size = im->text_size;
     p->program = im->program;
     p->brk_min = p->brk = im->brk;
 
@@ -336,6 +367,7 @@ static void image_install(struct process *p, struct task *t, const struct image 
     t->uregs.psp = im->sp;
     t->uregs.exc_return = EXC_RETURN_TASK;
     t->ustack_limit = p->brk;
+    memory_protect(p, t);
 }
 
 static void set_brk(struct process *p, uint32_t brk)
@@ -364,6 +396,8 @@ static void memory_release(struct process *p)
     p->block = NULL;
     p->text_copy = NULL;
     p->program = NULL;
+    if (p->task)
+        memory_protect(p, p->task);
 }
 
 // A copy in kernel memory of the actions spawn() was given, with the paths they refer to
@@ -686,6 +720,7 @@ int process_vfork(void)
     p->block_size = parent->block_size;
     p->brk_min = parent->brk_min;
     p->brk = parent->brk;
+    memory_protect(p, child);
     p->parent = parent;
     p->pid = pid_alloc();
     signal_inherit(p, parent);

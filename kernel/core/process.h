@@ -53,6 +53,7 @@ struct process {
     size_t block_size;
     // the text in PSRAM, for a file that could not be run from where it lay
     void *text_copy;
+    size_t text_size;
     // the whole executable file in PSRAM, for one whose bytes are not in flash
     struct program *program;
     // for a process made by vfork() that has not yet run a program of its own: the parent,
