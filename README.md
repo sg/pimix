@@ -26,11 +26,12 @@ What exists so far:
 - `init`, a shell with job control, the utilities of
   [sbase](https://core.suckless.org/sbase/), and the kilo editor.
 - The SD card: the card and its partitions as devices, with a cache that writes behind; the
-  ext2 file system; `mount`, `umount` and `df`; files sent and received over the serial port
-  with XMODEM.
+  ext2 and FAT file systems; `mount`, `umount` and `df`; `fdisk`, `mkfs.fat`, `mkfs.ext2` and
+  `fsck.ext2`; files sent and received over the serial port with XMODEM.
+- `/proc`, and `ps`, `free` and `dmesg`, which read it.
 
-Not yet: FAT, making and checking file systems on the device, the network, a compiler on the
-device. What is written anywhere but the SD card is in memory, and is lost at power-off.
+Not yet: the network, a compiler on the device. What is written anywhere but the SD card is in
+memory, and is lost at power-off.
 
 ## Building
 
@@ -201,14 +202,17 @@ put in or taken out:
 
 Pimix keeps its files in an **ext2** file system, which is what Linux's `mke2fs -t ext2`
 makes: ext3 and ext4 as Linux makes them now have features it does not read, and it says so.
-FAT, which the PicoCalc's boot loader and a PC want the first partition to be, is not read
-yet. When the system starts, `/etc/rc` runs `mount -a`, which mounts what `/etc/fstab` lists:
+It also reads and writes **FAT16 and FAT32** with long file names (`vfat` to `mount`), which
+is what the PicoCalc's boot loader and a PC want the first partition to be. FAT has no owners,
+permissions, links or device files, so it is for carrying files to and from other machines
+and not for the system's own. When the system starts, `/etc/rc` runs `mount -a`, which mounts
+what `/etc/fstab` lists:
 
 | What | Where | Unless |
 | --- | --- | --- |
-| the second partition | `/mnt/sd` | there is no card |
+| the second partition | `/mnt/sd` | there is no card, or no such partition |
 | its `home`, `usr`, `var` and `etc` directories | `/home`, `/usr`, `/var` and `/etc` | the card has no such directory |
-| the first partition | `/mnt/fat` | always, until FAT is read; `mount` says so at each start |
+| the first partition | `/mnt/fat` | there is no card |
 
 So a card with a `home` directory makes `/home` last, and one without is still there at
 `/mnt/sd`. To have `/etc` last too, copy it once (`cp -r /etc /mnt/sd/etc`); the card's copy
