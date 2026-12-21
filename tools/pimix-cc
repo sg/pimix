@@ -69,6 +69,7 @@ if echo "$relocs" | grep -q '^0'; then
     fail "has relocations in its text; was something compiled without pimix-cc?"
 fi
 # these instructions never succeed on PSRAM, where a program's data is
-if "${TOOLS}objdump" -d "$output" | grep -qE '\b(ldrex|strex)[bhd]?\b'; then
-    fail "uses LDREX or STREX (atomic operations or locks), which hang on Pimix"
+# only the instruction column is looked at, since a program's own text may hold the words
+if "${TOOLS}objdump" -d "$output" | awk -F'\t' '$3 ~ /^(ldrex|strex|ldaex|stlex)[bhd]?(\.w)?$/ { found = 1 } END { exit !found }'; then
+    fail "uses LDREX, STREX, LDAEX or STLEX (atomic operations or locks), which hang on Pimix"
 fi
