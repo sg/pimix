@@ -78,9 +78,9 @@ class SystemTest(unittest.TestCase):
         # long, since the simulator's clock runs ahead while nothing is typed
         self.assertRegex(self.command("sleep 1000000 &"), r"^\[1\] \d+\n$")
         listing = self.command("ps")
-        self.assertRegex(listing, r"(?m)^ +1 +0 +1 S +- +\d+ +0:00 init$")
-        self.assertRegex(listing, r"(?m)^ +\d+ +\d+ +\d+ S +ttyS0 +\d+ +0:00 sleep$")
-        self.assertRegex(listing, r"(?m)^ +\d+ +\d+ +\d+ R +ttyS0 +\d+ +0:00 ps$")
+        self.assertRegex(listing, r"(?m)^root +1 +0 +1 S +- +\d+ +0:00 init$")
+        self.assertRegex(listing, r"(?m)^root +\d+ +\d+ +\d+ S +ttyS0 +\d+ +0:00 sleep$")
+        self.assertRegex(listing, r"(?m)^root +\d+ +\d+ +\d+ R +ttyS0 +\d+ +0:00 ps$")
         self.assertEqual(self.command("kill %1; wait %1; ps | grep -c sleep"), "0\n")
         memory = self.command("free")
         self.assertRegex(memory, r"(?m)^Memory: +8192 +\d+ +\d+ +\d+ +\d+ +512$")
@@ -92,7 +92,7 @@ class SystemTest(unittest.TestCase):
         # a number that /etc/passwd and /etc/group do not have is still an owner
         self.assertRegex(self.command("touch /tmp/f; chown 5:7 /tmp/f; ls -l /tmp/f"), r"^-rw-r--r-- +1 5 +7 +0 .* /tmp/f\n$")
         self.assertRegex(self.command("chown root:root /tmp/f; ls -l /tmp/f"), r"^-rw-r--r-- +1 root +root +0 .* /tmp/f\n$")
-        self.assertIn("nobody", self.command("chown nobody /tmp/f"))
+        self.assertIn("no-such-user", self.command("chown no-such-user /tmp/f"))
 
     def test_mounting(self):
         at_start = "none on / type tmpfs (rw)\nnone on /dev type tmpfs (rw)\nnone on /proc type proc (rw)\n"

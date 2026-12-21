@@ -1005,7 +1005,7 @@ static void test_running_out_of_memory(void)
 
 static void become(uint32_t uid, uint32_t gid)
 {
-    current_cred = (struct cred){ uid, uid, gid, gid };
+    current_cred = (struct cred){ .uid = uid, .euid = uid, .gid = gid, .egid = gid };
 }
 
 static void test_permissions(void)
