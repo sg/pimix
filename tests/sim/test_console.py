@@ -196,12 +196,13 @@ class ConsoleTest(unittest.TestCase):
         # the VT100's line-drawing set, and the same characters in UTF-8
         screen = self.draw(r"\033(0lqwk\033(B\n\033(0tqnu\n\033(0mqvj x a\033(B q\n"
                            r"\342\224\214\342\224\200\342\224\220\342\224\202\303\251", r"q")
-        self.assertEqual(screen.codes[0][:4], [0x89, 0x96, 0x87, 0x8a])
-        self.assertEqual(screen.codes[1][:4], [0x97, 0x96, 0x8d, 0x88])
-        self.assertEqual(screen.codes[2][:8], [0x99, 0x96, 0x98, 0x9a, 0x20, 0x86, 0x20, 0x82])
+        # where code page 437 has them, as the font the system starts with does
+        self.assertEqual(screen.codes[0][:4], [0xda, 0xc4, 0xc2, 0xbf])
+        self.assertEqual(screen.codes[1][:4], [0xc3, 0xc4, 0xc5, 0xb4])
+        self.assertEqual(screen.codes[2][:8], [0xc0, 0xc4, 0xc1, 0xd9, 0x20, 0xb3, 0x20, 0xb1])
         self.assertEqual(screen.lines[2][9], "q")
         # a character the font has no glyph for is a question mark
-        self.assertEqual(screen.codes[3][:5], [0x89, 0x96, 0x8a, 0x86, ord("?")])
+        self.assertEqual(screen.codes[3][:5], [0xda, 0xc4, 0xbf, 0xb3, ord("?")])
 
     def test_cursor(self):
         self.need_colours()

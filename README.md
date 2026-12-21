@@ -138,14 +138,13 @@ second screen for full-screen programs to change to; asking for one clears the s
 
 ### Fonts
 
-The screen starts with the font of [PicoCalc Lua](https://github.com/sg/picocalc_lua), 6 pixels
-by 8, which gives 53 columns and 40 rows. `setfont` changes it for all four terminals, and
-clears them:
+The screen starts with the HP 6x8 font that [PicoCalc Lua](https://github.com/sg/picocalc_lua)
+ships, 6 pixels by 8, which gives 53 columns and 40 rows. `setfont` changes it for all four
+terminals, and clears them:
 
 | Command | Glyph | Columns by rows |
 | --- | --- | --- |
 | `setfont -d` | 6 by 8, the font the system starts with | 53 by 40 |
-| `setfont HP6x8` | 6 by 8 | 53 by 40 |
 | `setfont 6x10` | 6 by 10 | 53 by 32 |
 | `setfont ProggyClean` | 7 by 13 | 45 by 24 |
 | `setfont Acer8x8`, `setfont HP8x8` | 8 by 8 | 40 by 40 |
@@ -266,7 +265,7 @@ MIT; see [LICENSE](LICENSE). What comes from elsewhere keeps its own licence:
 - picolibc, likewise fetched: BSD.
 - `user/kilo`: BSD 2-clause, Salvatore Sanfilippo; see `user/kilo/LICENSE`. The changes are
   PicoCalc Lua's.
-- `kernel/drivers/font.c`, the font the screen starts with: "Kitchen Sink" by Retroshark and
-  Polyducks (https://polyducks.itch.io/kitchen-sink-textmode-font), by way of PicoCalc Lua,
-  which is under the BSD 3-clause licence given in that file.
-- `user/root/usr/share/fonts`: the fonts PicoCalc Lua ships, as it ships them.
+- `kernel/drivers/font.c`, the font the screen starts with, and `user/root/usr/share/fonts`:
+  fonts that PicoCalc Lua ships in `sd_files/lua/fonts`, as it ships them. PicoCalc Lua is
+  under the BSD 3-clause licence given in `font.c`; it does not record where the fonts
+  themselves come from.

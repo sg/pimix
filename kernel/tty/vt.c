@@ -355,19 +355,19 @@ static void reset(struct vt *vt)
 }
 
 // The glyph for one of the line-drawing characters, given as the letter that stands for it
-// in the VT100's second character set. The font the system starts with has most of them;
-// nothing is known of where another font keeps its own, so with one of those they are made
-// of ordinary characters.
+// in the VT100's second character set. The font the system starts with has them where code
+// page 437 does; nothing is known of how another font is laid out, so with one of those they
+// are made of ordinary characters.
 static uint8_t line_glyph(uint8_t c)
 {
     static const struct {
         uint8_t letter, glyph, plain;
     } map[] = {
-        { 'j', 0x9a, '+' }, { 'k', 0x8a, '+' }, { 'l', 0x89, '+' }, { 'm', 0x99, '+' }, { 'n', 0x8d, '+' },
-        { 'q', 0x96, '-' }, { 't', 0x97, '+' }, { 'u', 0x88, '+' }, { 'v', 0x98, '+' }, { 'w', 0x87, '+' },
-        { 'x', 0x86, '|' }, { 'a', 0x82, '#' }, { '`', 0x04, '*' }, { 'o', 0x96, '-' }, { 'p', 0x96, '-' },
-        { 'r', 0x96, '-' }, { 's', '_', '_' },  { 'f', 'o', 'o' },  { 'g', '+', '+' },  { 'y', '<', '<' },
-        { 'z', '>', '>' },  { '~', '.', '.' },
+        { 'j', 0xd9, '+' }, { 'k', 0xbf, '+' }, { 'l', 0xda, '+' }, { 'm', 0xc0, '+' }, { 'n', 0xc5, '+' },
+        { 'q', 0xc4, '-' }, { 't', 0xc3, '+' }, { 'u', 0xb4, '+' }, { 'v', 0xc1, '+' }, { 'w', 0xc2, '+' },
+        { 'x', 0xb3, '|' }, { 'a', 0xb1, '#' }, { '`', 0x04, '*' }, { 'o', 0xc4, '-' }, { 'p', 0xc4, '-' },
+        { 'r', 0xc4, '-' }, { 's', '_', '_' },  { 'f', 0xf8, 'o' }, { 'g', 0xf1, '+' }, { 'y', 0xf3, '<' },
+        { 'z', 0xf2, '>' }, { '~', 0xfa, '.' },
     };
 
     for (size_t i = 0; i < sizeof map / sizeof map[0]; i++)
