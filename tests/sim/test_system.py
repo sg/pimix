@@ -19,15 +19,16 @@ IDLE = "sleep 20000000"
 
 
 class SystemTest(unittest.TestCase):
-    def setUp(self):
-        self.sim = self.start()
+    # picocalc-sim enforces memory protection only when asked, as it slows Pimix's processes
+    PROTECTED = {"test_protection"}
 
-    def start(self):
+    def setUp(self):
+        self.sim = self.start(protection=self._testMethodName in self.PROTECTED)
+
+    def start(self, protection=False):
         """Starts the system and returns it with its shell waiting for a command."""
-        # With --fast a byte written to the UART is sent at once. Without it picocalc-sim can
-        # leave the end of a line unsent until something else is written: it misses the
-        # transmit interrupt when that is asked for after the FIFO has been filled.
-        sim = Simulator(UF2, terminal=True, args=("--fast",))
+        # --fast sends what is written to the UART at once rather than at its baud rate
+        sim = Simulator(UF2, terminal=True, args=("--fast", "--protection") if protection else ("--fast",))
         self.addCleanup(sim.close)
         try:
             sim.expect("(?m)" + PROMPT, timeout=10)

@@ -42,8 +42,8 @@ class ConsoleTest(unittest.TestCase):
             self.sim.send("\r")
             self.sim.expect(SERIAL_PROMPT, timeout=20)
         screen = self.sim.expect_screen(PROMPT)
-        # A picocalc-sim without the fix on its protection branch sends the high byte of every
-        # 16-bit SPI word twice, which leaves black and white as they are and no other colour.
+        # An older picocalc-sim sends the high byte of every 16-bit SPI word twice, which leaves
+        # black and white as they are and no other colour.
         self.colours_right = screen.colours(0, 1)[1] != (173, 182, 107)
 
     def need_colours(self):

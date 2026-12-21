@@ -150,8 +150,8 @@ class ChipTest(DeviceCase):
         self.assertEqual(self.command("ls /dev/adc"), "2\ntemp\nvsys\n")
         # the supply in millivolts, and the chip's temperature in degrees
         self.assertRegex(self.command("cat /dev/adc/vsys"), r"^(49|50)\d\d\n$")
-        # A picocalc-sim without the fix on its protection branch has the sensor on the channel
-        # it has in the smaller chip, and reads 0 V here, which would be 437 degrees.
+        # An older picocalc-sim has the sensor on the channel it has in the smaller chip, and reads
+        # 0 V here, which would be 437 degrees.
         if (temperature := self.command("cat /dev/adc/temp")) != "437.2\n":
             self.assertRegex(temperature, r"^2\d\.\d\n$")
         self.assertEqual(self.command("cat /dev/adc/2"), "0\n")
@@ -200,8 +200,8 @@ class ChipTest(DeviceCase):
         self.sim.expect(r"The system is going down\.\n+Restarting\.\n")
         self.sim.expect(r"(?m)Pimix \S+\n(?s:.*?)" + PROMPT, timeout=20)
         now = self.command("date")
-        # A picocalc-sim without the fix on its protection branch takes the time only from the
-        # last of the four registers the SDK writes it to.
+        # An older picocalc-sim takes the time only from the last of the four registers the SDK
+        # writes it to.
         if now.endswith(" 2026\n"):
             self.skipTest("this picocalc-sim does not keep the time that was set")
         self.assertRegex(now, r"^Sun Jun 15 12:0\d:\d\d GMT 2031\n$")
@@ -238,7 +238,7 @@ class ScreenTest(DeviceCase):
         self.assertEqual(screen.pixels[100][0], screen.pixels[100][319])
         self.assertNotEqual(screen.pixels[100][0], screen.pixels[0][0])
         self.assertEqual(screen.pixels[0], screen.pixels[1])
-        # A picocalc-sim without the fix on its protection branch shows the wrong colours.
+        # An older picocalc-sim shows the wrong colours.
         if before.colours(0, 1)[1] != (173, 182, 107):
             self.assertEqual(screen.pixels[0], [(255, 0, 0)] * 320)
             self.assertEqual(screen.pixels[100], [(0, 255, 0)] * 320)
