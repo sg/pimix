@@ -22,6 +22,20 @@ index 36eb409..563fe9c 100644
  			eprintf("ftruncate:");
  		if (lseek(ofd, seek * ibs, SEEK_SET) < 0)
  			eprintf("lseek:");
+diff --git a/ed.c b/ed.c
+index afd94f9..6888f4b 100644
+--- a/ed.c
++++ b/ed.c
+@@ -1148,7 +1148,8 @@ copy(int where)
+ static void
+ execsh(void)
+ {
+-	system(expandcmd());
++	if (system(expandcmd()) == -1)
++		error("the command could not be started");
+ 	if (optdiag)
+ 		puts("!");
+ }
 diff --git a/grep.c b/grep.c
 index 8ca6d51..9d41719 100644
 --- a/grep.c
@@ -39,11 +53,144 @@ index 8ca6d51..9d41719 100644
  end:
  	if (ferror(fp)) {
  		weprintf("%s: read error:", str);
+diff --git a/libutil/getlines.c b/libutil/getlines.c
+index cef9a61..6efc060 100644
+--- a/libutil/getlines.c
++++ b/libutil/getlines.c
+@@ -6,27 +6,35 @@
+ #include "../text.h"
+ #include "../util.h"
+ 
++/* The text of all the lines is kept in one piece, which can grow without leaving holes behind it,
++ * and where each begins is noted only at the end. It is never freed. */
+ void
+ getlines(FILE *fp, struct linebuf *b)
+ {
+-	char *line = NULL;
+-	size_t size = 0, linelen = 0;
++	char *line = NULL, *text = NULL, *p, *end;
++	size_t size = 0, used = 0, room = 0, n = 0;
+ 	ssize_t len;
+ 
+ 	while ((len = getline(&line, &size, fp)) > 0) {
+-		if (++b->nlines > b->capacity) {
+-			b->capacity += 512;
+-			b->lines = ereallocarray(b->lines, b->capacity, sizeof(*b->lines));
+-		}
+-		linelen = len;
+-		b->lines[b->nlines - 1].data = memcpy(emalloc(linelen + 1), line, linelen + 1);
+-		b->lines[b->nlines - 1].len = linelen;
++		/* and for the newline that the last line may lack, and the end of the string */
++		if (used + len + 2 > room)
++			text = erealloc(text, room = used + len + 2 + MAX(room / 4, 1024));
++		memcpy(text + used, line, len);
++		used += len;
++		if (line[len - 1] != '\n')
++			text[used++] = '\n';
++		text[used++] = '\0';
++		n++;
+ 	}
+ 	free(line);
+-	if (b->lines && b->nlines && linelen && b->lines[b->nlines - 1].data[linelen - 1] != '\n') {
+-		b->lines[b->nlines - 1].data = erealloc(b->lines[b->nlines - 1].data, linelen + 2);
+-		b->lines[b->nlines - 1].data[linelen] = '\n';
+-		b->lines[b->nlines - 1].data[linelen + 1] = '\0';
+-		b->lines[b->nlines - 1].len++;
++	if (!n)
++		return;
++
++	b->capacity = b->nlines + n;
++	b->lines = ereallocarray(b->lines, b->capacity, sizeof(*b->lines));
++	for (p = text; p < text + used; p = end + 2) {
++		end = memchr(p, '\n', text + used - p);
++		b->lines[b->nlines].data = p;
++		b->lines[b->nlines++].len = end + 1 - p;
+ 	}
+ }
 diff --git a/ls.c b/ls.c
-index f6ff434..b8e6563 100644
+index f6ff434..0b78e96 100644
 --- a/ls.c
 +++ b/ls.c
-@@ -202,7 +202,7 @@ output(const struct entry *ent)
+@@ -8,6 +8,7 @@
+ #include <dirent.h>
+ #include <grp.h>
+ #include <pwd.h>
++#include <stdint.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
+@@ -17,23 +18,23 @@
+ #include "utf.h"
+ #include "util.h"
+ 
++/* one is kept for every file of a directory, so its members are no wider than Pimix's values */
+ struct entry {
+ 	char   *name;
+ 	mode_t  mode, tmode;
+-	nlink_t nlink;
++	uint32_t nlink;
+ 	uid_t   uid;
+ 	gid_t   gid;
++	uint32_t dev, rdev, ino, tino;
+ 	off_t   size;
+-	struct timespec t;
+-	dev_t   dev;
+-	dev_t   rdev;
+-	ino_t   ino, tino;
++	time_t  sec;
++	long    nsec;
+ };
+ 
+ static struct {
+-	dev_t dev;
+-	ino_t ino;
++	uint32_t dev, ino;
+ } *tree;
++static size_t treesize;
+ 
+ static int ret   = 0;
+ static int Aflag = 0;
+@@ -64,6 +65,7 @@ static void
+ mkent(struct entry *ent, char *path, int dostat, int follow)
+ {
+ 	struct stat st;
++	struct timespec t;
+ 
+ 	ent->name = path;
+ 	if (!dostat)
+@@ -76,11 +78,13 @@ mkent(struct entry *ent, char *path, int dostat, int follow)
+ 	ent->gid   = st.st_gid;
+ 	ent->size  = st.st_size;
+ 	if (cflag)
+-		ent->t = st.st_ctim;
++		t = st.st_ctim;
+ 	else if (uflag)
+-		ent->t = st.st_atim;
++		t = st.st_atim;
+ 	else
+-		ent->t = st.st_mtim;
++		t = st.st_mtim;
++	ent->sec   = t.tv_sec;
++	ent->nsec  = t.tv_nsec;
+ 	ent->dev   = st.st_dev;
+ 	ent->rdev  = st.st_rdev;
+ 	ent->ino   = st.st_ino;
+@@ -190,19 +194,19 @@ output(const struct entry *ent)
+ 	else
+ 		snprintf(grname, sizeof(grname), "%d", ent->gid);
+ 
+-	if (time(NULL) > ent->t.tv_sec + (180 * 24 * 60 * 60)) /* 6 months ago? */
++	if (time(NULL) > ent->sec + (180 * 24 * 60 * 60)) /* 6 months ago? */
+ 		fmt = "%b %d  %Y";
+ 	else
+ 		fmt = "%b %d %H:%M";
+ 
+-	if ((tm = localtime(&ent->t.tv_sec)))
++	if ((tm = localtime(&ent->sec)))
+ 		strftime(buf, sizeof(buf), fmt, tm);
+ 	else
+-		snprintf(buf, sizeof(buf), "%lld", (long long)(ent->t.tv_sec));
++		snprintf(buf, sizeof(buf), "%lld", (long long)(ent->sec));
  	printf("%s %4ld %-8.8s %-8.8s ", mode, (long)ent->nlink, pwname, grname);
  
  	if (S_ISBLK(ent->mode) || S_ISCHR(ent->mode))
@@ -52,6 +199,98 @@ index f6ff434..b8e6563 100644
  	else if (hflag)
  		printf("%10s ", humansize(ent->size));
  	else
+@@ -230,8 +234,8 @@ entcmp(const void *va, const void *vb)
+ 		cmp = b->size - a->size;
+ 		break;
+ 	case 't':
+-		if (!(cmp = b->t.tv_sec - a->t.tv_sec))
+-			cmp = b->t.tv_nsec - a->t.tv_nsec;
++		if (!(cmp = b->sec - a->sec))
++			cmp = b->nsec - a->nsec;
+ 		break;
+ 	}
+ 
+@@ -247,8 +251,8 @@ lsdir(const char *path, const struct entry *dir)
+ 	DIR *dp;
+ 	struct entry *ent, *ents = NULL;
+ 	struct dirent *d;
+-	size_t i, n = 0;
+-	char prefix[PATH_MAX];
++	size_t i, n = 0, len, used = 0, room = 0;
++	char prefix[PATH_MAX], *names = NULL, *name;
+ 
+ 	if (!(dp = opendir(dir->name))) {
+ 		ret = 1;
+@@ -266,13 +270,23 @@ lsdir(const char *path, const struct entry *dir)
+ 			    strcmp(d->d_name, "..") == 0)
+ 				continue;
+ 
+-		ents = ereallocarray(ents, ++n, sizeof(*ents));
+-		mkent(&ents[n - 1], estrdup(d->d_name), Fflag || iflag ||
+-		    lflag || pflag || Rflag || sort, Lflag);
++		len = strlen(d->d_name) + 1;
++		if (used + len > room)
++			names = erealloc(names, room = used + len + 512);
++		memcpy(names + used, d->d_name, len);
++		used += len;
++		n++;
+ 	}
+ 
+ 	closedir(dp);
+ 
++	/* only now that there will be no more, so that growing it leaves no holes in the heap */
++	if (n)
++		ents = ereallocarray(NULL, n, sizeof(*ents));
++	for (i = 0, name = names; i < n; i++, name += strlen(name) + 1)
++		mkent(&ents[i], name, Fflag || iflag || lflag || pflag ||
++		    Rflag || sort, Lflag);
++
+ 	if (!Uflag)
+ 		qsort(ents, n, sizeof(*ents), entcmp);
+ 
+@@ -301,25 +315,27 @@ lsdir(const char *path, const struct entry *dir)
+ 		}
+ 	}
+ 
+-	for (i = 0; i < n; ++i)
+-		free(ents[i].name);
++	free(names);
+ 	free(ents);
+ }
+ 
+ static int
+ visit(const struct entry *ent)
+ {
+-	dev_t dev;
+-	ino_t ino;
+-	int i;
++	uint32_t dev, ino;
++	size_t i;
+ 
+ 	dev = ent->dev;
+ 	ino = S_ISLNK(ent->mode) ? ent->tino : ent->ino;
+ 
+-	for (i = 0; i < PATH_MAX && tree[i].ino; ++i) {
++	for (i = 0; i < treesize && tree[i].ino; ++i) {
+ 		if (ino == tree[i].ino && dev == tree[i].dev)
+ 			return -1;
+ 	}
++	if (i == treesize)
++		tree = ereallocarray(tree, treesize += 8, sizeof(*tree));
++	if (i + 1 < treesize)
++		tree[i + 1].ino = 0;
+ 
+ 	tree[i].ino = ino;
+ 	tree[i].dev = dev;
+@@ -371,8 +387,6 @@ main(int argc, char *argv[])
+ 	struct entry ent, *dents, *fents;
+ 	size_t i, ds, fs;
+ 
+-	tree = ereallocarray(NULL, PATH_MAX, sizeof(*tree));
+-
+ 	ARGBEGIN {
+ 	case '1':
+ 		/* force output to 1 entry per line */
 diff --git a/make/main.c b/make/main.c
 index e7e81fd..b59ff1c 100644
 --- a/make/main.c
