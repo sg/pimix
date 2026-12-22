@@ -367,17 +367,18 @@ static void test_raw(void)
     type("a\x01\r");
     CHECK(same(output(), "a<01>\\r\\n") && same(get(100, 1), "a\x01\n"));
 
-    // a line typed before the change to raw is still there to read, and one being typed
-    // when lines are asked for again has to be finished
+    // a line typed before the change to raw is still there to read, and what was typed in raw
+    // mode can be read as it stands once lines are asked for again, as on Linux
     set(COOKED, 1, 0);
     type("whole\nhal");
     set(0, 1, 0);
     CHECK(same(get(100, 1), "whole\nhal"));
     type("raw");
     set(COOKED, 1, 0);
+    CHECK(same(get(100, 1), "raw"));
     CHECK(same(get(100, 1), "<error -11>"));
     type("\n");
-    CHECK(same(get(100, 1), "raw\n"));
+    CHECK(same(get(100, 1), "\n"));
     output();
 
     // more than the terminal keeps is dropped, not written over what is there
