@@ -322,8 +322,11 @@ the same, with a message at each start until `fsck.fat` or Windows has looked at
 
 ### Making a card
 
-On the PicoCalc itself, with a card that has nothing on it that is wanted:
+On the PicoCalc itself, with a card that has nothing on it that is wanted (a device cannot be
+changed while one of its partitions is mounted, so the card's are unmounted first):
 
+    cd /
+    umount -a
     fdisk /dev/sd0          o (a new table), n (a partition; +SIZE for its end), t and c
                             (FAT32's type for the first), n (the second, of the rest), w
     mkfs.fat /dev/sd0p1
@@ -728,7 +731,7 @@ serial port alike.
 | --- | --- |
 | F1 or Ctrl-S | Saves |
 | F2 or Ctrl-Q | Leaves; asked three times if there are changes that are not saved |
-| F3 or Ctrl-F | Finds text as it is typed; Down and Up go to the next match and the one before, Enter stays there, Esc goes back to where the search began |
+| F3 or Ctrl-F | Finds text as it is typed, with case mattering; Down or Right goes to the next match and Up or Left to the one before, Enter stays there, Esc goes back to where the search began |
 | F4 | Starts and ends marking; with text marked, Ctrl-C copies, Ctrl-X cuts, Tab indents |
 | Ctrl-V | Pastes |
 | Ctrl-L | Shows or hides line numbers |
@@ -752,7 +755,8 @@ here-documents, variables and their `${...}` forms, `$(...)`, `$((...))`, `if`, 
   POSIX does not ask for them.
 - Aliases are used in scripts as well as at the prompt, as POSIX says and dash does (bash uses
   them only at the prompt).
-- Not there yet: `getopts`, `!` to repeat a line from the history.
+- Not there yet: `getopts`, `fc`, `hash`, `times`, `ulimit`, the `set` options other than
+  `-e -f -u -x` and `-o emacs`, and `!` to repeat a line from the history.
 
 It reads `/etc/profile` and `~/.profile` when started by `init`. `/etc/rc` is run once at start.
 
@@ -782,16 +786,18 @@ to the next row of the screen:
 | Key | What it does |
 | --- | --- |
 | Left, Right | Moves the cursor a character (Ctrl-B, Ctrl-F) |
-| Shift-Left, Shift-Right | Moves it a word (Alt-Left, Alt-Right, Alt-B, Alt-F) |
+| Shift-Left, Shift-Right | Moves it a word (Ctrl- or Alt- with the arrow, Alt-B, Alt-F) |
 | Home, End | Moves it to the start or the end of the line (Ctrl-A, Ctrl-E) |
 | Backspace, Del | Deletes the character before the cursor, or the one under it (Ctrl-D, which on an empty line ends the shell) |
-| Ctrl-W, Alt-D | Cuts the word before the cursor, or the one after it |
+| Ctrl-W | Cuts back to the blank before the cursor |
+| Alt-Backspace, Alt-D | Cuts the word before the cursor, or the one after it |
 | Ctrl-U, Ctrl-K | Cuts everything before the cursor, or everything after it |
 | Ctrl-Y | Puts back what was cut last |
 | Up, Down | Goes back and forward through the lines typed before (Ctrl-P, Ctrl-N) |
-| Ctrl-R | Searches them: type part of a line, Ctrl-R again for an older one, Enter to run the line found, any other key to change it first, Ctrl-G to give up |
+| Ctrl-R | Searches them: type part of a line, Ctrl-R again for an older one, Enter to run the line found, any other key to change it first, Ctrl-G or Esc to give up |
 | Tab | Completes the word before the cursor, as far as what it could be agrees; a second Tab lists what it could be |
 | Ctrl-L | Clears the screen |
+| Ctrl-C | Gives up the line and starts a new one |
 
 Tab completes the first word of a command from the shell's own commands, its functions, the
 aliases and the programs on the `PATH`; a word that begins with `$` from the variables, one that begins
