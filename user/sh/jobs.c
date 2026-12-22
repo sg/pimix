@@ -819,7 +819,9 @@ void jobs_exit(void)
 int b_jobs(int argc, char **argv)
 {
     struct buf out = { 0 };
-    int with_pid = 0, only_pid = 0, first = 1;
+    int with_pid = 0, only_pid = 0, first = 1, status = 0;
+    struct job *chosen[JOBS_MAX];
+    int nchosen = 0;
 
     for (; first < argc && argv[first][0] == '-' && argv[first][1]; first++) {
         if (strcmp(argv[first], "-l") == 0)
@@ -833,8 +835,34 @@ int b_jobs(int argc, char **argv)
     }
     jobs_reap();
     buf_reset(&out);
-    // in the order they were numbered
-    for (int id = 1, left = 1; left; id++) {
+    // only the jobs given, if any are, each once however often it is given
+    for (int i = first; i < argc; i++) {
+        struct job *j = job_by_spec(argv[i]);
+        int again = 0;
+
+        if (!j) {
+            warn("jobs: %s: no such job", argv[i]);
+            status = 1;
+            continue;
+        }
+        for (int k = 0; k < nchosen; k++)
+            again |= chosen[k] == j;
+        if (!again && nchosen < JOBS_MAX)
+            chosen[nchosen++] = j;
+    }
+    for (int i = 0; i < nchosen; i++) {
+        struct job *j = chosen[i];
+
+        if (only_pid)
+            buf_printf(&out, "%d\n", (int)(j->pgid ? j->pgid : j->process[0].pid));
+        else
+            job_describe(&out, j, with_pid);
+        j->reported = j->state;
+        if (j->state == J_DONE)
+            job_free(j);
+    }
+    // or else all of them, in the order they were numbered
+    for (int id = 1, left = first >= argc; left; id++) {
         left = 0;
         for (int i = 0; i < JOBS_MAX; i++) {
             struct job *j = jobs[i];
@@ -856,7 +884,7 @@ int b_jobs(int argc, char **argv)
     }
     write_all(1, out.s, out.len);
     buf_free(&out);
-    return 0;
+    return status;
 }
 
 // The job that fg or bg is to act on, or NULL with a message.

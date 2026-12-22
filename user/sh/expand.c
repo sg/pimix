@@ -4,6 +4,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fnmatch.h>
+#include <pwd.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -501,13 +502,32 @@ static int expand_into(struct expansion *e, const char *text, int flags, int in_
     int heredoc = flags & X_HEREDOC;
     size_t i = 0;
 
-    if ((flags & X_TILDE) && text[0] == '~' && (!text[1] || text[1] == '/')) {
-        const char *home = var_get("HOME");
+    if ((flags & X_TILDE) && text[0] == '~') {
+        // ~ alone is $HOME, and ~name the home of the user called that; a name with anything
+        // quoted in it is left as it is
+        size_t n = 1 + strcspn(text + 1, "/");
+        const char *home = NULL;
+        char *user = NULL;
 
+        if (n == 1) {
+            home = var_get("HOME");
+        } else {
+            size_t plain = 1;
+
+            while (plain < n && (isalnum((unsigned char)text[plain]) || strchr("._-", text[plain])))
+                plain++;
+            if (plain == n) {
+                const struct passwd *pw = getpwnam(user = xstrndup(text + 1, n - 1));
+
+                if (pw)
+                    home = pw->pw_dir;
+            }
+        }
         if (home) {
             add_string(e, home, C_QUOTED);
-            i = 1;
+            i = n;
         }
+        free(user);
     }
 
     while (text[i]) {

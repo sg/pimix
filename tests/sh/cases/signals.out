@@ -40,9 +40,13 @@ terminated 143
 killed 137
 [1]-  Running                sleep 100
 [2]+  Running                sleep 100
+[2]+  Running                sleep 100
+1
+signals.sh: line 85: jobs: %9: no such job
+jobs 1
 job one 143
 job two 143
-signals.sh: line 89: kill: %7: no such job
+signals.sh: line 92: kill: %7: no such job
 no such job 1
 not interrupted
 background 0

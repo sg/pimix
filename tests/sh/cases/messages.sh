@@ -26,5 +26,6 @@ sh -c 'return; echo $?'
 sh -c 'echo x >&9; echo $?'
 sh -c '. ./no-such-file; echo no'; echo $?
 sh -c 'set -o nosuch; echo $?'
+sh -c; echo $?
 sh -c '[ 1 -eq ]; echo $?; [ a -eq 1 ]; echo $?; [ 1 = 1; echo $?'
 printf 'echo one\necho )\necho two\n' > ${TMPDIR:-/tmp}/shmsg.$$; sh ${TMPDIR:-/tmp}/shmsg.$$ 2>&1 | sed 's|.*shmsg[^:]*|FILE|'; rm ${TMPDIR:-/tmp}/shmsg.$$

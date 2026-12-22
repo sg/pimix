@@ -40,6 +40,7 @@ quoted default two words file.tar.gz
 1
 tilde-assign
 ~ ~ a~
+/root /root/bin ~no-such-user ~root ~root
 1 2 end
 single in dq dq in dq $(not run)
 a"b a$b a\b

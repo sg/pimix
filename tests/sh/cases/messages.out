@@ -52,6 +52,8 @@ sh: line 1: .: ./no-such-file: No such file or directory
 127
 sh: line 1: set: nosuch: no such option
 2
+sh: -c: the commands to run are missing
+2
 sh: line 1: [: the condition cannot be understood
 2
 sh: line 1: [: a: not a whole number

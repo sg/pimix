@@ -92,6 +92,8 @@ int main(int argc, char **argv)
         for (const char *s = argv[i] + 1; *s; s++) {
             if (*s == 'c' && i + 1 < argc)
                 command = "";
+            else if (*s == 'c')
+                fatal("-c: the commands to run are missing");
             else if (*s == 's')
                 from_stdin = 1;
             else if (*s == 'i')

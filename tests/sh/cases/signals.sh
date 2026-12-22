@@ -80,6 +80,9 @@ echo "killed $?"
 sleep 100 &
 sleep 100 &
 jobs
+jobs %2
+jobs -p %1 > ${TMPDIR:-/tmp}/jobs.$$; grep -c . ${TMPDIR:-/tmp}/jobs.$$; rm ${TMPDIR:-/tmp}/jobs.$$
+jobs %9; echo "jobs $?"
 kill %1 %2
 wait %1
 echo "job one $?"

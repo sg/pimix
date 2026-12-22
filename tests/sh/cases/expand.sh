@@ -26,6 +26,7 @@ echo $((0x10)) $((010)) $((1+2)) $(( 7 / 2 )) $((7%2)) $((2*(3+4)))
 i=1; echo $((i+=4)) $i $((i=i+1)) $i
 echo ~ | grep -c /; h=~; [ "$h" = "$HOME" ] && echo tilde-assign
 echo "~" '~' a~
+echo ~root ~root/bin ~no-such-user ~"root" ~ro\ot
 echo ${1+"$@"} end
 echo "$(echo 'single in dq')" "$(echo "dq in dq")" '$(not run)'
 echo "a\"b" "a\$b" "a\\b"

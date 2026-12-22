@@ -145,6 +145,7 @@ Words are expanded in this order:
 .Bd -literal
 ~, ~/...         HOME, at the start of a word
                  or of an assigned value
+~user, ~user/... the user's home directory
 $name, ${name}   a parameter; see below
 $(list), `list`  what list writes, less the
                  newlines at its end
@@ -278,8 +279,9 @@ Lists the history, or its last
 lines;
 .Fl c
 forgets all of it and removes the file.
-.It Ic jobs Op Fl l | p
-Lists the jobs, with + by the current one and - by the one before;
+.It Ic jobs Oo Fl l | p Oc Op Ar job ...
+Lists the jobs, or those given, with + by the current one and - by the one
+before;
 .Fl l
 adds their process ids, and
 .Fl p
@@ -578,7 +580,7 @@ Aliases are used in scripts as well as at the prompt, as POSIX says.
 .It
 Not there:
 .Ic getopts , fc , hash , times , ulimit ,
-~user, the
+the
 .Ic set
 options not listed above, and the ! that repeats a line from the history.
 .El
