@@ -979,7 +979,8 @@ int vfs_openat(int dirfd, const char *path, uint32_t flags, uint32_t mode)
         return err;
     }
 
-    struct file *f = file_alloc(&vnode_file_ops, v, flags & (PIMIX_O_ACCMODE | PIMIX_O_APPEND | PIMIX_O_NONBLOCK));
+    struct file *f = file_alloc(&vnode_file_ops, v, flags & (PIMIX_O_ACCMODE | PIMIX_O_APPEND | PIMIX_O_NONBLOCK |
+                                                             PIMIX_O_NOCTTY));
     if (!f) {
         vnode_put(v);
         return -ENFILE;
@@ -993,6 +994,8 @@ int vfs_openat(int dirfd, const char *path, uint32_t flags, uint32_t mode)
             return err;
         }
     }
+    // it is about the opening only, and F_GETFL does not give it
+    f->flags &= ~(uint32_t)PIMIX_O_NOCTTY;
     if (S_ISDIR(v->mode)) {
         f->mount = via;
         mount_use(via);

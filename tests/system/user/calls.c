@@ -2,11 +2,17 @@
 // shell to try with: system(), popen() and pclose(). And what the library runs before main()
 // and after it, which shows in what this prints last.
 
+#define _GNU_SOURCE
+
 #include <errno.h>
+#include <fcntl.h>
+#include <pty.h>
+#include <spawn.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/wait.h>
+#include <unistd.h>
 
 static int failures;
 static int constructed;
@@ -34,12 +40,44 @@ static void leave_second(void)
         }                                                                             \
     } while (0)
 
-int main(void)
+// Run as the leader of a session of its own: a terminal it opens becomes the session's, unless
+// it is opened so as not to.
+static int leader(void)
 {
+    int master = posix_openpt(O_RDWR | O_NOCTTY);
+
+    CHECK(master >= 0 && grantpt(master) == 0 && unlockpt(master) == 0);
+    int fd = open(ptsname(master), O_RDWR | O_NOCTTY);
+    CHECK(fd >= 0 && !(fcntl(fd, F_GETFL) & O_NOCTTY));
+    CHECK(open("/dev/tty", O_RDWR) < 0);
+    fd = open(ptsname(master), O_RDWR);
+    CHECK(fd >= 0 && open("/dev/tty", O_RDWR) >= 0);
+    return failures != 0;
+}
+
+static int run_leader(const char *self)
+{
+    char *argv[] = { (char *)self, "leader", NULL };
+    posix_spawnattr_t attr;
+    pid_t pid;
+    int status = -1;
+
+    CHECK(posix_spawnattr_init(&attr) == 0 && posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSID) == 0);
+    CHECK(posix_spawn(&pid, self, NULL, &attr, argv, NULL) == 0 && waitpid(pid, &status, 0) == pid);
+    posix_spawnattr_destroy(&attr);
+    return status;
+}
+
+int main(int argc, char **argv)
+{
+    if (argc > 1 && strcmp(argv[1], "leader") == 0)
+        return leader();
+
     char line[64] = "";
     int status;
 
     CHECK(constructed);
+    CHECK(run_leader("/bin/calls") == 0);
     // what is given to atexit() is called at the end, the last given first
     CHECK(atexit(leave_first) == 0 && atexit(leave_second) == 0);
 
