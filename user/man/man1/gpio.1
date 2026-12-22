@@ -79,10 +79,8 @@ Which use has each of the processor's pins.
 .El
 .Sh EXIT STATUS
 .Nm
-exits 0 on success, and 1 if the pin cannot be used or the time to
-wait ran out.
-It exits 2 if the command is not understood, or if the wait fails for
-another reason.
+exits 0 on success, 1 if the time to wait ran out, and 2 if the
+command is not understood or the pin cannot be used.
 .Sh EXAMPLES
 Make pin 4 an output and set it high:
 .Dl $ gpio 4 1

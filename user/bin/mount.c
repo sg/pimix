@@ -148,6 +148,7 @@ static int usage(void)
 int main(int argc, char *argv[])
 {
     const char *type = NULL, *text = NULL;
+    char combined[256];
     int all = 0, readonly = 0, c;
 
     while ((c = getopt(argc, argv, "art:o:")) != -1) {
@@ -161,6 +162,11 @@ int main(int argc, char *argv[])
     }
     argc -= optind;
     argv += optind;
+    // -r is ro after whatever -o gives, in every form of the command
+    if (readonly) {
+        snprintf(combined, sizeof combined, "%s%sro", text ? text : "", text ? "," : "");
+        text = combined;
+    }
     if (all)
         return argc ? usage() : from_fstab(NULL, NULL);
     if (argc == 0)
@@ -172,7 +178,7 @@ int main(int argc, char *argv[])
             parse_options(text, &o);
             return do_mount("none", argv[0], NULL, &o);
         }
-        return from_fstab(argv[0], readonly ? "ro" : text);
+        return from_fstab(argv[0], text);
     }
     if (argc != 2)
         return usage();
@@ -180,7 +186,5 @@ int main(int argc, char *argv[])
     struct options o = { 0 };
     if (text)
         parse_options(text, &o);
-    if (readonly)
-        o.flags |= MS_RDONLY;
     return do_mount(argv[0], argv[1], type, &o);
 }

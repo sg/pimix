@@ -33,9 +33,11 @@ static int usage(void)
 static long number(const char *text, long least, long most)
 {
     char *end;
-    long value = strtol(text, &end, 0);
+    // hexadecimal after 0x, and decimal otherwise, so that 08 is eight rather than bad octal
+    int hex = text[0] == '0' && (text[1] == 'x' || text[1] == 'X');
+    long value = strtol(text + (hex ? 2 : 0), &end, hex ? 16 : 10);
 
-    if (end == text || *end || value < least || value > most) {
+    if (end == text + (hex ? 2 : 0) || *end || value < least || value > most) {
         fprintf(stderr, "i2c: %s: not a number from %ld to %ld\n", text, least, most);
         exit(2);
     }

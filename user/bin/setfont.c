@@ -80,9 +80,19 @@ int main(int argc, char *argv[])
         }
     }
 
-    int screen = open(SCREEN, O_RDWR | O_NOCTTY);
+    // Every console shows the same font, so the one setfont is run from is used if it is one:
+    // a user may open only the console they logged in on. From the serial port, the first.
+    int done = -1;
 
-    if (screen < 0 || ioctl(screen, PIMIX_VTSETFONT, &font) < 0) {
+    errno = ENOTTY;
+    for (int fd = 0; fd <= 2 && done < 0 && (errno == ENOTTY || errno == EBADF); fd++)
+        done = ioctl(fd, PIMIX_VTSETFONT, &font);
+    if (done < 0 && (errno == ENOTTY || errno == EBADF)) {
+        int screen = open(SCREEN, O_RDWR | O_NOCTTY);
+
+        done = screen < 0 ? -1 : ioctl(screen, PIMIX_VTSETFONT, &font);
+    }
+    if (done < 0) {
         fprintf(stderr, "setfont: %s\n", errno == EINVAL ? "the screen cannot show glyphs of that size" : strerror(errno));
         return 1;
     }

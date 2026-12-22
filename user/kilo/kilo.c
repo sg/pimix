@@ -45,7 +45,6 @@
 enum editorKey {
 	KEY_NULL = 0,       /* NULL */
 	CTRL_C = 3,         /* Ctrl-c */
-	CTRL_D = 4,         /* Ctrl-d */
 	CTRL_F = 6,         /* Ctrl-f */
 	CTRL_H = 8,         /* Ctrl-h */
 	TAB = 9,            /* Tab */
@@ -53,7 +52,6 @@ enum editorKey {
 	ENTER = 13,         /* Enter */
 	CTRL_Q = 17,        /* Ctrl-q */
 	CTRL_S = 19,        /* Ctrl-s */
-	CTRL_U = 21,        /* Ctrl-u */
 	CTRL_V = 22,        /* Ctrl-v */
 	CTRL_X = 23,        /* Ctrl-x */
 	ESC = 27,           /* Escape */
@@ -338,7 +336,6 @@ int editorReadKey() {
 			case KEY_NULL:
 				break;
 			case CTRL_C:
-			case CTRL_D:
 			case CTRL_F:
 			case CTRL_H:
 			case TAB:
@@ -346,7 +343,6 @@ int editorReadKey() {
 			case ENTER:
 			case CTRL_Q:
 			case CTRL_S:
-			case CTRL_U:
 			case CTRL_V:
 			case CTRL_X:
 			case ESC:

@@ -65,11 +65,12 @@ system starts with; in the others they are
 and
 .Sq | .
 .Pp
+Every console shows the same font.
 .Nm
-changes the font through
+changes it through the console it is run from, which the user logged in
+on; run from elsewhere, such as the serial port, it opens
 .Pa /dev/tty0 ,
-so it must be able to open that for writing: root can, and so can a
-user who logged in on it.
+which root can, and so can a user who logged in on it.
 .Sh FILES
 .Bl -tag -width Ds
 .It Pa /usr/share/fonts

@@ -163,8 +163,12 @@ int main(int argc, char *argv[])
         return 1;
     }
     in = open(name, O_RDONLY);
-    if (in < 0 || fstat(in, &st) < 0 || !S_ISREG(st.st_mode)) {
-        fprintf(stderr, "sx: %s: %s\n", name, in < 0 || !errno ? strerror(in < 0 ? errno : EINVAL) : strerror(errno));
+    if (in < 0 || fstat(in, &st) < 0) {
+        fprintf(stderr, "sx: %s: %s\n", name, strerror(errno));
+        return 1;
+    }
+    if (!S_ISREG(st.st_mode)) {
+        fprintf(stderr, "sx: %s: not a regular file, which is all sx can send\n", name);
         return 1;
     }
     fprintf(stderr, "sx: ready with %s, %ld bytes; start the XMODEM receive now\n", name, (long)st.st_size);

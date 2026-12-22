@@ -303,7 +303,8 @@ class ConsoleTest(unittest.TestCase):
         # at the serial port, where Ctrl with S, F and Q do what the function keys do
         self.sim.send("kilo /tmp/t.c\r")
         self.sim.expect(r"Zmain\((?s:.*)F4")
-        self.sim.send("\x1b[B\x1b[4~ end\x13\x11")
+        # Ctrl-D and Ctrl-U do nothing, rather than going into the text
+        self.sim.send("\x1b[B\x1b[4~ \x04\x15end\x13\x11")
         # the prompt follows the sequences that clear the screen
         self.sim.expect(r"\x1b\[H/root # $")
         self.assertEqual(self.command("sed -n 2p /tmp/t.c; stty size"), "X\treturn 42; // answerY end\n24 80\n")

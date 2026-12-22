@@ -66,7 +66,7 @@ static int skip(int fd, uint32_t n)
 // with a message printed.
 static long long wav_header(int fd, const char *name, struct pimix_audio_format *format)
 {
-    uint8_t head[12], chunk[8], fmt[16];
+    uint8_t head[12], chunk[8], fmt[40];
     int have_format = 0;
 
     if (read_all(fd, head, sizeof head) != sizeof head || memcmp(head, "RIFF", 4) || memcmp(head + 8, "WAVE", 4)) {
@@ -81,19 +81,34 @@ static long long wav_header(int fd, const char *name, struct pimix_audio_format 
 
         uint32_t size = get32(chunk + 4);
 
-        if (!memcmp(chunk, "fmt ", 4) && size >= sizeof fmt) {
-            if (read_all(fd, fmt, sizeof fmt) != sizeof fmt)
+        if (!memcmp(chunk, "fmt ", 4) && size >= 16) {
+            if (read_all(fd, fmt, 16) != 16)
                 return -1;
-            // 1 is samples as they are; 0xfffe is the same with a longer description
-            if ((fmt[0] | fmt[1] << 8) != 1 && (fmt[0] | fmt[1] << 8) != 0xfffe) {
-                fprintf(stderr, "play: %s: compressed, which play cannot undo\n", name);
+            size -= 16;
+
+            unsigned kind = fmt[0] | fmt[1] << 8;
+
+            // 0xfffe has the kind of samples further on, in the first two bytes of a GUID
+            if (kind == 0xfffe) {
+                if (size < 24 || read_all(fd, fmt + 16, 24) != 24) {
+                    fprintf(stderr, "play: %s: the description of the samples is cut short\n", name);
+                    return -1;
+                }
+                size -= 24;
+                kind = fmt[32] | fmt[33] << 8;
+            }
+            if (kind == 3) {
+                fprintf(stderr, "play: %s: the samples are floating-point numbers, which play cannot play\n", name);
+                return -1;
+            }
+            if (kind != 1) {
+                fprintf(stderr, "play: %s: compressed (kind %u), which play cannot undo\n", name, kind);
                 return -1;
             }
             format->channels = fmt[2] | fmt[3] << 8;
             format->rate = get32(fmt + 4);
             format->bits = fmt[14] | fmt[15] << 8;
             have_format = 1;
-            size -= sizeof fmt;
         } else if (!memcmp(chunk, "data", 4)) {
             if (!have_format) {
                 fprintf(stderr, "play: %s: samples before their description\n", name);
@@ -155,7 +170,7 @@ static int play(const char *name, const struct pimix_audio_format *given)
 int main(int argc, char **argv)
 {
     struct pimix_audio_format given = { .rate = 0, .bits = 16, .channels = 1 };
-    int opt, status = 0;
+    int opt, status = 0, shape = 0;
 
     while ((opt = getopt(argc, argv, "r:b:c:")) != -1) {
         char *end;
@@ -166,11 +181,16 @@ int main(int argc, char **argv)
         if (opt == 'r')
             given.rate = (uint32_t)value;
         else if (opt == 'b')
-            given.bits = (uint32_t)value;
+            given.bits = (uint32_t)value, shape = 1;
         else if (opt == 'c')
-            given.channels = (uint32_t)value;
+            given.channels = (uint32_t)value, shape = 1;
         else
             return usage();
+    }
+    // a WAV file says how its samples are made, so these would be passed over
+    if (shape && !given.rate) {
+        fprintf(stderr, "play: -b and -c are for files that are only samples, which -r is needed for\n");
+        return usage();
     }
     audio = open("/dev/audio", O_WRONLY);
     if (audio < 0) {

@@ -7,7 +7,7 @@
 //   gpio PIN wait rise|fall|change [SECONDS]
 //                                      waits for the pin to change, for ever if no time is
 //                                      given, and prints its level; exit status 1 if the
-//                                      time runs out
+//                                      time runs out, and 2 for any failure
 //
 // The pins are 2, 3, 4, 5, 21 and 28. One stays as it was set after the command ends; "in"
 // gives it up for another use.
@@ -37,7 +37,7 @@ static int list(void)
 
     if (!in) {
         perror("gpio: /proc/gpio");
-        return 1;
+        return 2;
     }
     printf("PIN  SET   LEVEL\n");
     while (fgets(line, sizeof line, in)) {
@@ -69,13 +69,13 @@ int main(int argc, char *argv[])
     if (fd < 0) {
         fprintf(stderr, "gpio: pin %s: %s\n", argv[1],
                 errno == ENOENT ? "not a pin of the header" : errno == EBUSY ? "in use for something else" : strerror(errno));
-        return 1;
+        return 2;
     }
 
     if (argc == 2) {
         if (read(fd, text, sizeof text) < 1) {
             perror("gpio");
-            return 1;
+            return 2;
         }
         printf("%c\n", text[0]);
         return 0;
@@ -117,7 +117,7 @@ int main(int argc, char *argv[])
         if (errno == EINVAL)
             return usage();
         perror("gpio");
-        return 1;
+        return 2;
     }
     return 0;
 }

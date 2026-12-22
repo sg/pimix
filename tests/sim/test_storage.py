@@ -150,6 +150,11 @@ class Ext2Test(CardCase):
         self.assertEqual(self.command("mount -r /dev/sd0p2 /mnt/sd; cat /mnt/sd/home/guest/b2/f; touch /mnt/sd/x"),
                          "deep\ntouch: open /mnt/sd/x: Read-only file system\n")
         self.assertEqual(self.command("umount /mnt/sd"), "")
+        # -r goes along with what -o gives
+        self.assertEqual(self.command("mount /dev/sd0p2 /mnt/sd; mount -r -o remount /mnt/sd; touch /mnt/sd/x; "
+                                      "mount -o remount,rw /mnt/sd; touch /mnt/sd/x; rm /mnt/sd/x"),
+                         "touch: open /mnt/sd/x: Read-only file system\n")
+        self.assertEqual(self.command("umount /mnt/sd"), "")
         self.sim.close()
         self.check_card()
         self.assertEqual(ext2_state(self.image, self.second), "clean")

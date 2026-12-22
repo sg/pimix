@@ -25,7 +25,8 @@ for one, it plays its standard input.
 .Pp
 Without
 .Fl r ,
-each file must be a WAV file that is not compressed.
+each file must be a WAV file whose samples are whole numbers, not
+compressed and not floating-point numbers.
 The speakers take 4000 to 48000 samples a second, of 8 or 16 bits, on
 one channel or two; a file in any other format is not played.
 .Pp
@@ -46,6 +47,13 @@ The channels with
 1, or 2 with the left sample of each pair first.
 The default is 1.
 .El
+.Pp
+.Fl b
+and
+.Fl c
+are refused without
+.Fl r ,
+as a WAV file says itself how its samples are made.
 .Pp
 Only one program can have the sound at a time.
 Using it is for root and the group

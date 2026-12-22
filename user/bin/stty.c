@@ -49,9 +49,10 @@ static void show(struct termios *t)
 {
     struct winsize size;
 
-    printf("speed %lu baud; ", (unsigned long)cfgetospeed(t));
+    printf("speed %lu baud;", (unsigned long)cfgetospeed(t));
     if (ioctl(0, TIOCGWINSZ, &size) == 0)
-        printf("rows %u; columns %u;\n", size.ws_row, size.ws_col);
+        printf(" rows %u; columns %u;", size.ws_row, size.ws_col);
+    putchar('\n');
     for (size_t i = 0; i < COUNT(chars); i++) {
         cc_t c = t->c_cc[chars[i].index];
 
@@ -105,8 +106,14 @@ int main(int argc, char *argv[])
         show(&t);
         return 0;
     }
-    ioctl(0, TIOCGWINSZ, &size);
+    // a terminal without a size has none to print, and setting rows or cols alone cannot give it one
+    int sized = ioctl(0, TIOCGWINSZ, &size) == 0;
+
     if (argc == 2 && strcmp(argv[1], "size") == 0) {
+        if (!sized) {
+            perror("stty: size");
+            return 1;
+        }
         printf("%u %u\n", size.ws_row, size.ws_col);
         return 0;
     }
@@ -149,10 +156,10 @@ int main(int argc, char *argv[])
             t.c_cc[VMIN] = (cc_t)atoi(value);
         } else if (value && strcmp(word, "time") == 0) {
             t.c_cc[VTIME] = (cc_t)atoi(value);
-        } else if (value && strcmp(word, "rows") == 0) {
+        } else if (value && sized && strcmp(word, "rows") == 0) {
             size.ws_row = (unsigned short)atoi(value);
             resize = 1;
-        } else if (value && (strcmp(word, "cols") == 0 || strcmp(word, "columns") == 0)) {
+        } else if (value && sized && (strcmp(word, "cols") == 0 || strcmp(word, "columns") == 0)) {
             size.ws_col = (unsigned short)atoi(value);
             resize = 1;
         } else {
