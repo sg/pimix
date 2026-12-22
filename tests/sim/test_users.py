@@ -91,6 +91,15 @@ class AccountTest(UserCase):
 
         self.add("bob")
         self.assertIn("/etc/passwd:bob:x:1001:1001::/home/bob:/bin/sh\n", self.command("grep bob /etc/passwd /etc/group"))
+        # a number a group has is not given to a new user, whose group would have it too
+        self.assertEqual(self.command("echo staff:x:1005: >> /etc/group"), "")
+        self.add("eve")
+        self.assertEqual(self.command("grep eve /etc/passwd"), "eve:x:1006:1006::/home/eve:/bin/sh\n")
+        # an account that could not be finished is taken out again, so adduser can be run again
+        self.assertEqual(self.command("touch /etc/shadow.new; adduser carol hw; echo $?; grep -c carol /etc/passwd /etc/group"),
+                         "adduser: /etc/shadow.new is there: another program is changing the file, or one was cut short\n"
+                         "1\n/etc/passwd:0\n/etc/group:0\n")
+        self.assertEqual(self.command("rm /etc/shadow.new; grep ^hw: /etc/group"), "hw:x:20:ann\n")
         self.assertEqual(self.command("adduser ann"), "adduser: there is already a user or a group called ann\n")
         self.assertEqual(self.command("adduser Ann; adduser carol wheel"),
                          "adduser: a name starts with a small letter and has at most 16 characters\n"

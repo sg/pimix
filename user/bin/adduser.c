@@ -16,12 +16,46 @@ static int usage(void)
     return 2;
 }
 
+// The lines changed so far, and what each was before (NULL if there was none), so that an
+// account half made can be taken out again and adduser run again.
+struct change {
+    const char *path;
+    mode_t mode;
+    char key[32];
+    char *before;
+};
+static struct change changes[64];
+static int nchanges;
+
+static int change(const char *path, mode_t mode, const char *key, const char *line, const char *before)
+{
+    if (account_set_line(path, mode, key, line) < 0)
+        return -1;
+    if (nchanges < (int)(sizeof changes / sizeof changes[0])) {
+        struct change *c = &changes[nchanges++];
+
+        c->path = path;
+        c->mode = mode;
+        snprintf(c->key, sizeof c->key, "%s", key);
+        c->before = before ? strdup(before) : NULL;
+    }
+    return 0;
+}
+
 static int failed(const char *what)
 {
-    if (errno == EEXIST)
+    int err = errno;
+
+    if (err == EEXIST)
         fprintf(stderr, "adduser: %s.new is there: another program is changing the file, or one was cut short\n", what);
     else
-        fprintf(stderr, "adduser: %s: %s\n", what, strerror(errno));
+        fprintf(stderr, "adduser: %s: %s\n", what, strerror(err));
+    while (nchanges--) {
+        struct change *c = &changes[nchanges];
+
+        if (account_set_line(c->path, c->mode, c->key, c->before) < 0)
+            fprintf(stderr, "adduser: %s: could not be put back: %s\n", c->path, strerror(errno));
+    }
     return 1;
 }
 
@@ -31,6 +65,7 @@ int main(int argc, char **argv)
     const char *name = argc > 1 ? argv[1] : "";
     unsigned uid = FIRST_UID;
     struct passwd *pw;
+    struct group *gr;
 
     if (argc < 2 || name[0] == '-')
         return usage();
@@ -58,14 +93,21 @@ int main(int argc, char **argv)
             return 1;
         }
     }
-    // the number after the highest in use, so that one given up is not handed to someone
-    // else along with the files it still owns
+    // The number after the highest in use, so that one given up is not handed to someone else
+    // along with the files it still owns. The user's own group has the same number, so groups'
+    // numbers are counted too.
     setpwent();
     while ((pw = getpwent()) != NULL) {
         if (pw->pw_uid >= uid && pw->pw_uid <= LAST_UID)
             uid = pw->pw_uid + 1;
     }
     endpwent();
+    setgrent();
+    while ((gr = getgrent()) != NULL) {
+        if (gr->gr_gid >= uid && gr->gr_gid <= LAST_UID)
+            uid = gr->gr_gid + 1;
+    }
+    endgrent();
     if (uid > LAST_UID) {
         fprintf(stderr, "adduser: no number is left for a new user\n");
         return 1;
@@ -73,27 +115,29 @@ int main(int argc, char **argv)
 
     snprintf(home, sizeof home, "/home/%s", name);
     snprintf(line, sizeof line, "%s:x:%u:%u::%s:/bin/sh", name, uid, uid, home);
-    if (account_set_line("/etc/passwd", 0644, name, line) < 0)
+    if (change("/etc/passwd", 0644, name, line, NULL) < 0)
         return failed("/etc/passwd");
     snprintf(line, sizeof line, "%s:x:%u:", name, uid);
-    if (account_set_line("/etc/group", 0644, name, line) < 0)
+    if (change("/etc/group", 0644, name, line, NULL) < 0)
         return failed("/etc/group");
     // locked until passwd, below, has been given a password for it
     snprintf(line, sizeof line, "%s:*", name);
-    if (account_set_line(SHADOW, 0600, name, line) < 0)
+    if (change(SHADOW, 0600, name, line, NULL) < 0)
         return failed(SHADOW);
 
     for (int i = 2; i < argc; i++) {
         const struct group *gr = getgrnam(argv[i]);
+        char before[sizeof line];
         int at;
 
         if (!gr)
             continue;
         at = snprintf(line, sizeof line, "%s:x:%u:", gr->gr_name, (unsigned)gr->gr_gid);
         for (char **member = gr->gr_mem; member && *member; member++)
-            at += snprintf(line + at, sizeof line - (size_t)at, "%s,", *member);
-        snprintf(line + at, sizeof line - (size_t)at, "%s", name);
-        if (account_set_line("/etc/group", 0644, argv[i], line) < 0)
+            at += snprintf(line + at, sizeof line - (size_t)at, "%s%s", member == gr->gr_mem ? "" : ",", *member);
+        snprintf(before, sizeof before, "%s", line);
+        snprintf(line + at, sizeof line - (size_t)at, "%s%s", gr->gr_mem && gr->gr_mem[0] ? "," : "", name);
+        if (change("/etc/group", 0644, argv[i], line, before) < 0)
             return failed("/etc/group");
     }
 

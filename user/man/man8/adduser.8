@@ -29,8 +29,8 @@ and
 and has at most 16 characters.
 There must not already be a user or a group by that name.
 The user's number is one more than the highest number from 1000 to 59999
-that is in use, so that a number given up is not handed to someone else
-along with the files that still have it.
+that is in use by a user or a group, so that a number given up is not
+handed to someone else along with the files that still have it.
 The group has the same number, and the shell is
 .Pa /bin/sh .
 .Pp
@@ -65,6 +65,10 @@ file is already there, another program is changing the file or one was
 cut short, and
 .Nm
 stops with a message.
+When
+.Nm
+stops part of the way through, it takes out the lines it has already
+written, so that it can be run again.
 .It Pa /home
 Where home directories are made.
 .El

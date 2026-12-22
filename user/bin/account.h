@@ -118,8 +118,9 @@ __attribute__((unused)) static void account_shell(const struct passwd *pw, int a
 
 // Changes one line of a file in /etc that has a line for each name: the line that begins
 // with the name and a colon is replaced, or the new one is added at the end if there was
-// none. The new file is written beside the old and takes its place in one step, so that a
-// loss of power leaves one or the other whole. Returns 0, or -1 with errno set.
+// none; with line NULL, the name's line is taken out. The new file is written beside the old
+// and takes its place in one step, so that a loss of power leaves one or the other whole.
+// Returns 0, or -1 with errno set.
 __attribute__((unused)) static int account_set_line(const char *path, mode_t mode, const char *name, const char *line)
 {
     char beside[64], old[HASH_MAX + 512];
@@ -136,7 +137,8 @@ __attribute__((unused)) static int account_set_line(const char *path, mode_t mod
         return -1;
     while (in && fgets(old, sizeof old, in)) {
         if (!strncmp(old, name, len) && old[len] == ':') {
-            fprintf(out, "%s\n", line);
+            if (line)
+                fprintf(out, "%s\n", line);
             replaced = 1;
         } else {
             fputs(old, out);
@@ -147,7 +149,7 @@ __attribute__((unused)) static int account_set_line(const char *path, mode_t mod
     }
     if (in)
         fclose(in);
-    if (!replaced)
+    if (!replaced && line)
         fprintf(out, "%s\n", line);
     if (ferror(out) | fclose(out) || rename(beside, path) < 0) {
         int err = errno;
