@@ -156,6 +156,29 @@ class Ext2Test(CardCase):
         with open(os.path.join(STAGE, "bin", "sh"), "rb") as shell:
             self.assertEqual(ext2_file(self.image, self.second, "/sh2"), shell.read())
 
+    def test_etc_on_the_card(self):
+        tree = os.path.join(self.dir, "tree")
+        shutil.copytree(os.path.join(STAGE, "etc"), os.path.join(tree, "etc"))
+        os.remove(os.path.join(tree, "etc", "motd"))
+        # a line of the card's fstab of its own is mounted at start, and the card's rc is not run
+        with open(os.path.join(tree, "etc", "fstab"), "a") as f:
+            f.write("/mnt/sd/docs  /mnt/ram  none  bind,nofail\n")
+        with open(os.path.join(tree, "etc", "rc"), "w") as f:
+            f.write("echo the card's rc ran > /tmp/card-rc\n")
+        ext2(self.image, self.second, tree)
+        boot = self.start(self.image)
+        self.assertNotIn("Welcome", boot)
+        mounts = self.command("mount")
+        self.assertIn("/mnt/sd/etc on /etc type ext2 (bind)\n", mounts)
+        self.assertIn("/mnt/sd/docs on /mnt/ram type ext2 (bind)\n", mounts)
+        self.assertEqual(self.command("cat /mnt/ram/note.txt; ls /tmp"), "kept on the card\n")
+        # /etc is the card's directory, not a copy of it
+        self.assertEqual(self.command("echo pocket > /etc/hostname; cat /mnt/sd/etc/hostname"), "pocket\n")
+        # the firmware's is under it, and comes back into sight while the card's is put aside
+        self.assertEqual(self.command("umount /etc; ls /etc/motd; grep -c docs /etc/fstab"), "/etc/motd\n0\n")
+        self.assertEqual(self.command("mount /etc; ls /etc/motd 2>&1; cat /etc/hostname"),
+                         "ls: lstat /etc/motd: No such file or directory\npocket\n")
+
     def test_usr_on_the_card(self):
         tree = os.path.join(self.dir, "tree")
         os.makedirs(os.path.join(tree, "usr", "bin"))

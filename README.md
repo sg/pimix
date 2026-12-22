@@ -242,8 +242,8 @@ makes: ext3 and ext4 as Linux makes them now have features it does not read, and
 It also reads and writes **FAT16 and FAT32** with long file names (`vfat` to `mount`), which
 is what the PicoCalc's boot loader and a PC want the first partition to be. FAT has no owners,
 permissions, links or device files, so it is for carrying files to and from other machines
-and not for the system's own. When the system starts, `/etc/rc` runs `mount -a`, which mounts
-what `/etc/fstab` lists:
+and not for the system's own. When the system starts, `/etc/rc` mounts what `/etc/fstab`
+lists:
 
 | What | Where | Unless |
 | --- | --- | --- |
@@ -252,9 +252,9 @@ what `/etc/fstab` lists:
 | the first partition | `/mnt/fat` | there is no card |
 
 So a card with a `home` directory makes `/home` last, and one without is still there at
-`/mnt/sd`. To have `/etc` last too, copy it once (`cp -r /etc /mnt/sd/etc`); the card's copy
-is then the one in use from the next start on, new firmware or not. The firmware has nothing
-in `/usr` of its own: programs put in the card's `usr/bin` are found like those in `/bin`.
+`/mnt/sd`. The firmware has nothing in `/usr` of its own: programs put in the card's `usr/bin`
+are found like those in `/bin`. A card's `etc` takes the place of the firmware's `/etc` in a way
+of its own: see [A card's own `/etc`](#a-cards-own-etc).
 
 | Command | What it does |
 | --- | --- |
@@ -270,6 +270,33 @@ in `/usr` of its own: programs put in the card's `usr/bin` are found like those 
 | `mkfs.ext2 /dev/sd0p2` | makes an empty ext2 file system; `-L` gives it a label |
 | `mkfs.fat /dev/sd0p1` | makes an empty FAT32 file system, or FAT16 on a small partition; `-n` gives it a label |
 | `fsck.ext2 /dev/sd0p2` | checks an ext2 file system and asks before each repair; `-y` repairs without asking, `-n` only looks, `-f` checks one that says it is clean |
+
+### A card's own `/etc`
+
+Unless the card has an `etc` directory, `/etc` is the firmware's: it is in memory, and what is
+changed in it is gone at power-off. To have it last, copy it to the card once:
+
+```sh
+cp -r /etc /mnt/sd/etc
+```
+
+From the next start on, the card's `etc` directory is mounted on `/etc` before anything else is
+read from there, `/etc/fstab` included. Nothing is copied either way: `/etc` *is* the card's
+directory, so `/etc/hostname` and `/mnt/sd/etc/hostname` are the same file, and a change to
+either is on the card at once. The firmware's own `/etc` is still in memory, out of sight under
+the card's.
+
+- `/etc/rc` is the one exception: the system starts it before the card is mounted, so the
+  firmware's copy always runs and the card's is never read.
+- A newer firmware's `/etc` does not reach the card's copy, and a file that the card's copy
+  does not have is not in `/etc` at all. To see or take a file from the firmware's `/etc`, put
+  the card's aside for a moment:
+
+  ```sh
+  umount /etc                       # the firmware's /etc is in sight
+  cp /etc/rc.network /mnt/sd/etc/   # one file at a time, so the card keeps its passwords
+  mount /etc                        # the card's again
+  ```
 
 ### Taking the card out, and losing power
 
@@ -467,7 +494,9 @@ mount /dev/ram0 /mnt/ram
 ```
 
 It has pins 2, 3 and 21 of the header while it is open or mounted, and gives them back when it
-is not. A line in `/etc/fstab` that mounts it at start is there with a `#` in front.
+is not. A line in `/etc/fstab` that mounts it at start is there with a `#` in front; taking the
+`#` away lasts only if the card has an `/etc` of its own (see
+[A card's own `/etc`](#a-cards-own-etc)).
 
 ## The network
 
@@ -507,7 +536,7 @@ wlan0: joined "Home", address 192.168.1.50 from DHCP
 or `wlan0: "Home" was not joined:` and the reason. At startup the join goes on while the system
 does, so these lines often come just after the first prompt; `dmesg` shows them again. Like the rest of `/etc`, the file is in memory and gone at power-off unless the card
 has an `etc` directory of its own (`cp -r /etc /mnt/sd/etc`, once; see
-[The SD card](#the-sd-card)).
+[A card's own `/etc`](#a-cards-own-etc)).
 
 ### Programs
 
@@ -598,7 +627,7 @@ tty0   linux   login
 The accounts are in `/etc/passwd` and `/etc/group`, and what is kept of each password in
 `/etc/shadow`, which only root can read. All of `/etc` is in memory and starts afresh at every
 power-on unless the card has an `etc` directory (`cp -r /etc /mnt/sd/etc`, once; see
-[The SD card](#the-sd-card)), and `/home` likewise needs a `home` directory on the card.
+[A card's own `/etc`](#a-cards-own-etc)), and `/home` likewise needs a `home` directory on the card.
 There is no command that removes an account: delete its lines from the three files and remove
 its home.
 
