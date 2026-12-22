@@ -20,6 +20,7 @@ supply:  4.12 V
 If one of the two cannot be read,
 .Nm
 says so on standard error and still prints the other.
+The Raspberry Pi Pico 2 W cannot measure its supply, and there only the first line is printed.
 .Pp
 At 10% the kernel logs a warning, and at 3% it shuts the system down
 as the power key does.

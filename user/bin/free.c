@@ -2,7 +2,7 @@
 //
 //   free
 //
-// "Memory" is the PSRAM that programs and the files kept in memory are given; "largest" is
+// "Memory" is what programs and the files kept in memory are given theirs from; "largest" is
 // the biggest single piece of it that is free, which is the limit for one program. Of what is
 // in use, "kept" is what would be given up if it were needed: programs read from the card and
 // not running now. "Kernel" is the SRAM that the kernel keeps its own records in.

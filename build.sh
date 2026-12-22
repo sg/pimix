@@ -8,17 +8,25 @@ PICOCALC_DIR=$(cd .. && pwd)
 PICO_SDK_PATH=${PICO_SDK_PATH:-$PICOCALC_DIR/pico-sdk}
 # the SDK clones and builds its matching picotool here once, instead of in every build dir
 PICOTOOL_FETCH_FROM_GIT_PATH=${PICOTOOL_FETCH_FROM_GIT_PATH:-$PICOCALC_DIR/picotool}
-BUILD_DIR=${BUILD_DIR:-build}
+PIMIX_BOARD=${PIMIX_BOARD:-plus2w}
+case $PIMIX_BOARD in
+    plus2w) IMAGE=pimix; default_dir=build ;;
+    *)      IMAGE=pimix-$PIMIX_BOARD; default_dir=build-$PIMIX_BOARD ;;
+esac
+BUILD_DIR=${BUILD_DIR:-$default_dir}
+# for the tests
+export PIMIX_BOARD
 
 usage() {
     echo "Usage: $0 [build|clean|test|card]"
     echo ""
-    echo "  build  - configure if needed and build $BUILD_DIR/pimix.uf2 (the default)"
+    echo "  build  - configure if needed and build $BUILD_DIR/$IMAGE.uf2 (the default)"
     echo "  clean  - remove $BUILD_DIR"
     echo "  test   - build, then run the host tests and the simulator tests"
     echo "  card   - make $BUILD_DIR/card.img, an SD card image for picocalc-sim's --card or a real"
     echo "           card, with the C compiler and what it needs"
     echo ""
+    echo "Set PIMIX_BOARD to pico2w to build for the Raspberry Pi Pico 2 W, in build-pico2w."
     echo "Set DEPLOY to a directory to have the UF2 copied there after a build."
     exit 1
 }
@@ -27,13 +35,13 @@ build() {
     if [ ! -f "$BUILD_DIR/Makefile" ]; then
         PICO_SDK_PATH="$PICO_SDK_PATH" cmake \
             -DPICOTOOL_FETCH_FROM_GIT_PATH="$PICOTOOL_FETCH_FROM_GIT_PATH" \
-            -B "$BUILD_DIR" -S .
+            -DPIMIX_BOARD="$PIMIX_BOARD" -B "$BUILD_DIR" -S .
     fi
     make -j"$(nproc)" -C "$BUILD_DIR"
     if [ -n "$DEPLOY" ]; then
         mkdir -p "$DEPLOY"
-        cp "$BUILD_DIR/pimix.uf2" "$DEPLOY/pimix.uf2"
-        echo "copied to $DEPLOY/pimix.uf2"
+        cp "$BUILD_DIR/$IMAGE.uf2" "$DEPLOY/$IMAGE.uf2"
+        echo "copied to $DEPLOY/$IMAGE.uf2"
     fi
 }
 

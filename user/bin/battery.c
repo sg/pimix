@@ -1,5 +1,6 @@
 // battery: prints the PicoCalc's charge and the voltage that reaches the processor's board.
 
+#include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -40,7 +41,8 @@ int main(void)
         long mv = atol(supply);
 
         printf("supply:  %ld.%02ld V\n", mv / 1000, mv % 1000 / 10);
-    } else {
+    } else if (errno != ENOENT) {
+        // not every board can measure it
         perror("battery: /dev/adc/vsys");
         status = 1;
     }

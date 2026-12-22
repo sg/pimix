@@ -67,6 +67,12 @@ third_party/fetch.sh    # once: clones picolibc, sbase and the C compiler at fix
 ./build.sh clean
 ```
 
+`PIMIX_BOARD=pico2w` before any of these builds for the Raspberry Pi Pico 2 W instead, in
+`build-pico2w`, where the image is `pimix-pico2w.uf2`. That build is being worked on and is not yet of
+much use: the board has no PSRAM, so programs share 272 KB of SRAM, in which `man`, the compiler
+and many pipelines do not fit and `ls` fails on a directory as large as `/bin`. It has run in
+picocalc-sim and not on a board. What differs between the two boards is in `boards/`.
+
 A program of your own is built with `tools/pimix-cc`, which takes the options of `gcc`:
 
 ```sh
