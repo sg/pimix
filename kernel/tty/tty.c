@@ -335,7 +335,7 @@ static void discard_input(struct tty *tty)
 
 int tty_ioctl(struct tty *tty, unsigned long request, void *arg)
 {
-    uint32_t state, old_in, old_out;
+    uint32_t state, old_in, old_out, old_lflag;
 
     switch (request) {
     case PIMIX_TCGETS:
@@ -355,7 +355,12 @@ int tty_ioctl(struct tty *tty, unsigned long request, void *arg)
             tty->head = tty->count = tty->finished = 0;
         old_in = tty->termios.ispeed;
         old_out = tty->termios.ospeed;
+        old_lflag = tty->termios.lflag;
         memcpy(&tty->termios, arg, sizeof tty->termios);
+        // What was typed while lines were not waited for can be read as it stands once they are,
+        // as on Linux: a line editor leaves what was typed after its line for the program it starts.
+        if (!(old_lflag & PIMIX_ICANON) && (tty->termios.lflag & PIMIX_ICANON))
+            tty->finished = tty->count;
         // output held by a stop character would otherwise wait for a start that is now
         // an ordinary character
         if (tty->stopped && !(tty->termios.iflag & PIMIX_IXON)) {
