@@ -9,9 +9,10 @@ import tempfile
 import unittest
 
 from cards import ext2, partitioned
-from simulator import REPO, UF2, Simulator
+from board import BUILD
+from simulator import UF2, Simulator
 
-STAGE = os.path.join(REPO, "build", "user", "stage")
+STAGE = os.path.join(BUILD, "user", "stage")
 # to be searched for with (?m); root's prompt ends in # and anyone else's in $
 PROMPT = r"^/\S* [#$] $"
 PASSWORD = "wonder7"

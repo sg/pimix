@@ -8,9 +8,10 @@ import os
 import re
 import unittest
 
-from simulator import REPO, Simulator
+from board import BUILD
+from simulator import Simulator
 
-UF2 = os.path.join(REPO, "build", "tests", "proc", "proc_test.uf2")
+UF2 = os.path.join(BUILD, "tests", "proc", "proc_test.uf2")
 PASSES = int(os.environ.get("PIMIX_PROC_PASSES", "3"))
 
 

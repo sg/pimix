@@ -11,11 +11,12 @@ import threading
 import time
 import unittest
 
+from board import BOARD, BUILD
 from screen import Screen
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SIM = os.environ.get("PICOCALC_SIM", os.path.join(REPO, "..", "picocalc_sim", "build", "picocalc-sim"))
-UF2 = os.environ.get("PIMIX_UF2", os.path.join(REPO, "build", "pimix.uf2"))
+UF2 = os.environ.get("PIMIX_UF2", os.path.join(BUILD, BOARD.image))
 # What the shell's line editor sends to a terminal on a serial port to find out its width: the
 # cursor is sent as far right as it goes and the terminal asked where it is, then put back.
 WIDTH_QUESTION = b"\x1b7\x1b[999C\x1b[6n\x1b8"

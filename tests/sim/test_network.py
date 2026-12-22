@@ -21,10 +21,11 @@ import urllib.error
 import urllib.request
 
 from cards import ext2, ext2_file, partitioned
-from simulator import REPO, UF2, Simulator
+from board import BUILD
+from simulator import UF2, Simulator
 
-SYSTEM_UF2 = os.path.join(REPO, "build", "tests", "system", "system_test.uf2")
-STAGE = os.path.join(REPO, "build", "user", "stage")
+SYSTEM_UF2 = os.path.join(BUILD, "tests", "system", "system_test.uf2")
+STAGE = os.path.join(BUILD, "user", "stage")
 # to be searched for with (?m)
 PROMPT = r"^/\S* # $"
 NETWORK = "Home"

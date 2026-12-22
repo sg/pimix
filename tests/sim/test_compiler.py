@@ -9,12 +9,13 @@ import tempfile
 import unittest
 
 import cards
+from board import BOARD, BUILD
 from simulator import Simulator
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-TREE = os.path.join(REPO, "build", "card")
+TREE = os.path.join(BUILD, "card")
 SBASE = os.path.join(REPO, "third_party", "sbase")
-LIBSBASE = os.path.join(REPO, "build", "user", "sbase", "libsbase.a")
+LIBSBASE = os.path.join(BUILD, "user", "sbase", "libsbase.a")
 PROMPT = r"(?m)^/\S* # $"
 
 # what a program compiled here leans on: constructors, what runs at exit, arithmetic the
@@ -103,7 +104,7 @@ class CompilerTest(unittest.TestCase):
         shutil.rmtree(cls.work, ignore_errors=True)
 
     def setUp(self):
-        self.sim = Simulator(os.environ.get("PIMIX_UF2", os.path.join(REPO, "build", "pimix.uf2")),
+        self.sim = Simulator(os.environ.get("PIMIX_UF2", os.path.join(BUILD, BOARD.image)),
                              card=self.card, terminal=True, args=("--fast",))
         self.addCleanup(self.sim.close)
         self.sim.expect(PROMPT, timeout=30)

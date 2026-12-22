@@ -1,11 +1,13 @@
 import os
 import unittest
 
-from simulator import REPO, Simulator
+from board import BUILD, needs
+from simulator import Simulator
 
-UF2 = os.path.join(REPO, "build", "trials", "bench", "trial_bench.uf2")
+UF2 = os.path.join(BUILD, "trials", "bench", "trial_bench.uf2")
 
 
+@needs("trials")
 class BenchTest(unittest.TestCase):
     def test_runs_to_the_end(self):
         # the timings are the simulator's model; this only checks that the firmware gets

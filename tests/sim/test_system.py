@@ -5,10 +5,11 @@ import re
 import time
 import unittest
 
+from board import BOARD, BUILD
 from simulator import REPO, Simulator
 
-UF2 = os.path.join(REPO, "build", "tests", "system", "system_test.uf2")
-STAGE = os.path.join(REPO, "build", "user", "stage")
+UF2 = os.path.join(BUILD, "tests", "system", "system_test.uf2")
+STAGE = os.path.join(BUILD, "user", "stage")
 CASES = os.path.join(REPO, "tests", "sh", "cases")
 # the prompt /etc/profile sets: the current directory, then a #
 PROMPT = r"^/\S* # $"
@@ -81,7 +82,7 @@ class SystemTest(unittest.TestCase):
         self.assertRegex(listing, r"(?m)^root +\d+ +\d+ +\d+ R +ttyS0 +\d+ +0:00 ps$")
         self.assertEqual(self.command("kill %1; wait %1; ps | grep -c sleep"), "0\n")
         memory = self.command("free")
-        self.assertRegex(memory, r"(?m)^Memory: +8192 +\d+ +\d+ +\d+ +\d+ +512$")
+        self.assertRegex(memory, rf"(?m)^Memory: +{BOARD.memory} +\d+ +\d+ +\d+ +\d+ +{BOARD.cache}$")
         self.assertRegex(memory, r"(?m)^Kernel: +\d+ +\d+ +\d+$")
         self.assertRegex(self.command("dmesg | head -n 2"), r"^\n?Pimix \S+\n")
         self.assertRegex(self.command("cat /proc/uptime /proc/version"), r"^\d+\.\d\d\nPimix \S+ \w+ +\d+ \d+\n$")
@@ -105,7 +106,7 @@ class SystemTest(unittest.TestCase):
 
         self.assertEqual(self.command("mount -t tmpfs none /mnt/sd && echo in memory > /mnt/sd/f && mkdir /mnt/sd/usr"), "")
         self.assertRegex(self.command("df /mnt/sd/f"), r"^Filesystem +1K-blocks +Used +Available +Use% +Mounted on\n"
-                                                         r"none +8192 +\d+ +\d+ +\d+% /mnt/sd\n$")
+                                                         rf"none +{BOARD.memory} +\d+ +\d+ +\d+% /mnt/sd\n$")
         # a directory mounted a second time has two names, and each leads back the way it came
         self.assertEqual(self.command("ls /lib"), "fonts\n")
         self.assertEqual(self.command("mount -o bind /mnt/sd/usr /lib; ls /lib; echo new > /lib/file; cat /mnt/sd/usr/file"),
@@ -340,8 +341,13 @@ class SystemTest(unittest.TestCase):
         self.assertEqual(self.command("hog heap"), "heap: Not enough space after some memory\n")
         self.assertEqual(self.command("hog files"), "files: File descriptor value too large after some pipes\n"
                                                     "sockets: No buffer space available after some sockets\n")
-        self.assertEqual(self.command("hog processes", timeout=120), "processes: Not enough space after some processes\n")
-        self.assertEqual(self.command("hog file", timeout=120), "file: No space left on device after megabytes\n")
+        # how many processes there is room for, and how large a file, goes by the board
+        said = self.command("hog processes", timeout=120)
+        self.assertRegex(said, r"^processes: Not enough space after \d+\n$")
+        self.assertGreaterEqual(int(said.split()[-1]), min(9, BOARD.memory // 80))
+        said = self.command("hog file", timeout=120)
+        self.assertRegex(said, r"^file: No space left on device after \d+ KB\n$")
+        self.assertGreater(int(said.split()[-2]), BOARD.memory // 4)
         self.assertEqual(self.command(measure), before)
         self.assertEqual(self.command("echo still here; ps | grep -c sleep"), "still here\n0\n")
 
@@ -353,7 +359,7 @@ class SystemTest(unittest.TestCase):
         # the kernel refuses to fetch the other process's memory, and then the processor does
         self.assertRegex(self.command("crash other; echo status $?"),
                          r"^pid \d+ \(crash\) killed: MemManage, access to a protected address, pc 1[0-9a-f]{7}, "
-                         r"address 11[0-9a-f]{6}\n"
+                         rf"address {BOARD.memory_at}[0-9a-f]{{6}}\n"
                          rf"crash: the reader was ended by signal {int(SEGV) - 128}\nstatus 0\n$")
         for what in ("kernel-read", "kernel-write", "overflow", "run-data"):
             with self.subTest(what=what):

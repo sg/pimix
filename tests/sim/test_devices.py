@@ -12,6 +12,7 @@ import time
 import unittest
 import wave
 
+from board import BOARD, needs
 from simulator import UF2, Simulator
 
 # to be searched for with (?m)
@@ -151,17 +152,19 @@ class FirstChipTest(DeviceCase):
 
 class ChipTest(DeviceCase):
     def test_the_converter(self):
-        self.assertEqual(self.command("ls /dev/adc"), "2\ntemp\nvsys\n")
-        # the supply in millivolts, and the chip's temperature in degrees
-        self.assertRegex(self.command("cat /dev/adc/vsys"), r"^(49|50)\d\d\n$")
+        self.assertEqual(self.command("ls /dev/adc"), "2\ntemp\nvsys\n" if BOARD.supply_voltage else "2\ntemp\n")
+        if BOARD.supply_voltage:
+            # in millivolts
+            self.assertRegex(self.command("cat /dev/adc/vsys"), r"^(49|50)\d\d\n$")
         # An older picocalc-sim has the sensor on the channel it has in the smaller chip, and reads
         # 0 V here, which would be 437 degrees.
         if (temperature := self.command("cat /dev/adc/temp")) != "437.2\n":
             self.assertRegex(temperature, r"^2\d\.\d\n$")
         self.assertEqual(self.command("cat /dev/adc/2"), "0\n")
-        # the header's pin 28 is wired to GPIO42 as well, which is the converter's own pin
         self.drive(28, 1)
-        self.sim.script("pin 42 1")
+        if BOARD.adc_pin != 28:
+            # the header's pin 28 is wired to the converter's own pin as well
+            self.sim.script(f"pin {BOARD.adc_pin} 1")
         deadline = time.monotonic() + 3
         while (reading := self.command("cat /dev/adc/2")) == "0\n" and time.monotonic() < deadline:
             time.sleep(0.05)
@@ -172,8 +175,10 @@ class ChipTest(DeviceCase):
         self.assertEqual(self.command("backlight; backlight 96; backlight; cat /dev/backlight"), "255\n96\n96\n")
         self.assertEqual(self.command("backlight -k 64; backlight -k; backlight 300; echo $?"),
                          "64\nusage: backlight [-k] [LEVEL]      LEVEL is 0 to 255\n2\n")
-        self.assertRegex(self.command("battery"), r"^battery: \d+%, (dis)?charging\nsupply:  (4\.9|5\.0)\d V\n$")
+        self.assertRegex(self.command("battery"), r"^battery: \d+%, (dis)?charging\n" +
+                         (r"supply:  (4\.9|5\.0)\d V\n$" if BOARD.supply_voltage else "$"))
 
+    @needs("button")
     def test_the_button(self):
         self.assertEqual(self.command("cat /dev/button"), "0\n")
         # the switch joins the pin to ground
@@ -224,6 +229,7 @@ class ChipTest(DeviceCase):
 
 
 class ScreenTest(DeviceCase):
+    @needs("room_for_pictures")
     def test_pixels(self):
         # two rows of red, low byte first, and one of green
         self.command("i=0; while [ $i -lt 320 ]; do printf '\\000\\370'; i=$((i+1)); done > /tmp/red")

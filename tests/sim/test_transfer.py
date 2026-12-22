@@ -7,11 +7,12 @@ import tempfile
 import unittest
 
 from cards import check_ext2, ext2, ext2_file, partitioned
-from simulator import REPO, UF2, Simulator
+from board import BUILD
+from simulator import UF2, Simulator
 
 # to be searched for with (?m)
 PROMPT = r"^/\S* # $"
-STAGE = os.path.join(REPO, "build", "user", "stage")
+STAGE = os.path.join(BUILD, "user", "stage")
 
 SOH, STX, EOT, ACK, NAK, CAN, PAD = b"\x01", b"\x02", b"\x04", b"\x06", b"\x15", b"\x18", b"\x1a"
 

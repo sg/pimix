@@ -29,7 +29,7 @@ static int heap(void)
         all = c;
         kb++;
     }
-    printf("heap: %s after %s\n", strerror(errno), kb > 16 && kb < 8192 ? "some memory" : "an unlikely amount");
+    printf("heap: %s after %s\n", strerror(errno), kb > 4 && kb < 8192 ? "some memory" : "an unlikely amount");
     while (all) {
         c = all->next;
         free(all);
@@ -48,7 +48,7 @@ static int processes(void)
 
     while (n < 512 && !(err = posix_spawn(&pids[n], "/bin/sleep", NULL, NULL, arguments, environ)))
         n++;
-    printf("processes: %s after %s\n", err ? strerror(err) : "no end", n > 8 ? "some processes" : "too few");
+    printf("processes: %s after %u\n", err ? strerror(err) : "no end", n);
     for (unsigned i = 0; i < n; i++)
         kill(pids[i], SIGKILL);
     for (unsigned i = 0; i < n; i++)
@@ -88,7 +88,7 @@ static int file(void)
     memset(block, 0xaa, sizeof block);
     while (write(fd, block, sizeof block) == (ssize_t)sizeof block)
         kb += 4;
-    printf("file: %s after %s\n", strerror(errno), kb > 1024 ? "megabytes" : "too little");
+    printf("file: %s after %u KB\n", strerror(errno), kb);
     close(fd);
     unlink("/tmp/hog");
     return 0;

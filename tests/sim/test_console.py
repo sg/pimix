@@ -7,12 +7,15 @@ import re
 import time
 import unittest
 
+from board import BOARD, BUILD, needs
 from screen import read_fnt
 from simulator import REPO, UF2, Simulator
 
 FONTS = os.path.join(REPO, "user", "root", "lib", "fonts")
 # the prompt /etc/profile sets, as it reads on the screen and as it comes from the serial port
 PROMPT = r"(?m)^/\S* #$"
+# what the terminals but the first show at the start
+OTHER_TERMINAL = r"^Welcome" if BOARD.shells_on_every_terminal else r"\A\s*\Z"
 SERIAL_PROMPT = r"(?m)^/\S* # $"
 
 
@@ -66,7 +69,7 @@ class ConsoleTest(unittest.TestCase):
         screen = self.sim.screen()
         self.assertEqual((screen.cols, screen.rows), (53, 40))
         self.assertRegex(screen.lines[1], r"^Pimix \S+$")
-        for line in ("psram: 8192 KB", "Welcome to Pimix.", "/root #"):
+        for line in (BOARD.memory_line, "Welcome to Pimix.", "/root #"):
             self.assertIn(line, screen.lines)
         self.assertRegex(screen.text, r"(?m)^keyboard controller: firmware \d+\.\d+$")
         if self.colours_right:
@@ -119,12 +122,12 @@ class ConsoleTest(unittest.TestCase):
         self.sim.type("echo " + "x" * 60 + "\n")
         self.sim.expect_screen(r"(?m)^/root # echo x{40}\nx{20}\nx{53}\nx{7}\n/root #$")
 
+    @needs("shells_on_every_terminal")
     def test_four_terminals(self):
         first = self.sim.screen().text
         self.sim.key("alt+f2")
-        screen = self.sim.expect_screen(PROMPT)
         # this one has had none of the kernel's messages, only its shell's greeting
-        self.assertEqual(screen.lines[:2], ["Welcome to Pimix.", "/root #"])
+        self.sim.expect_screen(r"\AWelcome to Pimix\.\n/root #$")
         self.sim.type("tty\n")
         self.sim.expect_screen(r"(?m)^/dev/tty1\n/root #$")
         self.sim.key("alt+f4")
@@ -202,7 +205,7 @@ class ConsoleTest(unittest.TestCase):
         self.assertEqual(screen.lines, ["UP", "", "TOP"] + numbers[1:38])
         # another terminal and back, which draws the whole screen again
         self.sim.key("alt+f2")
-        self.sim.expect_screen(r"^Welcome")
+        self.sim.expect_screen(OTHER_TERMINAL)
         self.sim.key("alt+f1")
         # the whole screen is drawn again from the top, so the bottom row shows it has finished
         self.assertEqual(self.sim.expect_screen(r"(?sm)\AUP$.*^99$").lines, ["UP", "", "TOP"] + numbers[1:38])
@@ -219,6 +222,7 @@ class ConsoleTest(unittest.TestCase):
         self.expect_lines(lines[-40:])
         return lambda back: lines[len(lines) - 40 - back:len(lines) - back]
 
+    @needs("scrollback")
     def test_scrolling_back(self):
         at = self.numbered(100)
         # one line at a time, first with Ctrl and then, once scrolled back, without
@@ -264,6 +268,7 @@ class ConsoleTest(unittest.TestCase):
         self.sim.key("up")
         self.sim.expect_screen(r"(?m)^/root # echo again$\Z")
 
+    @needs("scrollback")
     def test_writing_to_a_screen_scrolled_back(self):
         at = self.numbered(100)
         self.sim.key("ctrl+shift+up")
@@ -285,6 +290,7 @@ class ConsoleTest(unittest.TestCase):
         self.sim.key("esc")
         self.sim.expect_screen(r"(?m)^BELOW$")
 
+    @needs("scrollback")
     def test_what_is_kept(self):
         # as many lines as there is room for, the oldest going first
         self.numbered(2000)
@@ -305,6 +311,7 @@ class ConsoleTest(unittest.TestCase):
         time.sleep(0.5)
         self.assertEqual(self.sim.screen().lines[:4], ["B", "C", "D", ""])
 
+    @needs("scrollback")
     def test_colours_scrolled_back(self):
         self.need_colours()
         self.draw(r"\033[1;31mRED\033[m", "RED")
@@ -363,7 +370,7 @@ class ConsoleTest(unittest.TestCase):
                 self.assertEqual(self.command(f"seq 1 {rows + 20} > /dev/tty0"), "")
                 screen = self.sim.expect_screen(rf"(?m)^{rows + 20}$", font=font)
                 self.assertEqual(screen.lines, [str(n) for n in range(22, rows + 21)] + [""])
-                for back, key in enumerate(("ctrl+up", "up", "up"), 1):
+                for back, key in enumerate(("ctrl+up", "up", "up") if BOARD.scrollback else (), 1):
                     self.sim.key(key)
                     screen = self.sim.expect_screen(rf"(?sm)\A{22 - back}$.*^{rows + 21 - back}$", font=font)
                     self.assertEqual(screen.lines, [str(n) for n in range(22 - back, rows + 22 - back)])
@@ -447,13 +454,13 @@ class ConsoleTest(unittest.TestCase):
 
     def test_a_panic_is_shown(self):
         # the image the tests of the whole system use, which has a device that stops the kernel
-        sim = Simulator(os.path.join(REPO, "build", "tests", "system", "system_test.uf2"), terminal=True,
+        sim = Simulator(os.path.join(BUILD, "tests", "system", "system_test.uf2"), terminal=True,
                         keyboard=True, args=("--fast",))
         self.addCleanup(sim.close)
         sim.expect_screen(PROMPT)
         # another terminal is on the screen when it happens
         sim.key("alt+f2")
-        sim.expect_screen(r"^Welcome")
+        sim.expect_screen(OTHER_TERMINAL)
         sim.send("\recho > /dev/panic\r")
         sim.expect(r"panic: asked for with 1 bytes written to /dev/panic\n", panic_ok=True)
         screen = sim.expect_screen(r"(?m)^panic: asked for with 1 bytes written to /dev/panic$")

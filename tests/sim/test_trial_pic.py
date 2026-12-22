@@ -1,11 +1,13 @@
 import os
 import unittest
 
-from simulator import REPO, Simulator
+from board import BUILD, needs
+from simulator import Simulator
 
-UF2 = os.path.join(REPO, "build", "trials", "pic", "trial_pic.uf2")
+UF2 = os.path.join(BUILD, "trials", "pic", "trial_pic.uf2")
 
 
+@needs("trials")
 class PositionIndependentProgramsTest(unittest.TestCase):
     def test_every_run_passes(self):
         with Simulator(uf2=UF2) as sim:

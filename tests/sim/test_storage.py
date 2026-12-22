@@ -10,11 +10,12 @@ import time
 import unittest
 
 from cards import SECTOR, check_ext2, check_fat, ext2, ext2_file, ext2_state, fat, have_dosfstools, partitioned
+from board import BUILD
 from simulator import REPO, UF2, Simulator
 
 # to be searched for with (?m)
 PROMPT = r"^/\S* # $"
-STAGE = os.path.join(REPO, "build", "user", "stage")
+STAGE = os.path.join(BUILD, "user", "stage")
 
 
 class CardCase(unittest.TestCase):

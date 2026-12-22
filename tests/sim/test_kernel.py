@@ -7,9 +7,10 @@ The phase asks for an hour: PIMIX_SOAK_SECONDS=3600, which takes a few minutes.
 import os
 import unittest
 
-from simulator import REPO, Simulator
+from board import BUILD
+from simulator import Simulator
 
-UF2 = os.path.join(REPO, "build", "tests", "kernel", "kernel_test.uf2")
+UF2 = os.path.join(BUILD, "tests", "kernel", "kernel_test.uf2")
 SOAK_SECONDS = int(os.environ.get("PIMIX_SOAK_SECONDS", "20"))
 
 
