@@ -481,7 +481,8 @@ static int file_ioctl(struct file *f, unsigned long request, void *arg)
 unsigned tty_poll(struct tty *tty)
 {
     return (readable(tty, 1) ? PIMIX_POLLIN : 0) |
-           (!tty->stopped && tty->driver->room(tty) ? PIMIX_POLLOUT : 0) | (tty->hung_up ? PIMIX_POLLHUP : 0);
+           (!tty->stopped && tty->driver->room(tty) ? PIMIX_POLLOUT : 0) | (tty->hung_up ? PIMIX_POLLHUP : 0) |
+           (tty->driver->shown && tty->driver->shown(tty) ? PIMIX_POLLPRI : 0);
 }
 
 void tty_hangup(struct tty *tty)

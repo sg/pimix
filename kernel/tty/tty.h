@@ -38,6 +38,8 @@ struct tty_driver {
     // The speed in the terminal's settings has changed and is to be taken up; an error puts
     // the old one back. May be NULL for a terminal that has no speed.
     int (*configure)(struct tty *tty);
+    // Whether the terminal is the one on the screen. NULL for one that is on no screen.
+    int (*shown)(struct tty *tty);
 };
 
 struct tty {

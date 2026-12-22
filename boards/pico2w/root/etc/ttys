@@ -1,10 +1,14 @@
 # The terminals init keeps a login shell on, and what TERM is set to in each: the serial
-# port on the USB-C connector, then the PicoCalc's own screen and keyboard. Alt with F1 to F4
-# chooses between four, but each shell takes 40 KB of the 272 KB there are for programs, so
-# only the first has one.
+# port on the USB-C connector, then the PicoCalc's own screen and keyboard, where Alt with
+# F1 to F4 chooses between four. Each shell takes 32 KB of the 300 KB or so that there are for
+# programs, so on those marked "wait" it is started when the terminal is first shown, or on
+# the serial port when Enter is pressed there.
 #
 # A terminal gives root's shell to whoever is at it. With the word "login" after TERM it asks
 # for a name and a password instead, as in:
 #     tty0   linux   login
-ttyS0  vt100
+ttyS0  vt100   wait
 tty0   linux
+tty1   linux   wait
+tty2   linux   wait
+tty3   linux   wait

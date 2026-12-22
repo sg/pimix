@@ -40,6 +40,11 @@ A terminal whose line ends in
 gets
 .Xr login 1
 in place of the shell, to ask for a name and password.
+A terminal whose line has the word
+.Sy wait
+gets its shell only when someone is there: once the terminal is shown on
+the screen, or when Enter is pressed on a serial port.
+After that shell has ended, the next waits for Enter.
 The terminal's device is given back to root before each start, and a
 shell that ends within two seconds of starting is not started again for
 ten, so that a terminal whose shell cannot run does not take all the
@@ -109,9 +114,11 @@ the value of
 .Ev TERM ,
 which is
 .Dq dumb
-if none is given, and the word
+if none is given, then the words
 .Sy login
-if it is to ask for a name.
+if it is to ask for a name, and
+.Sy wait
+if its shell is to be started only when someone is there.
 Lines that begin with
 .Ql #
 are left out.

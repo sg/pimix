@@ -17,6 +17,7 @@
 #include "core/uaccess.h"
 #include "drivers/font.h"
 #include "drivers/lcd.h"
+#include "fs/poll.h"
 
 #define MAX_COLS (LCD_WIDTH / FONT_MIN_WIDTH)
 #define MAX_ROWS (LCD_HEIGHT / FONT_MIN_HEIGHT)
@@ -1271,6 +1272,11 @@ static int ioctl(struct tty *tty, unsigned long request, void *arg)
     return set_font(&given);
 }
 
+static int shown(struct tty *tty)
+{
+    return tty == &vts[wanted].tty;
+}
+
 static const struct tty_driver driver = {
     .room = room,
     .put = put,
@@ -1278,6 +1284,7 @@ static const struct tty_driver driver = {
     .busy = busy,
     .discard = discard,
     .ioctl = ioctl,
+    .shown = shown,
 };
 
 struct tty *vt_tty(unsigned n)
@@ -1303,6 +1310,7 @@ void vt_switch(unsigned n)
 
     wanted = (uint8_t)n;
     waitq_wake_one(&wake);
+    poll_notify();
     irq_restore(state);
 }
 
