@@ -19,6 +19,12 @@ struct tty *vt_tty(unsigned n);
 void vt_key(const char *bytes, size_t n);
 // Puts another terminal on the screen.
 void vt_switch(unsigned n);
+// Moves what the screen shows of its terminal back through the lines that have left the top,
+// or forward again. vt_key() goes to the bottom before it types.
+enum vt_scroll { VT_LINE_UP, VT_LINE_DOWN, VT_PAGE_UP, VT_PAGE_DOWN, VT_OLDEST, VT_BOTTOM };
+void vt_scroll(enum vt_scroll how);
+// Whether the screen shows anything other than the bottom.
+int vt_scrolled_back(void);
 // For the frame buffer's device. The first takes the screen from the terminals and clears
 // it, or gives it back to them, and the second draws whole rows of pixels while the
 // terminals do not have it. Both wait for the task that draws to have done it.

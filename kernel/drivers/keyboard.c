@@ -187,6 +187,33 @@ static size_t key_bytes(uint8_t key, char out[8])
     return n;
 }
 
+// Scrolls the screen, if the key is one that does. Ctrl with Up and Down is what starts it, as
+// no program is sent those; Alt would not do, because with Shift, which paging needs, it sets
+// the controller's Caps Lock or Num Lock. Once scrolled back the keys that move through a file
+// in more(1) need no Ctrl.
+static int scroll(uint8_t key)
+{
+    int back = vt_scrolled_back();
+
+    if (!ctrl && !back)
+        return 0;
+    switch (key) {
+    case KEY_UP: vt_scroll(VT_LINE_UP); return 1;
+    case KEY_DOWN: vt_scroll(VT_LINE_DOWN); return 1;
+    case KEY_PAGE_UP: vt_scroll(VT_PAGE_UP); return 1;
+    case KEY_PAGE_DOWN: vt_scroll(VT_PAGE_DOWN); return 1;
+    default: break;
+    }
+    if (!back)
+        return 0;
+    switch (key) {
+    case KEY_HOME: vt_scroll(VT_OLDEST); return 1;
+    case KEY_END:
+    case KEY_ESC: vt_scroll(VT_BOTTOM); return 1;
+    default: return 0;
+    }
+}
+
 static void type(uint8_t key)
 {
     char bytes[8];
@@ -247,7 +274,7 @@ static void key_event(uint8_t what, uint8_t key)
     } else if (alt && key >= KEY_F1 && key < KEY_F1 + VT_COUNT) {
         if (!again)
             vt_switch(key - KEY_F1);
-    } else if (!raw_opens) {
+    } else if (!raw_opens && !scroll(key)) {
         type(key);
     }
 }

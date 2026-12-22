@@ -148,6 +148,9 @@ such as a prompt; the shell still has what was typed after it.
 | Shift+Up, Shift+Down | Page up, page down |
 | Shift+Tab, Shift+Del | Home, End |
 | Shift+Left, Shift+Right | In the editor, back or forward a word |
+| Ctrl+Up, Ctrl+Down | Scrolls the screen back a line, or forward again |
+| Ctrl+Shift+Up, Ctrl+Shift+Down | Scrolls it a page |
+| Esc | Goes back to the bottom of a screen that is scrolled back |
 | Ctrl+Alt+Del | Restarts the system, after telling every program to end |
 | The power key | Switches the PicoCalc off, after telling every program to end |
 
@@ -161,11 +164,29 @@ nearest of the sixteen), bold as the brighter shade, underline, reverse, the VT1
 line-drawing characters, and UTF-8 for the line-drawing characters the font has. There is no
 second screen for full-screen programs to change to; asking for one clears the screen.
 
+### Scrolling back
+
+Each of the four terminals keeps the last 1024 lines that have left the top of its screen.
+Ctrl+Up scrolls back to them, whatever program is running. Once scrolled back, the keys that
+move through a file in `more` do so here without Ctrl: Up and Down go a line, Shift+Up and
+Shift+Down a page, Home to the oldest line and End to the bottom. Esc goes to the bottom too,
+and is not passed on to the program; any other key goes there and is typed.
+
+What programs write in the meantime does not move the lines being read, and there is no cursor
+until the screen is at the bottom again. A full-screen program that draws over what it drew
+before leaves nothing to scroll back to, and neither do lines that `clear` or Ctrl-L wipes off
+the screen. `printf '\033[3J'` clears the screen and drops what was kept. The lines take 128 KB
+of PSRAM for each terminal that has scrolled. A terminal program at the serial port keeps lines
+of its own.
+
+The keys are with Ctrl and not Alt because clockworkpi's keyboard firmware turns on Caps Lock or
+Num Lock when Alt and Shift are pressed together.
+
 ### Fonts
 
 The screen starts with the HP 6x8 font that [PicoCalc Lua](https://github.com/sg/picocalc_lua)
 ships, 6 pixels by 8, which gives 53 columns and 40 rows. `setfont` changes it for all four
-terminals, and clears them:
+terminals, and clears them and what they kept to scroll back to:
 
 | Command | Glyph | Columns by rows |
 | --- | --- | --- |

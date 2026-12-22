@@ -207,6 +207,117 @@ class ConsoleTest(unittest.TestCase):
         # the whole screen is drawn again from the top, so the bottom row shows it has finished
         self.assertEqual(self.sim.expect_screen(r"(?sm)\AUP$.*^99$").lines, ["UP", "", "TOP"] + numbers[1:38])
 
+    def expect_lines(self, lines, timeout=10):
+        """Waits for the screen to show exactly these lines."""
+        self.assertEqual(self.sim.expect_screen(r"\A" + re.escape("\n".join(lines).rstrip("\n")) + r"\n*\Z", timeout).lines, lines)
+
+    def numbered(self, last):
+        """Writes the numbers up to this one, a line each, and returns a function that gives the
+        40 lines the screen should show when it is scrolled back by so many."""
+        self.assertEqual(self.command(rf"printf '\033c' > /dev/tty0; seq 1 {last} > /dev/tty0"), "")
+        lines = [str(n) for n in range(1, last + 1)] + [""]
+        self.expect_lines(lines[-40:])
+        return lambda back: lines[len(lines) - 40 - back:len(lines) - back]
+
+    def test_scrolling_back(self):
+        at = self.numbered(100)
+        # one line at a time, first with Ctrl and then, once scrolled back, without
+        self.sim.key("ctrl+up")
+        self.expect_lines(at(1))
+        self.sim.key("up")
+        self.expect_lines(at(2))
+        self.sim.key("ctrl+down")
+        self.expect_lines(at(1))
+        # nothing is drawn below the last line, however often the key is pressed
+        for _ in range(3):
+            self.sim.key("ctrl+down")
+        self.expect_lines(at(0))
+        # a page at a time, which stops at the oldest line
+        self.sim.key("ctrl+shift+up")
+        self.expect_lines(at(39))
+        self.sim.key("shift+up")
+        self.expect_lines(at(61))
+        self.assertEqual(at(61)[0], "1")
+        self.sim.key("shift+down")
+        self.expect_lines(at(22))
+        self.sim.key("home")
+        self.expect_lines(at(61))
+        self.sim.key("end")
+        self.expect_lines(at(0))
+
+        # Esc goes to the bottom and is not typed, or the shell would take it and the e as one key
+        self.sim.key("ctrl+shift+up")
+        self.expect_lines(at(39))
+        self.sim.key("esc")
+        self.expect_lines(at(0))
+        self.sim.key("ctrl+up")
+        self.expect_lines(at(1))
+        self.sim.key("esc")
+        self.sim.type("echo typed\n")
+        self.sim.expect_screen(r"(?m)^echo typed\ntyped\n/root #$")
+        # any other key goes there too, and is typed
+        self.sim.key("ctrl+shift+up")
+        self.sim.expect_screen(r"\A2\d\n")
+        self.sim.type("echo again\n")
+        self.sim.expect_screen(r"(?m)^/root # echo again\nagain\n/root #$")
+        # at the bottom, the arrows are the shell's
+        self.sim.key("up")
+        self.sim.expect_screen(r"(?m)^/root # echo again$\Z")
+
+    def test_writing_to_a_screen_scrolled_back(self):
+        at = self.numbered(100)
+        self.sim.key("ctrl+shift+up")
+        self.sim.key("up")
+        self.expect_lines(at(40))
+        # the lines being read stay where they are, whatever is written below them
+        self.assertEqual(self.command("seq 101 130 > /dev/tty0"), "")
+        time.sleep(0.5)
+        self.assertEqual(self.sim.screen().lines, at(40))
+        self.sim.key("esc")
+        self.expect_lines([str(n) for n in range(92, 131)] + [""])
+        # what changes on the part of the terminal that can still be seen is drawn there
+        self.sim.key("ctrl+up")
+        self.sim.key("up")
+        self.sim.expect_screen(r"\A90\n")
+        self.draw_more(r"\033[3;1HTHREE\033[5;1H\033[K\033[40;1HBELOW", "THREE")
+        screen = self.sim.screen().lines
+        self.assertEqual(screen, ["90", "91", "92", "93", "THREE", "95", ""] + [str(n) for n in range(97, 130)])
+        self.sim.key("esc")
+        self.sim.expect_screen(r"(?m)^BELOW$")
+
+    def test_what_is_kept(self):
+        # as many lines as there is room for, the oldest going first
+        self.numbered(2000)
+        self.sim.key("ctrl+up")
+        self.sim.key("home")
+        self.expect_lines([str(n) for n in range(938, 978)])
+        self.assertEqual(self.command("seq 2001 2003 > /dev/tty0"), "")
+        self.expect_lines([str(n) for n in range(941, 981)])
+        # each terminal has its own, and is where it was left
+        self.sim.key("alt+f2")
+        self.sim.expect_screen(r"\AWelcome")
+        self.sim.key("ctrl+up")
+        self.sim.key("alt+f1")
+        self.expect_lines([str(n) for n in range(941, 981)])
+        # the console's sequence for erasing them too, and part of the screen that scrolls
+        self.draw_more(r"\033[3J\033[HA\nB\nC\033[1;3r\033[3;1H\nD\033[r", r"\AB\nC\nD$")
+        self.sim.key("ctrl+shift+up")
+        time.sleep(0.5)
+        self.assertEqual(self.sim.screen().lines[:4], ["B", "C", "D", ""])
+
+    def test_colours_scrolled_back(self):
+        self.need_colours()
+        self.draw(r"\033[1;31mRED\033[m", "RED")
+        self.draw_more(r"\033[40;1H\n\n", r"\A\n*\Z")
+        self.sim.key("ctrl+up")
+        self.sim.key("up")
+        screen = self.sim.expect_screen(r"\ARED")
+        self.assertEqual(screen.colours(0, 0), (BLACK, shown(255, 85, 85)))
+        # there is no cursor where nothing can be typed
+        for _ in range(8):
+            self.assertEqual(self.sim.screen().text.strip(), "RED")
+            time.sleep(0.15)
+
     def draw_more(self, text, expect):
         self.assertEqual(self.command(f"printf '{text}' > /dev/tty0"), "")
         return self.sim.expect_screen(expect)
@@ -252,6 +363,10 @@ class ConsoleTest(unittest.TestCase):
                 self.assertEqual(self.command(f"seq 1 {rows + 20} > /dev/tty0"), "")
                 screen = self.sim.expect_screen(rf"(?m)^{rows + 20}$", font=font)
                 self.assertEqual(screen.lines, [str(n) for n in range(22, rows + 21)] + [""])
+                for back, key in enumerate(("ctrl+up", "up", "up"), 1):
+                    self.sim.key(key)
+                    screen = self.sim.expect_screen(rf"(?sm)\A{22 - back}$.*^{rows + 21 - back}$", font=font)
+                    self.assertEqual(screen.lines, [str(n) for n in range(22 - back, rows + 22 - back)])
                 # the pixels beside and below the characters, where there are any, stay clear
                 # however the picture has been scrolled
                 spare = [p for row in screen.pixels for p in row[cols * width:]]

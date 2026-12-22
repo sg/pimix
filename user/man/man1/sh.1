@@ -430,6 +430,12 @@ ended by the power going off loses none of it.
 A line that begins with a space, or is the same as the one before, is not
 kept.
 .Pp
+On the PicoCalc's own screen, Ctrl with Up or Down scrolls back through what
+has left the top of it, and Ctrl and Shift with them scrolls a page at a time.
+Once scrolled back, the arrows do so without Ctrl, and Esc goes back to the
+bottom.
+This is the terminal's doing and not the shell's, so it works in any program.
+.Pp
 On a serial port the shell asks the terminal program its width at each
 prompt and at Ctrl-L.
 One that does not answer within a quarter of a second three times in a row

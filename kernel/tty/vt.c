@@ -11,6 +11,7 @@
 #include "core/arch.h"
 #include "core/kmem.h"
 #include "core/kprintf.h"
+#include "core/pmem.h"
 #include "core/sched.h"
 #include "core/uaccess.h"
 #include "drivers/font.h"
@@ -20,6 +21,8 @@
 #define MAX_ROWS (LCD_HEIGHT / FONT_MIN_HEIGHT)
 #define OUT_SIZE 512
 #define PARAMS   8
+// how many of the rows that have left the top of a terminal are kept for scrolling back to
+#define KEPT_ROWS 1024u
 // half a second of cursor, half a second without
 #define BLINK    (HZ / 2)
 
@@ -44,6 +47,17 @@ struct vt {
     // MAX_ROWS rows of MAX_COLS, of which the font in use fills the first rows of the first
     // columns; NULL until the terminal is first used
     struct cell *cells;
+    // The rows that have left the top, KEPT_ROWS of MAX_COLS in PSRAM, used in turn; NULL until
+    // the first one does.
+    struct cell *kept;
+    uint16_t kept_next;
+    volatile uint16_t kept_count;
+    // How many rows above the bottom the screen shows the terminal from, and how many the keys
+    // have asked for. The first is the task's alone; interrupts are off while the second changes.
+    uint16_t back;
+    volatile uint16_t back_wanted;
+    // what the screen shows of a terminal that is scrolled back has to be drawn again
+    uint8_t stale;
     // what programs have written and the console task has yet to act on, oldest at head
     uint8_t out[OUT_SIZE];
     uint16_t out_head, out_count;
@@ -144,10 +158,18 @@ static struct cell blank(const struct vt *vt)
     return (struct cell){ ' ', (uint8_t)(attr_now(vt) & ~UNDERLINE) };
 }
 
-static void draw_cell(struct vt *vt, unsigned y, unsigned x, int as_cursor)
+// The cells that a row of the screen shows, which are kept ones for the first `back` rows.
+static struct cell *shown_row(struct vt *vt, unsigned row)
+{
+    if (row >= vt->back)
+        return cell_at(vt, row - vt->back, 0);
+    return &vt->kept[(vt->kept_next + KEPT_ROWS - (vt->back - row)) % KEPT_ROWS * MAX_COLS];
+}
+
+// Draws a cell at a place on the screen.
+static void draw_glyph(unsigned row, unsigned x, struct cell c, int as_cursor)
 {
     uint16_t pixels[FONT_MAX_WIDTH * FONT_MAX_HEIGHT];
-    struct cell c = *cell_at(vt, y, x);
     uint16_t fg = palette[c.attr & 15], bg = palette[(c.attr >> 4) & 7];
     unsigned glyph = c.glyph - font.first;
 
@@ -170,7 +192,14 @@ static void draw_cell(struct vt *vt, unsigned y, unsigned x, int as_cursor)
         for (unsigned i = 0; i < font.width; i++)
             *p++ = (row & (0x80 >> i)) ? fg : bg;
     }
-    lcd_draw(x * font.width, y * font.height, font.width, font.height, pixels);
+    lcd_draw(x * font.width, row * font.height, font.width, font.height, pixels);
+}
+
+// Draws one of a terminal's cells, unless scrolling back has put it below the screen.
+static void draw_cell(struct vt *vt, unsigned y, unsigned x, int as_cursor)
+{
+    if (y + vt->back < rows)
+        draw_glyph(y + vt->back, x, *cell_at(vt, y, x), as_cursor);
 }
 
 // Whether what is written to a terminal is to be drawn as well as remembered.
@@ -189,7 +218,7 @@ static void cursor_hide(void)
 
 static void cursor_show(void)
 {
-    if (!cursor_drawn && !pictures && seen->cursor_on && blink_on && seen->cells) {
+    if (!cursor_drawn && !pictures && seen->cursor_on && blink_on && seen->cells && !seen->back) {
         draw_cell(seen, seen->y, seen->x, 1);
         cursor_drawn = 1;
     }
@@ -221,7 +250,8 @@ static void erase(struct vt *vt, unsigned y, unsigned x0, unsigned x1)
             changed = 1;
         }
     }
-    if (changed && on_screen(vt))
+    y += vt->back;
+    if (changed && on_screen(vt) && y < rows)
         lcd_fill(x0 * font.width, y * font.height, (x1 - x0) * font.width, font.height, palette[(b.attr >> 4) & 7]);
 }
 
@@ -232,14 +262,15 @@ static void redraw(struct vt *vt)
         return;
     lcd_scroll_reset();
     lcd_fill(0, 0, LCD_WIDTH, LCD_HEIGHT, palette[DEFAULT_BG]);
-    for (unsigned y = 0; y < rows; y++)
-        for (unsigned x = 0; x < cols; x++) {
-            struct cell c = *cell_at(vt, y, x);
+    for (unsigned y = 0; y < rows; y++) {
+        const struct cell *row = shown_row(vt, y);
 
-            if (c.glyph != ' ' || (c.attr & 0xf0))
-                draw_cell(vt, y, x, 0);
-        }
+        for (unsigned x = 0; x < cols; x++)
+            if (row[x].glyph != ' ' || (row[x].attr & 0xf0))
+                draw_glyph(y, x, row[x], 0);
+    }
     cursor_drawn = 0;
+    vt->stale = 0;
 }
 
 // Fills the rows that scrolling the panel has brought into view, and what the panel shows
@@ -253,8 +284,40 @@ static void fill_exposed(struct vt *vt, unsigned first, unsigned count)
     lcd_fill(0, height, LCD_WIDTH, LCD_HEIGHT - height, palette[DEFAULT_BG]);
 }
 
+// Keeps the first n rows, which are about to leave the top. A screen that is scrolled back
+// goes on showing the same lines, which are then further from the bottom; returns 0 if it
+// cannot, because the oldest of them had to make room.
+static int keep_rows(struct vt *vt, unsigned n)
+{
+    const size_t size = KEPT_ROWS * MAX_COLS * sizeof(struct cell);
+
+    // when the machine is stopping this may not be the task, which alone may allocate
+    if (stopping)
+        return 0;
+    // asked first so that the disk cache is not given up for this
+    if (!vt->kept && (pmem_largest_free() < size / PMEM_PAGE_SIZE || !(vt->kept = pmem_alloc(size))))
+        return 0;
+    for (unsigned y = 0; y < n; y++) {
+        memcpy(&vt->kept[vt->kept_next * MAX_COLS], cell_at(vt, y, 0), MAX_COLS * sizeof(struct cell));
+        vt->kept_next = (uint16_t)((vt->kept_next + 1) % KEPT_ROWS);
+    }
+
+    uint32_t state = irq_save();
+    unsigned count = vt->kept_count + n, back = vt->back ? vt->back + n : 0;
+    unsigned back_wanted = vt->back_wanted ? vt->back_wanted + n : 0;
+
+    if (count > KEPT_ROWS)
+        count = KEPT_ROWS;
+    vt->kept_count = (uint16_t)count;
+    vt->back = (uint16_t)(back < count ? back : count);
+    vt->back_wanted = (uint16_t)(back_wanted < count ? back_wanted : count);
+    irq_restore(state);
+    return back <= count;
+}
+
 // Moves rows first + n to last up to first, and erases the n rows that leaves at the bottom.
-static void scroll_up(struct vt *vt, unsigned first, unsigned last, unsigned n)
+// With `keep`, rows that leave the top of the screen can be scrolled back to.
+static void scroll_up(struct vt *vt, unsigned first, unsigned last, unsigned n, int keep)
 {
     struct cell b = blank(vt);
 
@@ -262,12 +325,18 @@ static void scroll_up(struct vt *vt, unsigned first, unsigned last, unsigned n)
         n = last - first + 1;
     if (!n)
         return;
-    if (on_screen(vt) && first == 0 && last == rows - 1) {
-        // the whole screen: the panel moves its picture, and only the new rows are drawn
+    if (first == 0 && last == rows - 1) {
+        int same = keep && keep_rows(vt, n);
+
         memmove(cell_at(vt, 0, 0), cell_at(vt, n, 0), (rows - n) * MAX_COLS * sizeof(struct cell));
         for (unsigned y = rows - n; y < rows; y++)
             for (unsigned x = 0; x < cols; x++)
                 *cell_at(vt, y, x) = b;
+        if (vt->back)
+            vt->stale |= !same;
+        if (vt->back || !on_screen(vt))
+            return;
+        // the panel moves its picture, and only the new rows are drawn
         lcd_scroll((int)(n * font.height));
         fill_exposed(vt, rows - n, n);
         return;
@@ -287,11 +356,15 @@ static void scroll_down(struct vt *vt, unsigned first, unsigned last, unsigned n
         n = last - first + 1;
     if (!n)
         return;
-    if (on_screen(vt) && first == 0 && last == rows - 1) {
+    if (first == 0 && last == rows - 1) {
         memmove(cell_at(vt, n, 0), cell_at(vt, 0, 0), (rows - n) * MAX_COLS * sizeof(struct cell));
         for (unsigned y = 0; y < n; y++)
             for (unsigned x = 0; x < cols; x++)
                 *cell_at(vt, y, x) = b;
+        if (vt->back)
+            vt->stale = 1;
+        if (vt->back || !on_screen(vt))
+            return;
         lcd_scroll(-(int)(n * font.height));
         fill_exposed(vt, 0, n);
         return;
@@ -306,7 +379,7 @@ static void scroll_down(struct vt *vt, unsigned first, unsigned last, unsigned n
 static void line_feed(struct vt *vt)
 {
     if (vt->y == vt->bottom)
-        scroll_up(vt, vt->top, vt->bottom, 1);
+        scroll_up(vt, vt->top, vt->bottom, 1, 1);
     else if (vt->y < rows - 1)
         vt->y++;
 }
@@ -353,9 +426,20 @@ static void restore_cursor(struct vt *vt)
     vt->wrap_next = 0;
 }
 
+// Drops the rows that could be scrolled back to, and shows the bottom.
+static void forget_kept(struct vt *vt)
+{
+    uint32_t state = irq_save();
+
+    vt->stale |= vt->back != 0;
+    vt->kept_count = vt->back = vt->back_wanted = 0;
+    irq_restore(state);
+}
+
 // Everything as it is when the terminal is first used, the screen cleared.
 static void reset(struct vt *vt)
 {
+    forget_kept(vt);
     vt->x = vt->y = 0;
     vt->top = 0;
     vt->bottom = (uint8_t)(rows - 1);
@@ -591,6 +675,9 @@ static void csi(struct vt *vt, uint8_t final)
                 erase(vt, y, 0, cols);
             erase(vt, vt->y, 0, vt->x + 1u);
         } else {
+            // 3 is the Linux console's, and takes what has been scrolled off as well
+            if (first == 3)
+                forget_kept(vt);
             for (unsigned y = 0; y < rows; y++)
                 erase(vt, y, 0, cols);
         }
@@ -609,7 +696,7 @@ static void csi(struct vt *vt, uint8_t final)
         break;
     case 'M':
         if (vt->y >= vt->top && vt->y <= vt->bottom)
-            scroll_up(vt, vt->y, vt->bottom, n);
+            scroll_up(vt, vt->y, vt->bottom, n, 0);
         break;
     case 'P':
         if (n > cols - vt->x)
@@ -628,7 +715,7 @@ static void csi(struct vt *vt, uint8_t final)
     case 'X':
         erase(vt, vt->y, vt->x, vt->x + n < cols ? vt->x + n : cols);
         break;
-    case 'S': scroll_up(vt, vt->top, vt->bottom, n); break;
+    case 'S': scroll_up(vt, vt->top, vt->bottom, n, 1); break;
     case 'T': scroll_down(vt, vt->top, vt->bottom, n); break;
     case 'm':
         if (!vt->private)
@@ -857,6 +944,37 @@ static void show(struct vt *vt)
     redraw(vt);
 }
 
+// Shows a terminal from where the keys have asked for.
+static void move_view(struct vt *vt)
+{
+    uint32_t state = irq_save();
+    int by = vt->back_wanted - vt->back;
+
+    vt->back = vt->back_wanted;
+    irq_restore(state);
+    if (!by || !on_screen(vt))
+        return;
+
+    unsigned n = (unsigned)(by < 0 ? -by : by);
+
+    if (n >= rows / 2) {
+        redraw(vt);
+        return;
+    }
+
+    // the panel moves its picture, and only the rows that brings into view are drawn
+    unsigned first = by > 0 ? 0 : rows - n;
+
+    lcd_scroll(-by * font.height);
+    fill_exposed(vt, first, n);
+    for (unsigned y = first; y < first + n; y++) {
+        const struct cell *row = shown_row(vt, y);
+
+        for (unsigned x = 0; x < cols; x++)
+            draw_glyph(y, x, row[x], 0);
+    }
+}
+
 // Acts on what has been written to a terminal; returns whether there was anything.
 static int drain(struct vt *vt)
 {
@@ -918,7 +1036,8 @@ static int drain_log(void)
 
 static int work_waiting(void)
 {
-    if (log_waiting || blink_waiting || font_waiting || asked.what || wanted != (uint8_t)(seen - vts))
+    if (log_waiting || blink_waiting || font_waiting || asked.what || wanted != (uint8_t)(seen - vts) ||
+        seen->back != seen->back_wanted)
         return 1;
     for (unsigned i = 0; i < VT_COUNT; i++)
         if (vts[i].out_count && !vts[i].tty.stopped)
@@ -951,6 +1070,7 @@ static void log_grew(int now)
         pictures = 0;
         lcd_recover();
         seen = &vts[0];
+        seen->back = seen->back_wanted = 0;
         redraw(seen);
     }
     while (drain_log())
@@ -994,6 +1114,7 @@ static void console_task(void *arg)
             show(&vts[wanted]);
             wanted = (uint8_t)(seen - vts);
         }
+        move_view(seen);
         if (asked.what) {
             if (asked.what == ASK_TAKE) {
                 pictures = 1;
@@ -1020,9 +1141,11 @@ static void console_task(void *arg)
             for (unsigned i = 0; i < VT_COUNT; i++)
                 more |= drain(&vts[i]);
             wrote |= more;
-            if (font_waiting || asked.what || wanted != seen - vts)
+            if (font_waiting || asked.what || wanted != seen - vts || seen->back != seen->back_wanted)
                 break;
         }
+        if (seen->stale)
+            redraw(seen);
         // the cursor stays lit while things are being written, and blinks once they stop
         if (wrote)
             blink_on = 1;
@@ -1165,6 +1288,7 @@ void vt_key(const char *bytes, size_t n)
 {
     struct vt *vt = &vts[wanted];
 
+    vt_scroll(VT_BOTTOM);
     for (size_t i = 0; i < n; i++)
         tty_input(&vt->tty, (uint8_t)bytes[i]);
 }
@@ -1179,6 +1303,37 @@ void vt_switch(unsigned n)
     wanted = (uint8_t)n;
     waitq_wake_one(&wake);
     irq_restore(state);
+}
+
+void vt_scroll(enum vt_scroll how)
+{
+    uint32_t state = irq_save();
+    struct vt *vt = &vts[wanted];
+    // a page leaves one row of the last on the screen, to read on from
+    int back = vt->back_wanted, page = (int)rows - 1;
+
+    switch (how) {
+    case VT_LINE_UP: back++; break;
+    case VT_LINE_DOWN: back--; break;
+    case VT_PAGE_UP: back += page; break;
+    case VT_PAGE_DOWN: back -= page; break;
+    case VT_OLDEST: back = vt->kept_count; break;
+    case VT_BOTTOM: back = 0; break;
+    }
+    // the frame buffer's device has the screen, and its program would not see it move
+    if (pictures)
+        back = 0;
+    back = back < 0 ? 0 : back > vt->kept_count ? vt->kept_count : back;
+    if (back != vt->back_wanted) {
+        vt->back_wanted = (uint16_t)back;
+        waitq_wake_one(&wake);
+    }
+    irq_restore(state);
+}
+
+int vt_scrolled_back(void)
+{
+    return vts[wanted].back_wanted != 0;
 }
 
 int vt_application_keys(void)
