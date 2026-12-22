@@ -1,0 +1,80 @@
+.Dd December 22, 2026
+.Dt PASSWD 1
+.Os Pimix
+.Sh NAME
+.Nm passwd
+.Nd change a password
+.Sh SYNOPSIS
+.Nm
+.Op Ar user
+.Nm
+.Fl d
+.Ar user
+.Nm
+.Fl l
+.Ar user
+.Sh DESCRIPTION
+.Nm
+changes the password of
+.Ar user ,
+or of the user who runs it if none is given.
+Each user may change their own password, and root anyone's.
+A user other than root is first asked for the password the account has
+now, if it has one, so that whoever sits down at a terminal left logged in
+cannot change it.
+The new password is then asked for twice, without being shown; the two
+must be the same, and not empty.
+.Pp
+The program's file has the set-user-id bit, since only root can write
+.Pa /etc/shadow .
+.Pp
+The options, which only root may use, are:
+.Bl -tag -width Ds
+.It Fl d
+Take the password away.
+An account without a password can be entered at a login prompt on one of
+the machine's own terminals without being asked anything, and not through
+.Xr su 1 ,
+.Xr telnetd 8
+or
+.Xr ftpd 8 .
+.It Fl l
+Lock the account, so that no password opens it.
+.El
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa /etc/shadow
+What is kept of each password, which only root can read.
+A password is kept as
+.Li $pbkdf2-sha256$2000$ Ns Ar salt Ns Li $ Ns Ar hash :
+PBKDF2 with HMAC-SHA-256 and 2000 rounds, with a salt from
+.Pa /dev/urandom .
+A locked account has
+.Ql *
+in place of this, and one without a password has nothing.
+.It Pa /etc/shadow.new
+The new file, while it is written; it then takes the place of the old in
+one step.
+If it is already there, another
+.Nm
+is running or one was cut short, and nothing is changed.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+Change your own password:
+.Dl $ passwd
+.Pp
+As root, lock the account of a user who has left:
+.Dl # passwd -l bob
+.Sh SEE ALSO
+.Xr login 1 ,
+.Xr su 1 ,
+.Xr adduser 8
+.Sh CAVEATS
+2000 rounds are far fewer than a desktop system uses, because of how slow
+the processor is.
+Someone who got hold of
+.Pa /etc/shadow ,
+which takes root or the SD card in a reader, could try guesses quickly.
+Use a long password where that matters.

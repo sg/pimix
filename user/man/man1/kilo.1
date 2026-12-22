@@ -1,0 +1,127 @@
+.Dd December 22, 2026
+.Dt KILO 1
+.Os Pimix
+.Sh NAME
+.Nm kilo
+.Nd edit a text file
+.Sh SYNOPSIS
+.Nm
+.Op Ar file
+.Sh DESCRIPTION
+.Nm
+edits
+.Ar file
+on the terminal, which may be the PicoCalc's screen or a terminal on the
+serial port.
+A file that does not exist is made when it is first saved.
+With no
+.Ar file ,
+the editor starts empty and asks for the file's name at the first save.
+.Pp
+The last two rows of the screen are a status bar and a row for messages.
+The status bar shows the file, with
+.Dq (modified)
+if there are changes that are not saved, the line the cursor is on and the
+number of lines, and on the PicoCalc the battery's charge.
+The message row lists the function keys, and shows each of the editor's
+messages for five seconds.
+.Pp
+Lines wider than the screen are not wrapped: the text moves sideways to
+follow the cursor.
+Tab stops are every two columns.
+Control characters in the text are shown as a letter in reverse video.
+Files ending in
+.Pa .c ,
+.Pa .h ,
+.Pa .cpp
+and
+.Pa .lua
+have their comments, keywords, strings and numbers coloured.
+.Pp
+A save writes the file to
+.Ar file Ns Pa .~tmp
+and then renames it over the old one, so a save that fails leaves the old
+file whole.
+The file keeps its permissions.
+Every line is written with a newline at its end; a carriage return at the
+end of a line is dropped when the file is read.
+.Pp
+.Nm
+is Salvatore Sanfilippo's kilo as PicoCalc Lua extended it, here using the
+terminal and files as any Unix program does.
+.Sh KEYS
+.Bl -tag -width "F3, Ctrl-F"
+.It F1 , Ctrl-S
+Save.
+.It F2 , Ctrl-Q
+Quit.
+If there are changes that are not saved, F2 has to be pressed three more
+times.
+.It F3 , Ctrl-F
+Find text as it is typed.
+Down or Right goes to the next match and Up or Left to the one before;
+Enter stays at the match, and Esc goes back to where the search began.
+Case matters.
+.It F4
+Start marking text; see below.
+.It Ctrl-V
+Paste what was last copied or cut.
+.It Ctrl-L
+Show or hide line numbers.
+.It Tab
+Put in a tab.
+.It Ctrl-Tab
+Take a tab from the start of the line.
+On a terminal on the serial port this is Shift-Tab.
+.It Enter
+Start a new line, with as many tabs at its start as the line before.
+.It Backspace , Del
+Delete the character before the cursor, or the one under it.
+.It Shift-Left , Shift-Right
+Move by a word.
+.El
+.Pp
+The arrows, Home, End, PgUp and PgDn move the cursor.
+.Ss Marking
+F4 marks from where the cursor is; moving the cursor marks the text up to it,
+which is shown in reverse video.
+While text is marked:
+.Bl -tag -width "F3, Ctrl-F"
+.It Ctrl-C
+Copy the marked text and stop marking.
+.It Ctrl-X
+Cut the marked text.
+.It Tab , Ctrl-Tab
+Put a tab at the start of each marked line, or take one away.
+.It F4 , Esc
+Stop marking.
+.El
+.Pp
+Typing, Enter, Backspace, Del and Ctrl-V replace the marked text.
+F1, F2 and F3 do nothing while text is marked.
+.Sh FILES
+.Bl -tag -width Ds
+.It Ar file Ns Pa .~tmp
+The new copy of the file, while it is being saved.
+.It Pa /dev/battery
+The battery's charge, read every 10 seconds.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+Write a program and compile it:
+.Bd -literal -offset indent
+$ kilo hello.c
+$ cc -o hello hello.c
+.Ed
+.Sh SEE ALSO
+.Xr cc 1 ,
+.Xr ed 1 ,
+.Xr more 1
+.Sh CAVEATS
+The whole file is held in memory, and the editor has 1 MB for it.
+If memory runs out while editing, the message row says so: save with F1 and
+quit with F2.
+.Pp
+A terminal that does not give its size is taken to have 24 rows of 80
+columns.

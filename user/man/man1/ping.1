@@ -1,0 +1,63 @@
+.Dd December 22, 2026
+.Dt PING 1
+.Os Pimix
+.Sh NAME
+.Nm ping
+.Nd send echo requests to a host
+.Sh SYNOPSIS
+.Nm
+.Op Fl c Ar count
+.Op Fl i Ar seconds
+.Op Fl s Ar bytes
+.Op Fl W Ar seconds
+.Ar host
+.Sh DESCRIPTION
+.Nm
+sends ICMP echo requests to
+.Ar host ,
+which is a host name or an address, one a second until Ctrl-C is
+pressed.
+For each answer it prints its size, who sent it, its sequence number and
+how long it took in milliseconds; for a request with no answer in time it
+prints
+.Dq no answer to seq= Ns Ar n .
+At the end it prints how many requests were sent and answered, and the
+least, mean and most times.
+.Pp
+Anyone may run
+.Nm :
+the kernel lets users other than root send echo requests and no other
+ICMP messages.
+.Pp
+The options are:
+.Bl -tag -width Ds
+.It Fl c Ar count
+Stop after
+.Ar count
+requests.
+With 0, the default, there is no limit.
+.It Fl i Ar seconds
+The time from one request to the next, which may have a fraction; 1 if
+not given.
+.It Fl s Ar bytes
+The bytes of data in each request, from 0 to 1472; 56 if not given.
+.It Fl W Ar seconds
+How long to wait for each answer, which may have a fraction; 1 if not
+given.
+.El
+.Sh EXIT STATUS
+.Nm
+exits 0 if any request was answered, 1 if none was, and 2 if the
+arguments are wrong, the host cannot be looked up or a request cannot be
+sent.
+.Sh EXAMPLES
+See whether the router answers:
+.Dl $ ping -c 3 192.168.1.1
+.Pp
+Send ten requests a fifth of a second apart:
+.Dl $ ping -c 10 -i 0.2 pool.ntp.org
+.Sh SEE ALSO
+.Xr host 1 ,
+.Xr netstat 1 ,
+.Xr ifconfig 8 ,
+.Xr wifi 8

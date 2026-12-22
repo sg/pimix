@@ -1,0 +1,106 @@
+.Dd December 22, 2026
+.Dt ADDUSER 8
+.Os Pimix
+.Sh NAME
+.Nm adduser
+.Nd make an account for a new user
+.Sh SYNOPSIS
+.Nm
+.Ar user
+.Op Ar group ...
+.Sh DESCRIPTION
+.Nm
+makes an account for
+.Ar user ,
+with a group of the same name and a home directory,
+.Pa /home/ Ns Ar user ,
+that belongs to the user.
+It then runs
+.Xr passwd 1
+to ask for the account's password.
+Only root can run it.
+.Pp
+A user's name begins with a small letter or
+.Sq _ ,
+is made of small letters, digits,
+.Sq _
+and
+.Sq - ,
+and has at most 16 characters.
+There must not already be a user or a group by that name.
+The user's number is one more than the highest number from 1000 to 59999
+that is in use, so that a number given up is not handed to someone else
+along with the files that still have it.
+The group has the same number, and the shell is
+.Pa /bin/sh .
+.Pp
+Each
+.Ar group
+given is one the user is put in besides their own, and must already
+exist.
+The group
+.Sy hw
+lets its users at the hardware that someone could spy or play tricks with:
+the keys as they are pressed
+.Pq Pa /dev/kbd ,
+the screen's pixels, sound, the header's pins, I2C and the lights.
+.Pp
+The account is locked until
+.Xr passwd 1
+has given it a password.
+If that is cut short, or the two passwords typed are not the same, the
+account stays locked until root runs
+.Ic passwd Ar user .
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa /etc/passwd , /etc/group , /etc/shadow
+The accounts, the groups and what is kept of each password.
+Each file is written anew beside the old one, as
+.Pa /etc/passwd.new
+and so on, and takes its place in one step, so that a loss of power leaves
+one or the other whole.
+If a
+.Pa .new
+file is already there, another program is changing the file or one was
+cut short, and
+.Nm
+stops with a message.
+.It Pa /home
+Where home directories are made.
+.El
+.Sh EXIT STATUS
+Once the account is made,
+.Nm
+becomes
+.Xr passwd 1 ,
+and its exit status is that of
+.Xr passwd 1 .
+Otherwise
+.Nm
+exits 1 if it could not make the account, and 2 if the command line is
+wrong.
+.Sh EXAMPLES
+Make an account for alice, who may use the hardware:
+.Dl # adduser alice hw
+.Sh SEE ALSO
+.Xr id 1 ,
+.Xr login 1 ,
+.Xr passwd 1 ,
+.Xr su 1
+.Sh CAVEATS
+Unless the card has an
+.Pa etc
+directory of its own,
+.Pa /etc
+is in memory and an account is gone at the next power-on; likewise
+.Pa /home
+needs a
+.Pa home
+directory on the card.
+.Pp
+There is no command that removes an account: delete its lines from
+.Pa /etc/passwd ,
+.Pa /etc/group
+and
+.Pa /etc/shadow ,
+and remove its home directory.

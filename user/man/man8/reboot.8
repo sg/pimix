@@ -1,0 +1,67 @@
+.Dd December 22, 2026
+.Dt REBOOT 8
+.Os Pimix
+.Sh NAME
+.Nm reboot ,
+.Nm halt ,
+.Nm poweroff
+.Nd stop or start the machine again
+.Sh SYNOPSIS
+.Nm reboot
+.Op Fl b
+.Op Fl f
+.Nm halt
+.Op Fl f
+.Nm poweroff
+.Op Fl f
+.Sh DESCRIPTION
+These are one program under three names.
+Each asks
+.Xr init 8
+to stop the machine, which tells every program to end, waits up to three
+seconds for them, writes what is waiting to the card, leaves the file
+systems marked as clean, and then:
+.Bl -tag -width poweroff
+.It Nm reboot
+starts the system again, as Ctrl, Alt and Del together do;
+.It Nm halt
+stops the system and leaves the power on;
+.It Nm poweroff
+switches the PicoCalc off, as the power key does.
+.El
+.Pp
+Only root can stop the machine.
+.Pp
+The options are:
+.Bl -tag -width Ds
+.It Fl b
+Start again as the USB drive that a new UF2 is copied to (BOOTSEL).
+Only
+.Nm reboot
+takes it.
+.It Fl f
+Stop the machine at once, without
+.Xr init 8
+or any other program being told.
+What is waiting is still written to the card first, but a program in
+the middle of writing a file is cut short.
+.El
+.Sh EXIT STATUS
+Each exits 0 once
+.Xr init 8
+has been asked, 1 if it could not be, and 2 if the command line is wrong.
+.Sh EXAMPLES
+Start the board as a USB drive, to copy a new
+.Pa pimix.uf2
+to it from a PC, as holding BOOTSEL does:
+.Dl # reboot -b
+.Sh SEE ALSO
+.Xr sync 1 ,
+.Xr init 8 ,
+.Xr umount 8
+.Sh CAVEATS
+Switching off is done by the keyboard controller, whose firmware has been
+able to since its version 1.4; Pimix prints the version when it starts.
+With an older one,
+.Nm poweroff
+stops the system and leaves the power on.

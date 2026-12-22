@@ -1,0 +1,21 @@
+.Dd December 22, 2026
+.Dt CLEAR 1
+.Os Pimix
+.Sh NAME
+.Nm clear
+.Nd clear the terminal's screen
+.Sh SYNOPSIS
+.Nm
+.Sh DESCRIPTION
+.Nm
+clears the screen of the terminal it writes to and puts the cursor at
+its top left.
+It writes the VT100's escape sequences for this, which the PicoCalc's
+screen and the terminal programs used on the serial port take, whatever
+.Ev TERM
+says.
+.Sh EXIT STATUS
+.Ex -std
+.Sh SEE ALSO
+.Xr setfont 1 ,
+.Xr stty 1

@@ -1,0 +1,69 @@
+.Dd December 22, 2026
+.Dt PLAY 1
+.Os Pimix
+.Sh NAME
+.Nm play
+.Nd play sound files on the speakers
+.Sh SYNOPSIS
+.Nm
+.Op Ar file ...
+.Nm
+.Fl r Ar rate
+.Op Fl b Cm 8 | 16
+.Op Fl c Cm 1 | 2
+.Op Ar file ...
+.Sh DESCRIPTION
+.Nm
+plays each
+.Ar file
+on the PicoCalc's speakers, one after the other.
+With no
+.Ar file ,
+or with
+.Sq \-
+for one, it plays its standard input.
+.Pp
+Without
+.Fl r ,
+each file must be a WAV file that is not compressed.
+The speakers take 4000 to 48000 samples a second, of 8 or 16 bits, on
+one channel or two; a file in any other format is not played.
+.Pp
+The options are:
+.Bl -tag -width Ds
+.It Fl r Ar rate
+Play the files as samples alone, with no header,
+.Ar rate
+of them a second.
+.It Fl b Cm 8 | 16
+The bits in each sample with
+.Fl r :
+8 without a sign, or 16 with a sign and the low byte first.
+The default is 16.
+.It Fl c Cm 1 | 2
+The channels with
+.Fl r :
+1, or 2 with the left sample of each pair first.
+The default is 1.
+.El
+.Pp
+Only one program can have the sound at a time.
+Using it is for root and the group
+.Sy hw .
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa /dev/audio
+The speakers.
+.El
+.Sh EXIT STATUS
+.Nm
+exits 0 if every file was played, 1 if one could not be, and 2 if an
+option is not understood.
+.Sh EXAMPLES
+Play a WAV file:
+.Dl $ play tune.wav
+.Pp
+Play samples in stereo at 22050 a second:
+.Dl $ play -r 22050 -b 16 -c 2 samples.raw
+.Sh SEE ALSO
+.Xr beep 1

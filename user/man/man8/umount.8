@@ -1,0 +1,59 @@
+.Dd December 22, 2026
+.Dt UMOUNT 8
+.Os Pimix
+.Sh NAME
+.Nm umount
+.Nd take a file system out of the tree of files
+.Sh SYNOPSIS
+.Nm
+.Ar directory | device ...
+.Nm
+.Fl a
+.Sh DESCRIPTION
+.Nm
+takes off the file system mounted at each
+.Ar directory ,
+once what was written to it is on its device; an ext2 file system is left
+marked as clean.
+A
+.Ar device
+stands for the directory it was mounted on last.
+Only root can unmount.
+.Pp
+A file system that a program is still using, if only as its current
+directory, is
+.Dq busy
+and stays mounted; so does one with a directory of it mounted somewhere
+else.
+Only what was mounted last at a directory can be taken off it.
+.Pp
+The options are:
+.Bl -tag -width Ds
+.It Fl a
+Take off everything but
+.Pa / ,
+.Pa /dev
+and
+.Pa /proc ,
+the last mounted first.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+Take everything on the card off before taking the card out; the shell's
+directory must not be on it:
+.Bd -literal -offset indent
+# cd /
+# umount -a
+.Ed
+.Pp
+Put the card's
+.Pa etc
+aside, so that the firmware's
+.Pa /etc
+is in sight:
+.Dl # umount /etc
+.Sh SEE ALSO
+.Xr sync 1 ,
+.Xr mount 8 ,
+.Xr reboot 8

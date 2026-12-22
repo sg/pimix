@@ -1,0 +1,57 @@
+.Dd December 22, 2026
+.Dt ID 1
+.Os Pimix
+.Sh NAME
+.Nm id
+.Nd show the user and groups of the process
+.Sh SYNOPSIS
+.Nm
+.Op Fl u | Fl g | Fl G
+.Op Fl n
+.Sh DESCRIPTION
+.Nm
+writes the user and group that it runs as, and the other groups the user
+is in, each as a number with its name after it:
+.Dl uid=0(root) gid=0(root) groups=0(root)
+.Pp
+The effective user and group are written as well, as
+.Ql euid=
+and
+.Ql egid= ,
+when they differ from the real ones, which happens only inside a
+set-user-id or set-group-id program.
+A number that
+.Pa /etc/passwd
+or
+.Pa /etc/group
+has no name for is written alone.
+.Pp
+The options are:
+.Bl -tag -width Ds
+.It Fl G
+Write the numbers of all the groups, the effective group first, separated
+by spaces.
+.It Fl g
+Write the number of the effective group only.
+.It Fl n
+With
+.Fl u ,
+.Fl g
+or
+.Fl G ,
+write names in place of numbers.
+.It Fl u
+Write the number of the effective user only.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+Find out whether the shell is root's, as
+.Pa /etc/profile
+does to choose the prompt:
+.Dl \&[ $(id -u) = 0 \&]
+.Sh SEE ALSO
+.Xr login 1 ,
+.Xr su 1 ,
+.Xr whoami 1 ,
+.Xr adduser 8

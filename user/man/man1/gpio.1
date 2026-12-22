@@ -1,0 +1,120 @@
+.Dd December 22, 2026
+.Dt GPIO 1
+.Os Pimix
+.Sh NAME
+.Nm gpio
+.Nd read and set the pins of the header
+.Sh SYNOPSIS
+.Nm
+.Nm
+.Ar pin
+.Op Cm in | up | down | out | 0 | 1
+.Nm
+.Ar pin
+.Cm wait
+.Cm rise | fall | change
+.Op Ar seconds
+.Sh DESCRIPTION
+.Nm
+reads and sets the processor's pins on the PicoCalc's right-hand
+header: 2, 3, 4, 5, 21 and 28.
+.Pp
+With no arguments,
+.Nm
+lists every pin with what it is set to and its level.
+A pin that is free is shown with
+.Sq \- ,
+and one that another driver has, such as I2C, with what has it.
+.Pp
+Given only a
+.Ar pin ,
+.Nm
+prints its level, 0 or 1.
+With a second word it sets the pin:
+.Bl -tag -width Ds
+.It Cm in
+An input, with no pull up or down.
+This also gives the pin up, so that another use can take it.
+.It Cm up , Cm down
+An input pulled up, or down.
+.It Cm out
+An output, at the level it last had.
+.It Cm 0 , Cm 1
+An output, low or high.
+.El
+.Pp
+A pin stays as it was set after
+.Nm
+has ended, and stays taken until it is set to
+.Cm in
+again.
+.Pp
+With
+.Cm wait ,
+.Nm
+waits for the pin to rise, fall, or do either, and then prints its
+level.
+It waits for ever unless given the most
+.Ar seconds
+to wait, which may have a fraction.
+.Pp
+The pins are for root and the group
+.Sy hw .
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa /dev/gpio/ Ns Ar N
+Pin
+.Ar N .
+Reading it gives 0 or 1; writing
+.Cm in , up , down , out , 0
+or
+.Cm 1
+sets it as
+.Nm
+does.
+.It Pa /proc/gpio
+How each pin of the header is set.
+.It Pa /proc/pins
+Which use has each of the processor's pins.
+.El
+.Sh EXIT STATUS
+.Nm
+exits 0 on success, and 1 if the pin cannot be used or the time to
+wait ran out.
+It exits 2 if the command is not understood, or if the wait fails for
+another reason.
+.Sh EXAMPLES
+Make pin 4 an output and set it high:
+.Dl $ gpio 4 1
+.Pp
+Wait up to 10 seconds for pin 28, pulled up, to go low:
+.Bd -literal -offset indent -compact
+$ gpio 28 up
+$ gpio 28 wait fall 10
+.Ed
+.Pp
+Blink pin 4 until pin 28 is joined to ground, then give both up:
+.Bd -literal -offset indent -compact
+gpio 28 up
+while [ $(gpio 28) = 1 ]; do
+    gpio 4 1; sleep 0.2
+    gpio 4 0; sleep 0.2
+done
+gpio 4 in; gpio 28 in
+.Ed
+.Sh SEE ALSO
+.Xr i2c 1
+.Sh CAVEATS
+On the first RP2350s, revision A2, which Pimix prints when it starts, a
+pin set to
+.Cm down
+can be read only by switching its input on for the moment of the read.
+So
+.Cm wait
+looks at such a pin 100 times a second instead of being told of each
+edge, and a pulse shorter than that can be missed.
+For fast signals on those chips use
+.Cm up ,
+or
+.Cm in
+with a pull-down resistor on the board.

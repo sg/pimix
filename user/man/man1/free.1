@@ -1,0 +1,50 @@
+.Dd December 22, 2026
+.Dt FREE 1
+.Os Pimix
+.Sh NAME
+.Nm free
+.Nd show how much memory is in use
+.Sh SYNOPSIS
+.Nm
+.Sh DESCRIPTION
+.Nm
+shows how much memory is in use, in KB, on two lines.
+.Pp
+.Sy Memory
+is the PSRAM that programs, and the files kept in memory, are given.
+Its columns are:
+.Bl -tag -width largest
+.It total
+All of it.
+.It used
+What is in use.
+.It free
+What is not.
+.It largest
+The biggest single piece that is free, which is the most one program
+can have.
+.It kept
+Of what is in use, the programs read from the card that are not
+running now, kept in case they are run again.
+They are given up if the memory is wanted.
+.It cache
+Of what is in use, the SD card's cache.
+.El
+.Pp
+.Sy Kernel
+is the SRAM in which the kernel keeps its own records: its total, what
+is used and what is free.
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa /proc/meminfo
+The figures that
+.Nm
+shows.
+.It Pa /proc/programs
+The programs held in memory.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh SEE ALSO
+.Xr df 1 ,
+.Xr ps 1

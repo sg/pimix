@@ -1,0 +1,80 @@
+.Dd December 22, 2026
+.Dt MKFS.EXT2 8
+.Os Pimix
+.Sh NAME
+.Nm mkfs.ext2
+.Nd make an empty ext2 file system
+.Sh SYNOPSIS
+.Nm
+.Op Fl q
+.Op Fl b Ar block-size
+.Op Fl i Ar bytes-per-inode
+.Op Fl L Ar label
+.Ar device
+.Op Ar blocks
+.Sh DESCRIPTION
+.Nm
+makes an empty ext2 file system on
+.Ar device ,
+such as
+.Pa /dev/sd0p2 ,
+or in a file that is to be used as one.
+Whatever was there is lost, and
+.Nm
+does not ask first.
+The device must not be mounted.
+.Pp
+The file system is one that Linux and e2fsprogs take as their own:
+revision 1, with inodes of 128 bytes and the filetype, sparse_super and
+large_file features.
+It has a root directory with
+.Pa lost+found
+in it, no blocks kept back for root, and no check forced after some number
+of mounts.
+.Nm
+holds little in memory while it works, so a card of any size can be made.
+.Nm
+says how many blocks, groups and inodes it made and, on a terminal, which
+group it is writing when there are more than eight.
+.Pp
+The options are:
+.Bl -tag -width Ds
+.It Fl b Ar block-size
+Make blocks of 1024, 2048 or 4096 bytes.
+The default is 1024 for a device under 512 MB and 4096 for a larger one.
+.It Fl i Ar bytes-per-inode
+Make an inode for every so many bytes, from 1024 to 67108864.
+The default is 8192 under 3 MB, 4096 under 512 MB and 16384 above, and
+without
+.Fl i
+there are at most 262144 inodes, 32 MB of them, so that
+.Xr fsck.ext2 8
+is quick and has the memory to check the file system.
+.It Fl L Ar label
+Give the file system a label of up to 16 characters.
+.It Fl q
+Say nothing.
+.El
+.Pp
+With
+.Ar blocks ,
+only the start of the device is used: that many blocks if
+.Fl b
+is given, and that many kilobytes if not.
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+Make a file system with a label on the card's second partition:
+.Dl # mkfs.ext2 -L pimix /dev/sd0p2
+.Pp
+Make a file system in the mainboard's PSRAM, once, before the line for
+.Pa /dev/ram0
+in
+.Pa /etc/fstab
+can be used:
+.Dl # mkfs.ext2 /dev/ram0
+.Sh SEE ALSO
+.Xr fdisk 8 ,
+.Xr fsck.ext2 8 ,
+.Xr mkfs.fat 8 ,
+.Xr mount 8

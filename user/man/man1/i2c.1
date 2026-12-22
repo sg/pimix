@@ -1,0 +1,86 @@
+.Dd December 22, 2026
+.Dt I2C 1
+.Os Pimix
+.Sh NAME
+.Nm i2c
+.Nd talk to devices on the header's I2C bus
+.Sh SYNOPSIS
+.Nm
+.Op Fl s Ar speed
+.Cm scan
+.Nm
+.Op Fl s Ar speed
+.Cm read
+.Ar address count
+.Nm
+.Op Fl s Ar speed
+.Cm write
+.Ar address byte ...
+.Nm
+.Op Fl s Ar speed
+.Cm get
+.Ar address register
+.Op Ar count
+.Sh DESCRIPTION
+.Nm
+talks to the devices on the I2C bus of the PicoCalc's header: pin 4 is
+SDA and pin 5 is SCL.
+The bytes it reads are printed in hexadecimal, 16 to a line.
+.Bl -tag -width Ds
+.It Cm scan
+List the addresses, from 0x08 to 0x77, at which a device answers.
+.It Cm read Ar address count
+Read
+.Ar count
+bytes, up to 256, from the device at
+.Ar address .
+.It Cm write Ar address byte ...
+Write up to 64 bytes to the device at
+.Ar address .
+.It Cm get Ar address register Op Ar count
+Write the number of a
+.Ar register ,
+then read
+.Ar count
+bytes from it, or one.
+.El
+.Pp
+Numbers are decimal, hexadecimal with 0x in front, or octal with 0 in
+front.
+.Pp
+The options are:
+.Bl -tag -width Ds
+.It Fl s Ar speed
+The speed of the bus in bits a second, from 10000 to 1000000.
+It is 100000 unless given, and lasts only for this command.
+.El
+.Pp
+Pins 4 and 5 are the bus only while a program has
+.Pa /dev/i2c0
+open.
+If either is in use for something else,
+.Nm
+says so; the bus is for root and the group
+.Sy hw .
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa /dev/i2c0
+The bus, which programs use with
+.Li ioctl ;
+see
+.Pa /usr/include/pimix/abi.h .
+.It Pa /proc/pins
+Which use has each of the processor's pins.
+.El
+.Sh EXIT STATUS
+.Nm
+exits 0 on success, 1 if no device answers or the bus cannot be used,
+and 2 if the command or a number is not understood.
+.Sh EXAMPLES
+Read two bytes from register 0 of the device at 0x48:
+.Dl $ i2c get 0x48 0 2
+.Pp
+Write 1 and 0x60 to it at 400000 bits a second:
+.Dl $ i2c -s 400000 write 0x48 1 0x60
+.Sh SEE ALSO
+.Xr gpio 1

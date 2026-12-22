@@ -1,0 +1,87 @@
+.Dd December 22, 2026
+.Dt RX 1
+.Os Pimix
+.Sh NAME
+.Nm rx
+.Nd receive a file over the serial port with XMODEM
+.Sh SYNOPSIS
+.Nm
+.Op Fl t
+.Ar file
+.Sh DESCRIPTION
+.Nm
+receives a file that a terminal program sends with the XMODEM
+protocol, over the terminal that
+.Nm
+is run from, and writes it to
+.Ar file .
+It is run from the shell on the serial port, and the terminal program
+on the PC sends the file.
+.Pp
+.Nm
+says on standard error when it is ready, and the sending should be
+started then.
+It takes blocks of 128 or 1024 bytes, checked with a CRC if the sender
+knows how and with a sum of their bytes if it does not.
+At the end it prints how many bytes it wrote.
+.Pp
+XMODEM does not say how long a file is, so its last block arrives
+filled up with the character 0x1a.
+Without
+.Fl t
+these are kept, since in a file that is not text they cannot be told
+from its own last bytes; the extra bytes after the end of a program
+do no harm.
+.Pp
+The options are:
+.Bl -tag -width Ds
+.It Fl t
+Take the 0x1a characters off the end, for a text file.
+.El
+.Pp
+While
+.Nm
+runs, what is typed goes to it and not to the shell, so Ctrl-C does
+not end it;
+.Xr kill 1
+from another terminal does.
+It gives up if nothing is sent within about a minute, or if more than
+ten blocks in a row come damaged or not at all.
+When it gives up, it tells the sender to stop, waits until it has, and
+removes
+.Ar file .
+.Sh EXIT STATUS
+.Nm
+exits 0 if the file was received, 1 if not, and 2 if the arguments
+are not understood.
+Sent
+.Dv SIGTERM
+or
+.Dv SIGHUP ,
+it puts the terminal back as it was and exits 128 plus the signal's
+number.
+.Sh EXAMPLES
+On a PC with lrzsz installed, picocom can send with it:
+.Bd -literal -offset indent -compact
+$ picocom -b 115200 --flow n \e
+    --send-cmd "sx -vv" \e
+    --receive-cmd "rx -vv" /dev/ttyUSB0
+.Ed
+.Pp
+To send a text file to Pimix, type this at the Pimix shell, then
+Ctrl-A Ctrl-S in picocom and the file's name on the PC:
+.Dl $ rx -t hello.c
+.Sh SEE ALSO
+.Xr ftp 1 ,
+.Xr stty 1 ,
+.Xr sx 1
+.Sh CAVEATS
+A
+.Ar file
+that already exists is replaced, and is lost if the transfer then
+fails.
+.Pp
+The terminal program on the PC must have XON/XOFF flow control off, as
+picocom's
+.Ql --flow n
+does, or bytes are lost and the transfer fails.

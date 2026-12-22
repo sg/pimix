@@ -1,0 +1,62 @@
+.Dd December 22, 2026
+.Dt PS 1
+.Os Pimix
+.Sh NAME
+.Nm ps
+.Nd list the processes
+.Sh SYNOPSIS
+.Nm
+.Sh DESCRIPTION
+.Nm
+lists every process, one to a line.
+There are few enough that none are left out, so it takes no options.
+The columns are:
+.Bl -tag -width COMMAND
+.It USER
+The user the process acts as, or the user's number if it has no
+account.
+.It PID
+The process's number.
+.It PPID
+Its parent's number.
+.It PGID
+The number of its process group, which is its job in the shell.
+.It STAT
+.Sy R
+if it is running or waiting its turn,
+.Sy S
+if it sleeps until something happens,
+.Sy T
+if it was stopped, and
+.Sy Z
+if it has ended and its parent has not yet asked how.
+.It TTY
+Its terminal, or
+.Sq \-
+if it has none.
+.It KB
+The memory it has, in KB.
+A process that shares its parent's memory shows 0.
+.It TIME
+How long it has run, in minutes and seconds.
+.It COMMAND
+The name of the program's file.
+.El
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa /proc/processes
+The figures that
+.Nm
+shows.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+End a process by its number:
+.Bd -literal -offset indent -compact
+$ ps
+$ kill 23
+.Ed
+.Sh SEE ALSO
+.Xr free 1 ,
+.Xr kill 1

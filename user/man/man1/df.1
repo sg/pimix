@@ -1,0 +1,46 @@
+.Dd December 22, 2026
+.Dt DF 1
+.Os Pimix
+.Sh NAME
+.Nm df
+.Nd show how full each file system is
+.Sh SYNOPSIS
+.Nm
+.Op Fl hk
+.Op Ar file ...
+.Sh DESCRIPTION
+.Nm
+writes a line for each mounted file system that has blocks of its own:
+its device, its size, how much of it is used and how much is left, in
+kilobytes, the part of it that is used, and where it is mounted.
+A directory that also appears in a second place, by
+.Ic mount -o bind ,
+is not listed again.
+With a
+.Ar file ,
+.Nm
+writes the line of the file system the file is on.
+.Pp
+The options are:
+.Bl -tag -width Ds
+.It Fl h
+Give sizes with a unit, K, M, G or T, in place of a count of kilobytes.
+.It Fl k
+Has no effect: sizes are in kilobytes unless
+.Fl h
+is given.
+.El
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa /proc/mounts
+What is mounted.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+How much room is left on the card:
+.Dl $ df -h /mnt/sd
+.Sh SEE ALSO
+.Xr du 1 ,
+.Xr free 1 ,
+.Xr mount 8

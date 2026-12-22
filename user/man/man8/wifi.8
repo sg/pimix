@@ -1,0 +1,147 @@
+.Dd December 22, 2026
+.Dt WIFI 8
+.Os Pimix
+.Sh NAME
+.Nm wifi
+.Nd join and leave WiFi networks
+.Sh SYNOPSIS
+.Nm
+.Op Cm status
+.Nm
+.Cm scan
+.Nm
+.Cm join
+.Op Fl n
+.Op Fl s Ar security
+.Op Fl t Ar seconds
+.Ar network
+.Op Ar key
+.Nm
+.Cm up | leave | forget
+.Sh DESCRIPTION
+.Nm
+controls the radio on the processor's board through
+.Pa /dev/wlan0 .
+The radio joins WiFi networks on the 2.4 GHz band.
+Anyone may see what it is doing and scan for networks; only root may
+join and leave them.
+.Pp
+The commands are:
+.Bl -tag -width Ds
+.It Cm status
+Say whether a network is joined, and how strong its signal is.
+This is also what
+.Nm
+does with no command.
+.It Cm scan
+List the networks in range, the strongest first: the signal in dBm, the
+channel,
+.Dq key
+or
+.Dq open ,
+and the network's name.
+.It Cm join
+Join the
+.Ar network
+given, and wait until it has given an address, or
+.Xr ifconfig 8
+has set one by hand.
+If no
+.Ar key
+is given,
+.Nm
+asks for it without showing what is typed; nothing is the answer for a
+network without a key.
+A network that is joined is remembered in
+.Pa /etc/wifi.conf .
+The name is at most 32 characters and the key at most 64.
+The options are:
+.Bl -tag -width Ds
+.It Fl n
+Do not remember the network.
+.It Fl s Ar security
+The kind of security the network uses:
+.Cm wpa , wpa2 , wpa3 , wpa2+wpa
+or
+.Cm wpa3+wpa2 .
+It is
+.Cm wpa2
+if not given.
+.It Fl t Ar seconds
+How long to try before giving up; 30 if not given.
+.El
+.It Cm up
+Join the network remembered in
+.Pa /etc/wifi.conf .
+.It Cm leave
+Leave the network, which stays remembered.
+.It Cm forget
+Leave the network and remove
+.Pa /etc/wifi.conf .
+.El
+.Pp
+The kernel says on the console when it starts to join a network and how
+that went, with the address the machine was given;
+.Xr dmesg 1
+shows these lines again.
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa /dev/wlan0
+The radio.
+.It Pa /etc/wifi.conf
+The remembered network, with lines
+.Li ssid= Ns Ar network ,
+and for a network with a key,
+.Li key= Ns Ar key
+and
+.Li security= Ns Ar security .
+Lines that begin with
+.Ql #
+are left out.
+The key is kept as it was typed, so only root may read the file.
+.It Pa /etc/rc.network
+Run in the background by
+.Pa /etc/rc
+when the system starts and
+.Pa /etc/wifi.conf
+is there.
+It runs
+.Nm
+.Cm up
+and, if the network is joined, sets the clock with
+.Xr ntpdate 8
+and starts those of
+.Xr telnetd 8 ,
+.Xr ftpd 8
+and
+.Xr httpd 8
+whose lines do not begin with
+.Ql # .
+.El
+.Sh EXIT STATUS
+.Nm
+exits 0 on success, 1 on failure, and 2 if the command or its arguments
+are wrong.
+.Cm status
+exits 0 only when a network is joined and has given an address.
+.Sh EXAMPLES
+See which networks are in range, and join one:
+.Bd -literal -offset indent
+# wifi scan
+# wifi join Home
+Key (nothing for a network without one):
+.Ed
+.Pp
+Join a WPA3 network for now only, with its key on the line:
+.Dl # wifi join -n -s wpa3 Office secret
+.Sh SEE ALSO
+.Xr dmesg 1 ,
+.Xr ifconfig 8 ,
+.Xr ntpdate 8
+.Sh CAVEATS
+Like the rest of
+.Pa /etc ,
+.Pa /etc/wifi.conf
+is in memory and is lost at power-off, unless the SD card has an
+.Pa etc
+directory of its own.

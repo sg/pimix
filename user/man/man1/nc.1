@@ -1,0 +1,75 @@
+.Dd December 22, 2026
+.Dt NC 1
+.Os Pimix
+.Sh NAME
+.Nm nc
+.Nd join standard input and output to a network connection
+.Sh SYNOPSIS
+.Nm
+.Op Fl u
+.Ar host port
+.Nm
+.Fl l
+.Op Fl u
+.Op Fl p
+.Ar port
+.Sh DESCRIPTION
+.Nm
+connects to
+.Ar port
+on
+.Ar host ,
+sends what it reads from standard input there, and writes what arrives to
+standard output.
+At the end of its input it tells the other end that nothing more is
+coming, and goes on writing what arrives until the other end closes the
+connection.
+.Pp
+The
+.Ar port
+is a number or one of the services
+.Cm ftp , ssh , telnet , smtp , domain , http , ntp
+and
+.Cm https .
+.Pp
+The options are:
+.Bl -tag -width Ds
+.It Fl l
+Wait for one connection to
+.Ar port ,
+from any address, rather than connecting.
+Only root may wait on a port below 1024.
+.It Fl p
+Does nothing, so that the port may be given as
+.Fl l Fl p Ar port ,
+as older versions of
+.Nm
+take it.
+It must come after the other options.
+.It Fl u
+Send and receive UDP datagrams rather than use a TCP connection.
+Each read from standard input is sent as one datagram, and
+.Nm
+ends at the end of its input.
+With
+.Fl l ,
+what is read is sent to whoever sent the first datagram, and nothing is
+read until one has arrived.
+.El
+.Sh EXIT STATUS
+.Nm
+exits 0 when the other end closes the connection, or with
+.Fl u
+at the end of its input; 1 if the connection could not be made or broke;
+and 2 if the arguments are wrong.
+.Sh EXAMPLES
+Copy a file from another machine to this one, whose address is
+192.168.1.50.
+Here:
+.Dl $ nc -l 5000 > notes.txt
+.Pp
+and on the other machine:
+.Dl $ nc 192.168.1.50 5000 < notes.txt
+.Sh SEE ALSO
+.Xr netstat 1 ,
+.Xr telnet 1

@@ -1,0 +1,81 @@
+.Dd December 22, 2026
+.Dt NETSTAT 1
+.Os Pimix
+.Sh NAME
+.Nm netstat
+.Nd list the network's connections and the ports waited on
+.Sh SYNOPSIS
+.Nm
+.Op Fl aelntu
+.Sh DESCRIPTION
+.Nm
+lists the TCP connections, and the UDP sockets that are connected to one
+place, from
+.Pa /proc/net/tcp
+and
+.Pa /proc/net/udp .
+Each line has the protocol, the local and foreign addresses, and the
+state: for TCP the state of the connection as Linux names it, such as
+.Dv ESTABLISHED
+or
+.Dv LISTEN ,
+and for UDP
+.Dv ESTABLISHED
+or nothing.
+Addresses and ports are always numbers, and a port not yet chosen is
+.Ql * .
+.Pp
+The
+.Li Recv-Q
+column is the bytes that have arrived and that no program has read, and
+.Li Send-Q
+the bytes sent and not yet acknowledged.
+Both are left out on a terminal too narrow for them, as the screen is
+with the standard font, and kept when the output goes anywhere else.
+.Pp
+The options are:
+.Bl -tag -width Ds
+.It Fl a
+List the ports waited on as well as the connections.
+.It Fl e
+Add a column with the user each line belongs to.
+.It Fl l
+List only the ports waited on: TCP ports in the
+.Dv LISTEN
+state, and UDP ports not connected to one place.
+.It Fl n
+Addresses and ports as numbers, which is all
+.Nm
+gives anyway.
+.It Fl t
+List only TCP.
+.It Fl u
+List only UDP.
+.El
+.Pp
+At most 64 lines are listed.
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa /proc/net/tcp , Pa /proc/net/udp
+The sockets, in the layout Linux gives these files, with nothing for the
+timers or the inode.
+.El
+.Sh EXIT STATUS
+.Nm
+exits 0 on success, 1 if a file in
+.Pa /proc/net
+could not be read, and 2 if an option is wrong.
+.Sh EXAMPLES
+See which servers are running:
+.Dl $ netstat -l
+.Pp
+A TCP line for
+.Li 0.0.0.0:23
+is
+.Xr telnetd 8
+waiting for connections.
+The UDP port 68 that is always there is the kernel's own, for DHCP.
+.Sh SEE ALSO
+.Xr nc 1 ,
+.Xr ps 1 ,
+.Xr ifconfig 8

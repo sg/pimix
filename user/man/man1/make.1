@@ -1,0 +1,249 @@
+.Dd December 22, 2026
+.Dt MAKE 1
+.Os Pimix
+.Sh NAME
+.Nm make
+.Nd build files from the rules in a makefile
+.Sh SYNOPSIS
+.Nm
+.Op Fl deiknpqrSst
+.Op Fl f Ar makefile
+.Op Fl j Ar jobs
+.Op Ar macro Ns = Ns Ar value ...
+.Op Ar target ...
+.Sh DESCRIPTION
+.Nm
+brings each
+.Ar target
+up to date, or the first target in the makefile if none is given.
+A target is made again when it does not exist, or when one of its
+prerequisites is newer than it or has been made again.
+Its commands are written out and run one line at a time, each by
+.Li $(SHELL) -ec ,
+and the first line that fails stops
+.Nm .
+Without
+.Fl f ,
+the makefile is
+.Pa makefile ,
+or else
+.Pa Makefile ,
+in the current directory.
+.Pp
+This is sbase's
+.Nm ,
+which reads the makefiles that POSIX describes:
+.Bd -literal -offset indent
+CC = cc
+CFLAGS = -O1
+OBJS = main.o util.o
+
+prog: $(OBJS)
+	$(CC) -o $@ $(OBJS)
+
+$(OBJS): util.h
+.Ed
+.Pp
+A rule's commands are the lines after it that begin with a tab.
+A command that begins with
+.Sq @
+is not written out; one that begins with
+.Sq -
+may fail without stopping
+.Nm ;
+one that begins with
+.Sq +
+is run even with
+.Fl n ,
+.Fl q
+or
+.Fl t .
+A macro is used as
+.Li $(NAME)
+or
+.Li ${NAME} ,
+and
+.Li $(NAME:.c=.o)
+changes the ends of its words.
+A line beginning with
+.Li include
+and a file reads that file as a makefile, and
+.Sq #
+begins a comment.
+.Pp
+In commands, these are replaced:
+.Bl -tag -width Ds -compact
+.It Li $@
+The target.
+.It Li $<
+The file that an inference rule makes the target from.
+.It Li $*
+The target without its suffix.
+.It Li $?
+The prerequisites newer than the target.
+.It Li $$
+A
+.Sq $ .
+.El
+.Pp
+A macro given on the command line is used over one set in a makefile, and
+one set in a makefile over a variable of the environment.
+Macros given on the command line are also put in the environment of the
+commands.
+Every variable of the environment is a macro, except
+.Ev SHELL
+and
+.Ev MAKEFLAGS .
+.Pp
+The options are:
+.Bl -tag -width Ds
+.It Fl d
+Write on standard output what
+.Nm
+looks at and decides.
+.It Fl e
+Use variables of the environment over macros set in a makefile.
+.It Fl f Ar makefile
+Read
+.Ar makefile ,
+or standard input if it is
+.Sq - .
+It may be given more than once.
+.It Fl i
+Go on when a command fails, as if each began with
+.Sq - .
+.It Fl j Ar jobs
+Accepted and ignored: commands are run one at a time.
+.It Fl k
+When a target cannot be made, go on with the targets that do not depend
+on it.
+.It Fl n
+Write the commands out, those beginning with
+.Sq @
+among them, without running them.
+.It Fl p
+Write out the macros and rules, the default ones among them, and make
+nothing.
+.It Fl q
+Run no commands, and exit 1 if a target is not up to date.
+.It Fl r
+Use no inference rules, as if the makefile began with an empty
+.Li .SUFFIXES .
+.It Fl S
+Stop when a target cannot be made, which is the default; this undoes
+.Fl k .
+.It Fl s
+Do not write out the commands.
+.It Fl t
+Bring targets up to date with
+.Xr touch 1
+rather than with their commands.
+.El
+.Ss Special targets
+.Bl -tag -width .SUFFIXES
+.It Li .DEFAULT
+Its commands make a target that has no rule.
+.It Li .IGNORE
+As
+.Fl i ,
+for its prerequisites, or for every target if it has none.
+.It Li .PRECIOUS
+When
+.Nm
+is interrupted, the target being made is removed, unless it is one of
+these prerequisites.
+.It Li .SILENT
+As
+.Fl s ,
+for its prerequisites, or for every target if it has none.
+.It Li .SUFFIXES
+Adds its prerequisites to the suffixes that inference rules are looked for
+with; with none, it empties the list.
+.El
+.Ss Default rules
+These are read before any makefile:
+.Bd -literal
+\&.SUFFIXES: .o .c .y .l .a .sh .f
+AR = ar
+ARFLAGS = -rv
+CC = c99
+CFLAGS = -O
+LDFLAGS =
+SHELL = /bin/sh
+\&.c:
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $<
+\&.c.o:
+	$(CC) $(CFLAGS) -c $<
+\&.c.a:
+	$(CC) -c $(CFLAGS) $<
+	$(AR) $(ARFLAGS) $@ $*.o
+	rm -f $*.o
+\&.sh:
+	cp $< $@
+	chmod a+x $@
+.Ed
+.Pp
+There are also rules for
+.Pa .y ,
+.Pa .l
+and
+.Pa .f
+files, which run yacc, lex and fort77, none of which Pimix has.
+Nor does Pimix have
+.Ic c99 ,
+so a makefile sets
+.Li CC = cc .
+.Sh ENVIRONMENT
+.Bl -tag -width MAKEFLAGS
+.It Ev MAKEFLAGS
+Options and macros, taken before those on the command line.
+.Nm
+sets it to its own for the commands it runs, so that a
+.Nm
+run by one of them does as it does.
+.El
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa makefile , Pa Makefile
+The makefile, without
+.Fl f .
+.El
+.Sh EXIT STATUS
+.Nm
+exits 0 if every target was brought up to date, and 1 if a command failed,
+a makefile had an error, or a target could not be made.
+With
+.Fl q ,
+it exits 0 if every target is up to date and 1 if one is not.
+.Sh EXAMPLES
+Build a program from
+.Pa hello.c
+with no makefile:
+.Bd -literal -offset indent
+$ make CC=cc hello
+.Ed
+.Pp
+See what would be done, without doing it:
+.Bd -literal -offset indent
+$ make -n
+.Ed
+.Sh SEE ALSO
+.Xr ar 1 ,
+.Xr cc 1 ,
+.Xr sh 1 ,
+.Xr touch 1
+.Sh CAVEATS
+Macros are set with
+.Sq =
+alone; there is no
+.Sq := ,
+.Sq +=
+or
+.Sq ?= ,
+and no rules with
+.Sq % ,
+as GNU make has.
+.Pp
+A makefile given with
+.Fl f
+that cannot be opened is passed over with no message.

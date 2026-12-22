@@ -1,0 +1,77 @@
+.Dd December 22, 2026
+.Dt FTPD 8
+.Os Pimix
+.Sh NAME
+.Nm ftpd
+.Nd serve users' files to FTP clients
+.Sh SYNOPSIS
+.Nm
+.Op Ar port
+.Sh DESCRIPTION
+.Nm
+lets the users of this machine read and write their files from another
+machine with an FTP client.
+It waits for connections to port 21, or the
+.Ar port
+given, from any address, and serves each with a copy of itself, started
+from
+.Pa /bin/ftpd
+as
+.Nm
+.Fl s
+with the connection as its standard input and output.
+.Pp
+Once a user's name and password have been given, the copy becomes that
+user and starts in the user's home directory, so that it can do only
+what the user could do at a terminal.
+A wrong password is answered after two seconds.
+An account without a password cannot be entered this way.
+.Pp
+The client is to use passive mode, as clients do unless told otherwise:
+.Nm
+never connects back to the client.
+Files are sent as the bytes they are, whatever kind of transfer the
+client asks for.
+A listing is like that of
+.Xr ls 1
+.Fl l ,
+with owners and groups as numbers and times in UTC.
+A client that sends nothing for five minutes is disconnected, and one
+that asks for a transfer has 20 seconds to connect for it.
+.Pp
+The FTP commands it understands are USER, PASS, QUIT, SYST, FEAT, TYPE,
+MODE, STRU, NOOP, PWD, CWD, CDUP, PASV, EPSV, LIST, NLST, RETR, STOR,
+APPE, SIZE, DELE, MKD, RMD, RNFR, RNTO, XPWD, XMKD and XRMD.
+.Pp
+.Nm
+stays in the foreground, so it is started with a
+.Ql &
+after it, or at each start of the system by taking the
+.Ql #
+from its line in
+.Pa /etc/rc.network .
+It is run by root, since only root may wait on a port below 1024 and
+become another user.
+.Pp
+Passwords and files cross the network as they are, so that anyone who
+can listen on the network can read them.
+.Nm
+is for a network of your own.
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa /etc/passwd , Pa /etc/shadow
+The accounts and their passwords.
+.It Pa /etc/rc.network
+Starts the servers that are to run whenever the network is up.
+.El
+.Sh EXIT STATUS
+.Nm
+runs until it is killed.
+It exits 1 if it cannot wait on the port, and 2 if the arguments are
+wrong.
+.Sh SEE ALSO
+.Xr ftp 1 ,
+.Xr netstat 1 ,
+.Xr passwd 1 ,
+.Xr adduser 8 ,
+.Xr telnetd 8

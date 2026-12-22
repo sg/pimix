@@ -1,0 +1,33 @@
+.Dd December 22, 2026
+.Dt HOST 1
+.Os Pimix
+.Sh NAME
+.Nm host
+.Nd look up the address of a host
+.Sh SYNOPSIS
+.Nm
+.Ar name ...
+.Sh DESCRIPTION
+For each
+.Ar name ,
+.Nm
+asks the DNS server that
+.Xr ifconfig 8
+shows for the host's address, and prints it on a line such as:
+.Dl pool.ntp.org has address 192.0.2.10
+.Pp
+Only IPv4 addresses are looked up, and only one is printed for each host.
+An address given in place of a
+.Ar name
+is printed as it is.
+When an address cannot be found,
+.Nm
+says why on standard error: there is no such host, or the DNS server did
+not answer.
+.Sh EXIT STATUS
+.Nm
+exits 0 if every address was found, 1 if one was not, and 2 if none
+was asked for.
+.Sh SEE ALSO
+.Xr ping 1 ,
+.Xr ifconfig 8

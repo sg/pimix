@@ -1,0 +1,156 @@
+.Dd December 22, 2026
+.Dt MOUNT 8
+.Os Pimix
+.Sh NAME
+.Nm mount
+.Nd put a file system in the tree of files
+.Sh SYNOPSIS
+.Nm
+.Nm
+.Fl a
+.Nm
+.Op Fl r
+.Op Fl t Ar type
+.Op Fl o Ar options
+.Ar device directory
+.Nm
+.Op Fl r
+.Op Fl o Ar options
+.Ar device | directory
+.Sh DESCRIPTION
+.Nm
+makes the file system on
+.Ar device ,
+such as
+.Pa /dev/sd0p2 ,
+appear at
+.Ar directory .
+Given only a device or a directory, it takes the rest from the line of
+.Pa /etc/fstab
+that has it, adding any
+.Fl o
+options to those of the line.
+With no arguments,
+.Nm
+lists what is mounted, as
+.Pa /proc/mounts
+has it.
+Only root can mount.
+.Pp
+The kinds of file system are
+.Cm ext2 ,
+in which Pimix keeps its files;
+.Cm vfat ,
+which is FAT16 and FAT32 with long file names; and
+.Cm tmpfs ,
+which keeps its files in memory and needs no device.
+A file on a FAT file system has no owner or mode of its own: all of it is
+root's, readable by everyone and writable by root.
+.Pp
+The options are:
+.Bl -tag -width Ds
+.It Fl a
+Mount every line of
+.Pa /etc/fstab
+that is not marked
+.Cm noauto
+and is not mounted already, so that running it again mounts only what has
+come since, such as a card put in.
+.It Fl o Ar options
+Words separated by commas:
+.Bl -tag -width remount
+.It Cm ro
+Mount it so that it cannot be written.
+.It Cm rw
+Mount it so that it can be written, which is the default.
+.It Cm bind
+Make
+.Ar device ,
+which is a directory, appear at
+.Ar directory
+as well.
+.It Cm remount
+Change
+.Cm ro
+or
+.Cm rw
+of what is mounted at the directory given.
+.It Cm noauto
+Leave the line of
+.Pa /etc/fstab
+out of
+.Fl a .
+.It Cm nofail
+Say nothing if the device or the directory is not there.
+.El
+.It Fl r
+The same as
+.Fl o Cm ro .
+.It Fl t Ar type
+The kind of file system.
+Without it, or with
+.Cm auto ,
+the kind is found out from the device.
+.El
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa /etc/fstab
+What
+.Fl a
+mounts, a line for each: the device, the directory, the kind and the
+options.
+Lines that begin with
+.Ql #
+are left out.
+Pimix's mounts the card's second partition on
+.Pa /mnt/sd ,
+its first on
+.Pa /mnt/fat ,
+and the
+.Pa usr ,
+.Pa home ,
+.Pa var ,
+.Pa root
+and
+.Pa etc
+directories of the second, where the card has them, on
+.Pa /usr ,
+.Pa /home ,
+.Pa /var ,
+.Pa /root
+and
+.Pa /etc .
+.Pa /etc/rc
+runs
+.Ic mount -a
+when the system starts.
+.It Pa /proc/mounts
+What is mounted.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+Mount the card's second partition:
+.Dl # mount /dev/sd0p2 /mnt/sd
+.Pp
+Make a directory appear in a second place:
+.Dl # mount -o bind /mnt/sd/src /src
+.Pp
+Stop the card from being written:
+.Dl # mount -o remount,ro /mnt/sd
+.Pp
+Mount the card's
+.Pa etc
+on
+.Pa /etc
+again, as
+.Pa /etc/fstab
+says:
+.Dl # mount /etc
+.Sh SEE ALSO
+.Xr df 1 ,
+.Xr fdisk 8 ,
+.Xr fsck.ext2 8 ,
+.Xr mkfs.ext2 8 ,
+.Xr mkfs.fat 8 ,
+.Xr umount 8

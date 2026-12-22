@@ -1,0 +1,49 @@
+.Dd December 22, 2026
+.Dt TELNET 1
+.Os Pimix
+.Sh NAME
+.Nm telnet
+.Nd a terminal on another machine
+.Sh SYNOPSIS
+.Nm
+.Ar host
+.Op Ar port
+.Sh DESCRIPTION
+.Nm
+connects to a Telnet server on
+.Ar host ,
+at port 23 unless another
+.Ar port
+is given, and makes the terminal one of that machine's.
+Every key goes to the other end as it is typed, Ctrl-C and Ctrl-Z
+included, and the other end shows what was typed.
+.Pp
+Ctrl and ] pressed together end the connection.
+.Pp
+When the server asks,
+.Nm
+tells it the size of the terminal when the connection was made, and the
+kind of terminal that
+.Ev TERM
+gives.
+.Pp
+What is typed, passwords included, crosses the network as it is, so that
+anyone who can listen on the network can read it.
+.Sh ENVIRONMENT
+.Bl -tag -width Ds
+.It Ev TERM
+The kind of terminal the server is told of;
+.Dq dumb
+if not set.
+.El
+.Sh EXIT STATUS
+.Nm
+exits 0 when the connection ends, 1 if it could not be made, and 2 if
+the arguments are wrong.
+.Sh EXAMPLES
+Log in to another Pimix machine running
+.Xr telnetd 8 :
+.Dl $ telnet 192.168.1.51
+.Sh SEE ALSO
+.Xr nc 1 ,
+.Xr telnetd 8

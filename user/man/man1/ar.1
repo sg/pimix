@@ -1,0 +1,105 @@
+.Dd December 22, 2026
+.Dt AR 1
+.Os Pimix
+.Sh NAME
+.Nm ar
+.Nd make and read libraries
+.Sh SYNOPSIS
+.Nm
+.Cm r Ns | Ns Cm q Ns Op Cm v
+.Ar archive file ...
+.Nm
+.Cm d Ns Op Cm v
+.Ar archive name ...
+.Nm
+.Cm t
+.Ar archive
+.Op Ar name ...
+.Nm
+.Cm x Ns Op Cm v
+.Ar archive
+.Op Ar name ...
+.Nm
+.Cm s
+.Ar archive
+.Sh DESCRIPTION
+.Nm
+makes and reads archives of files.
+An archive of object files is a library, which
+.Xr ld 1
+searches.
+The first argument is a key: one of the letters
+.Cm r ,
+.Cm q ,
+.Cm d ,
+.Cm t ,
+.Cm x
+and
+.Cm s ,
+which says what to do, with
+.Cm v
+to list what is done.
+It may begin with a
+.Sq - .
+The letters
+.Cm c ,
+.Cm u
+and
+.Cm D
+may also be in the key, as may
+.Cm s
+beside another of the keys; they change nothing.
+.Pp
+Every archive written has an index of the symbols that its object files
+define, which is what
+.Xr ld 1
+reads.
+Members have no date or owner, so the same files make the same archive.
+The archive is in the format GNU ar writes.
+It is written to
+.Ar archive Ns Pa .new ,
+which then takes the old one's place.
+.Pp
+The keys are:
+.Bl -tag -width Ds
+.It Cm r
+Put each
+.Ar file
+in the archive, making the archive if there is none.
+A member of the same name is replaced where it is; others are added at the
+end.
+A member's name is the last part of the file's path.
+.It Cm q
+The same as
+.Cm r .
+.It Cm d
+Take the members given out of the archive.
+If one is not there, the archive is not changed.
+.It Cm t
+List the members, or those of the
+.Ar name Ns s
+given that are there.
+.It Cm x
+Copy the members, or those given, out into files of their names in the
+current directory.
+.It Cm s
+Write the index again.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+Make a library and link a program with it:
+.Bd -literal -offset indent
+$ cc -c one.c two.c
+$ ar rcs libmine.a one.o two.o
+$ cc -o prog main.c -L. -lmine
+.Ed
+.Pp
+See what is in the C library:
+.Bd -literal -offset indent
+$ ar t /usr/lib/libc.a | more
+.Ed
+.Sh SEE ALSO
+.Xr cc 1 ,
+.Xr ld 1 ,
+.Xr tar 1

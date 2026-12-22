@@ -1,0 +1,93 @@
+.Dd December 22, 2026
+.Dt SETFONT 1
+.Os Pimix
+.Sh NAME
+.Nm setfont
+.Nd change the screen's font
+.Sh SYNOPSIS
+.Nm
+.Ar file
+.Nm
+.Fl d
+.Sh DESCRIPTION
+.Nm
+gives the PicoCalc's screen the font in
+.Ar file ,
+for all four terminals, and clears them.
+A program that is running on one is told of its new size with
+.Dv SIGWINCH .
+.Pp
+If
+.Ar file
+has no
+.Sq /
+in it and is not in the current directory, it is looked for in
+.Pa /usr/share/fonts
+and then in
+.Pa /lib/fonts ,
+with or without
+.Pa .fnt
+on its end.
+.Pp
+The options are:
+.Bl -tag -width Ds
+.It Fl d
+Go back to the font the system starts with, the HP 6x8 font that
+PicoCalc Lua ships.
+.El
+.Pp
+These are the fonts in
+.Pa /lib/fonts ,
+with the size of a glyph in pixels and of the screen in characters:
+.Bl -column "ProggyClean" "6 by 10" -offset indent
+.It Sy Font Ta Sy Glyph Ta Sy Columns by rows
+.It Fl d Ta 6 by 8 Ta 53 by 40
+.It Cm 6x10 Ta 6 by 10 Ta 53 by 32
+.It Cm ProggyClean Ta 7 by 13 Ta 45 by 24
+.It Cm Acer8x8 Ta 8 by 8 Ta 40 by 40
+.It Cm HP8x8 Ta 8 by 8 Ta 40 by 40
+.It Cm Haxor12 Ta 8 by 14 Ta 40 by 22
+.El
+.Pp
+A font file is in the format PicoCalc Lua loads, so any font made for
+it can be used, as long as its glyphs are 5 to 8 pixels wide and 8 to
+16 high.
+monobit, on another computer, makes one from most bitmap font formats:
+.Bd -literal -offset indent -compact
+monobit-convert font.bdf \e
+    to --format=grasp font.fnt
+.Ed
+.Pp
+The line-drawing characters are drawn as lines only in the font the
+system starts with; in the others they are
+.Sq + ,
+.Sq \-
+and
+.Sq | .
+.Pp
+.Nm
+changes the font through
+.Pa /dev/tty0 ,
+so it must be able to open that for writing: root can, and so can a
+user who logged in on it.
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa /usr/share/fonts
+Fonts that have been added.
+.It Pa /lib/fonts
+The fonts that come with Pimix.
+.El
+.Sh EXIT STATUS
+.Nm
+exits 0 on success, 1 if the file cannot be read, is not a font, or
+has glyphs of a size the screen cannot show, and 2 if the arguments
+are not understood.
+.Sh EXAMPLES
+A larger font, of 40 columns and 22 rows:
+.Dl $ setfont Haxor12
+.Pp
+Back to the font the system starts with:
+.Dl $ setfont -d
+.Sh SEE ALSO
+.Xr clear 1 ,
+.Xr stty 1

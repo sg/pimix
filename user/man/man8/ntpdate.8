@@ -1,0 +1,67 @@
+.Dd December 22, 2026
+.Dt NTPDATE 8
+.Os Pimix
+.Sh NAME
+.Nm ntpdate
+.Nd set the clock from a time server
+.Sh SYNOPSIS
+.Nm
+.Op Fl q
+.Op Fl p Ar port
+.Op Ar server
+.Sh DESCRIPTION
+.Nm
+asks a time server for the time, by NTP, and sets the system's clock to
+it, allowing for half the time the answer took to arrive.
+The server is
+.Li pool.ntp.org
+unless another
+.Ar server
+is given.
+.Nm
+asks up to three times, and waits two seconds for each answer.
+It then prints the time in UTC and the address of the server that gave
+it.
+Only root may set the clock.
+.Pp
+The PicoCalc has no clock that runs with the power off.
+When the system is shut down the time is saved in
+.Pa /var/lib/clock ,
+and at the next start a clock that is behind that time is put forward to
+it.
+When a network is joined at startup,
+.Pa /etc/rc.network
+runs
+.Nm
+to put the clock right.
+.Pp
+The options are:
+.Bl -tag -width Ds
+.It Fl p Ar port
+Ask at
+.Ar port
+rather than port 123.
+.It Fl q
+Print the time and do not set the clock.
+.El
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa /etc/rc.network
+Runs
+.Nm
+when the system starts with a network to join.
+.It Pa /var/lib/clock
+The time when the system was last shut down.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+See how far the clock is out:
+.Dl $ date -u; ntpdate -q
+.Pp
+Set the clock from the router, if it is a time server:
+.Dl # ntpdate 192.168.1.1
+.Sh SEE ALSO
+.Xr date 1 ,
+.Xr reboot 8 ,
+.Xr wifi 8

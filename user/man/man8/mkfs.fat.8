@@ -1,0 +1,55 @@
+.Dd December 22, 2026
+.Dt MKFS.FAT 8
+.Os Pimix
+.Sh NAME
+.Nm mkfs.fat
+.Nd make an empty FAT file system
+.Sh SYNOPSIS
+.Nm
+.Op Fl F Cm 16 | Cm 32
+.Op Fl n Ar label
+.Op Fl s Ar sectors
+.Ar device
+.Sh DESCRIPTION
+.Nm
+makes an empty FAT file system on
+.Ar device ,
+such as
+.Pa /dev/sd0p1 ,
+or in a file of the size the file system is to have.
+Whatever was there is lost, and
+.Nm
+does not ask first.
+It refuses a device that is mounted.
+.Pp
+The file system is FAT32, unless the device is too small for the 65525
+clusters FAT32 must have, and then FAT16.
+FAT12 is not made, so the smallest is about 2 MB.
+Clusters are of the size Windows gives a file system of that size.
+On the card,
+.Nm
+records where the partition begins, for a PC that starts from it.
+When it is done,
+.Nm
+says what kind it made and how many clusters it has.
+.Pp
+The options are:
+.Bl -tag -width Ds
+.It Fl F Cm 16 | Cm 32
+Make FAT16 or FAT32, or fail if that cannot be done.
+.It Fl n Ar label
+Give the file system a label of 1 to 11 characters.
+Small letters are made capitals; it cannot begin with a space or have any
+of these: " * + , . / : ; < = > ? [ \e ] |
+.It Fl s Ar sectors
+Make each cluster 1, 2, 4, 8, 16, 32, 64 or 128 sectors of 512 bytes.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+Make a file system with a label on the card's first partition:
+.Dl # mkfs.fat -n PICOCALC /dev/sd0p1
+.Sh SEE ALSO
+.Xr fdisk 8 ,
+.Xr mkfs.ext2 8 ,
+.Xr mount 8

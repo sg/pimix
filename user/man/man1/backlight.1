@@ -1,0 +1,60 @@
+.Dd December 22, 2026
+.Dt BACKLIGHT 1
+.Os Pimix
+.Sh NAME
+.Nm backlight
+.Nd show or set the brightness of the screen or keyboard
+.Sh SYNOPSIS
+.Nm
+.Op Fl k
+.Op Ar level
+.Sh DESCRIPTION
+With no
+.Ar level ,
+.Nm
+prints how bright the PicoCalc's screen is, from 0 to 255.
+Given a
+.Ar level
+from 0 to 255, it sets the brightness to that.
+.Pp
+The options are:
+.Bl -tag -width Ds
+.It Fl k
+Show or set the keyboard's light instead of the screen's.
+.El
+.Pp
+The keyboard's controller rounds the level it is given, and reading
+it back gives the rounded level.
+Its firmware 1.6 keeps the screen's light between 16 and 240 in steps
+of 16, so that it never goes fully dark, and the keyboard's in steps of
+32 up to 224, with anything under 32 turning it off.
+jcs's firmware has ten steps for the screen, the lowest still lit, and
+four for the keyboard; Pimix takes a level to the nearest step and
+reads the step back as its level.
+.Pp
+Anyone may read the levels.
+Setting them is for root and the group
+.Sy hw .
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa /dev/backlight
+The screen's brightness, which can be read and written with
+.Xr cat 1
+and
+.Xr echo 1
+as well.
+.It Pa /dev/kbdlight
+The keyboard's brightness.
+.El
+.Sh EXIT STATUS
+.Nm
+exits 0 on success, 1 if the device could not be read or written, and
+2 if the level is not a number from 0 to 255.
+.Sh EXAMPLES
+Make the screen dimmer:
+.Dl $ backlight 80
+.Pp
+Turn the keyboard's light off:
+.Dl $ backlight -k 0
+.Sh SEE ALSO
+.Xr battery 1

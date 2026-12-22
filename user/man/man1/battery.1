@@ -1,0 +1,42 @@
+.Dd December 22, 2026
+.Dt BATTERY 1
+.Os Pimix
+.Sh NAME
+.Nm battery
+.Nd show the battery's charge and the supply voltage
+.Sh SYNOPSIS
+.Nm
+.Sh DESCRIPTION
+.Nm
+prints the charge of the PicoCalc's battery in percent, and whether it
+is charging or discharging, as the keyboard's controller reports them.
+On a second line it prints the voltage that reaches the processor's
+board, in volts:
+.Bd -literal -offset indent
+battery: 87%, discharging
+supply:  4.12 V
+.Ed
+.Pp
+If one of the two cannot be read,
+.Nm
+says so on standard error and still prints the other.
+.Pp
+At 10% the kernel logs a warning, and at 3% it shuts the system down
+as the power key does.
+Neither happens until the battery has been seen charging or above 10%,
+so that a PicoCalc run from USB with no cells in it stays on.
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa /dev/battery
+The charge in percent, then
+.Dq charging
+or
+.Dq discharging .
+.It Pa /dev/adc/vsys
+The supply voltage in millivolts.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh SEE ALSO
+.Xr backlight 1 ,
+.Xr dmesg 1

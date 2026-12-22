@@ -1,0 +1,90 @@
+.Dd December 22, 2026
+.Dt IFCONFIG 8
+.Os Pimix
+.Sh NAME
+.Nm ifconfig
+.Nd show or set the network's addresses
+.Sh SYNOPSIS
+.Nm
+.Nm
+.Cm wlan0
+.Ar address
+.Oo Ar mask
+.Oo Ar gateway
+.Op Ar dns
+.Oc Oc
+.Nm
+.Cm wlan0
+.Cm dhcp
+.Sh DESCRIPTION
+With no arguments,
+.Nm
+shows the addresses of the two network interfaces.
+.Cm lo
+is the loopback interface, always 127.0.0.1.
+.Cm wlan0
+is the WiFi radio, reached through
+.Pa /dev/wlan0 ;
+its line has the machine's address and mask, the gateway and the DNS
+server if there are any, and
+.Dq (dhcp)
+when they came from the network's DHCP server.
+Until there is an address it says
+.Dq no address ,
+or
+.Dq no address yet (dhcp)
+while the DHCP server is waited for.
+A second line has the radio's MAC address and the WiFi network it is
+joined to, if any.
+If the radio does not answer, only
+.Cm lo
+is shown.
+.Pp
+With an
+.Ar address ,
+.Nm
+stops asking the DHCP server and sets the addresses of
+.Cm wlan0
+by hand, in dotted decimal.
+The
+.Ar mask
+is 255.255.255.0 if not given.
+Without a
+.Ar gateway
+only the local network can be reached, and without a
+.Ar dns
+server no host names can be looked up.
+.Pp
+.Nm
+.Cm wlan0 dhcp
+goes back to asking the DHCP server for the addresses.
+.Pp
+Addresses set by hand are kept when
+.Xr wifi 8
+leaves one network and joins another, until the system is restarted.
+Anyone may look at the addresses; only root may set them.
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa /dev/wlan0
+The WiFi radio.
+.El
+.Sh EXIT STATUS
+.Nm
+exits 0 on success, 1 if the radio could not be reached or the
+addresses could not be set, and 2 if the arguments are wrong or one is
+not an address.
+.Sh EXAMPLES
+Use a fixed address on a home network whose router is also its DNS
+server:
+.Bd -literal
+# ifconfig wlan0 192.168.1.50 255.255.255.0 \e
+      192.168.1.1 192.168.1.1
+.Ed
+.Pp
+Have the addresses from DHCP again:
+.Dl # ifconfig wlan0 dhcp
+.Sh SEE ALSO
+.Xr host 1 ,
+.Xr netstat 1 ,
+.Xr ping 1 ,
+.Xr wifi 8

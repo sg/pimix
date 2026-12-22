@@ -1,0 +1,128 @@
+.Dd December 22, 2026
+.Dt FTP 1
+.Os Pimix
+.Sh NAME
+.Nm ftp
+.Nd fetch files from an FTP server and send files to it
+.Sh SYNOPSIS
+.Nm
+.Op Fl u Ar user
+.Ar host
+.Op Ar port
+.Sh DESCRIPTION
+.Nm
+connects to an FTP server on
+.Ar host ,
+at port 21 unless another
+.Ar port
+is given, and logs in.
+It then reads commands from its standard input, one to a line, so that a
+script can give them as well as a person.
+At a terminal it shows the server's greeting and the prompt
+.Ql ftp> ,
+and after a file has been fetched or sent, how many bytes it had.
+.Pp
+The user is the one given by
+.Ev USER
+unless
+.Fl u
+gives another.
+When the server asks for a password,
+.Nm
+asks for it without showing what is typed; from a script, the password is
+the first line.
+The user
+.Dq anonymous ,
+who is also the user when
+.Ev USER
+is not set, is logged in with the password
+.Dq pimix@
+without asking.
+.Pp
+Files are sent as the bytes they are, over connections made in passive
+mode to the address the server was reached at.
+.Pp
+The commands are:
+.Bl -tag -width Ds
+.It Ic ls Op Ar directory
+List what is in a directory on the server, as the server lists it.
+.Ic dir
+is the same.
+.It Ic cd Ar directory
+Change the directory on the server.
+.It Ic pwd
+Print the directory on the server.
+.It Ic lcd Ar directory
+Change the directory here.
+.It Ic get Ar file Op Ar local
+Fetch a file into the current directory, under the last part of its
+path, or into the file
+.Ar local .
+.It Ic put Ar file Op Ar remote
+Send a file to the server's directory, under the last part of its path,
+or to the file
+.Ar remote
+on the server.
+.It Ic cat Ar file
+Write a file on the server to standard output.
+.It Ic rm Ar file
+Remove a file on the server.
+.Ic delete
+is the same.
+.It Ic mkdir Ar directory
+Make a directory on the server.
+.It Ic rmdir Ar directory
+Remove an empty directory on the server.
+.It Ic mv Ar from to
+Rename a file on the server.
+.It Ic binary
+Ask the server again to send files as bytes.
+.Ic bin
+is the same.
+.It Ic help
+List the commands.
+.Ic ?\&
+is the same.
+.It Ic quit
+End the connection, as
+.Ic bye ,
+.Ic exit
+and the end of the input also do.
+.El
+.Pp
+The words of a command are separated by spaces, so a file whose name has
+a space in it cannot be given.
+.Sh ENVIRONMENT
+.Bl -tag -width Ds
+.It Ev USER
+The user to log in as, if
+.Fl u
+is not given.
+.El
+.Sh EXIT STATUS
+.Nm
+exits 0 if every command succeeded, 1 if one failed or the connection
+or login failed, and 2 if the arguments are wrong.
+.Sh EXAMPLES
+Fetch a file from another Pimix machine running
+.Xr ftpd 8 :
+.Bd -literal -offset indent
+$ ftp 192.168.1.51
+220 Pimix ftpd
+Password:
+ftp> get notes.txt
+2048 bytes
+ftp> quit
+.Ed
+.Pp
+Fetch a file with commands from a script, from a server that lets
+anyone in as
+.Dq anonymous :
+.Bd -literal -offset indent
+$ echo 'get pub/notes.txt' > cmds
+$ ftp -u anonymous example.org < cmds
+.Ed
+.Sh SEE ALSO
+.Xr nc 1 ,
+.Xr wget 1 ,
+.Xr ftpd 8

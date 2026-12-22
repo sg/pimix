@@ -1,0 +1,80 @@
+.Dd December 22, 2026
+.Dt SX 1
+.Os Pimix
+.Sh NAME
+.Nm sx
+.Nd send a file over the serial port with XMODEM
+.Sh SYNOPSIS
+.Nm
+.Op Fl k
+.Ar file
+.Sh DESCRIPTION
+.Nm
+sends
+.Ar file ,
+which must be a regular file, to a terminal program with the XMODEM
+protocol, over the terminal that
+.Nm
+is run from.
+It is run from the shell on the serial port, and the terminal program
+on the PC receives the file.
+.Pp
+.Nm
+says on standard error when it is ready, with the file's size, and the
+receiving should be started then.
+The receiver chooses whether the blocks are checked with a CRC or with
+a sum of their bytes.
+At the end
+.Nm
+prints how many bytes it sent.
+.Pp
+XMODEM does not say how long a file is: its last block is filled up
+with the character 0x1a, which the receiver may or may not take off.
+.Pp
+The options are:
+.Bl -tag -width Ds
+.It Fl k
+Send blocks of 1024 bytes in place of 128 while the file has that
+much left, which is quicker.
+Not every receiver takes them.
+.El
+.Pp
+While
+.Nm
+runs, what is typed goes to it and not to the shell, so Ctrl-C does
+not end it;
+.Xr kill 1
+from another terminal does.
+It gives up if the receiver has not asked for the file within about a
+minute, or has not taken a block after it was sent ten times.
+When it gives up, it tells the receiver to stop.
+.Sh EXIT STATUS
+.Nm
+exits 0 if the file was sent, 1 if not, and 2 if the arguments are not
+understood.
+Sent
+.Dv SIGTERM
+or
+.Dv SIGHUP ,
+it puts the terminal back as it was and exits 128 plus the signal's
+number.
+.Sh EXAMPLES
+On a PC with lrzsz installed, picocom can receive with it:
+.Bd -literal -offset indent -compact
+$ picocom -b 115200 --flow n \e
+    --send-cmd "sx -vv" \e
+    --receive-cmd "rx -vv" /dev/ttyUSB0
+.Ed
+.Pp
+To fetch a file from Pimix, type this at the Pimix shell, then
+Ctrl-A Ctrl-R in picocom and a name for it on the PC:
+.Dl $ sx hello.c
+.Sh SEE ALSO
+.Xr ftp 1 ,
+.Xr rx 1 ,
+.Xr stty 1
+.Sh CAVEATS
+The terminal program on the PC must have XON/XOFF flow control off, as
+picocom's
+.Ql --flow n
+does, or bytes are lost and the transfer fails.

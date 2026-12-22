@@ -1,0 +1,105 @@
+.Dd December 22, 2026
+.Dt STTY 1
+.Os Pimix
+.Sh NAME
+.Nm stty
+.Nd show or change a terminal's settings
+.Sh SYNOPSIS
+.Nm
+.Op Fl a
+.Nm
+.Cm size
+.Nm
+.Ar setting ...
+.Sh DESCRIPTION
+.Nm
+shows or changes the settings of the terminal on its standard input.
+For another terminal than the one
+.Nm
+was typed at, give that terminal as the input, as in
+.Dl $ stty 9600 < /dev/ttyS1
+.Pp
+With no arguments, or with
+.Fl a ,
+.Nm
+shows the speed, the size, the control characters and the flags.
+With
+.Cm size
+it prints the rows and the columns.
+.Pp
+Otherwise each
+.Ar setting
+is one of these:
+.Bl -tag -width Ds
+.It Ar number
+The speed of a serial port in bits a second, which is kept until the
+system restarts.
+Typed at the serial console, it changes the speed of the USB-C port
+itself, so the terminal program on the PC must change with it.
+.It Oo Cm \- Oc Ns Ar flag
+Turn a flag on, or off with
+.Sq \-
+in front.
+The flags are
+.Cm icrnl , igncr , inlcr , istrip
+and
+.Cm ixon
+for input,
+.Cm opost
+and
+.Cm onlcr
+for output, and
+.Cm isig , icanon , iexten , echo , echoe , echok , echonl , noflsh
+and
+.Cm tostop .
+.It Ar char value
+Set a control character:
+.Cm intr , quit , erase , kill , eof , eol , start , stop
+or
+.Cm susp .
+The
+.Ar value
+is a character, a caret and a letter for a control key, as in
+.Ql ^C ,
+.Ql undef
+or
+.Ql ^-
+for none, or the character's number.
+Delete is
+.Ql ^? .
+.It Cm min Ar n , Cm time Ar n
+How many characters a read waits for when
+.Cm icanon
+is off, and how many tenths of a second it waits.
+.It Cm rows Ar n , Cm cols Ar n
+The size the terminal tells programs it is;
+.Cm columns
+is the same as
+.Cm cols .
+.It Cm sane , Cm cooked , Cm \-raw
+The settings a terminal starts with: lines are edited before a
+program reads them, typed characters are echoed, and Ctrl-C, Ctrl-\e
+and Ctrl-Z send signals.
+.It Cm raw
+Characters go to the program as they are typed, with nothing done to
+them, and nothing is done to output either, so a newline does not
+return the cursor to the start of the line.
+.El
+.Pp
+If a setting is not understood, none of them is made.
+.Sh EXIT STATUS
+.Nm
+exits 0 on success, 1 if its standard input is not a terminal or the
+settings cannot be made, and 2 if a setting is not understood.
+.Sh EXAMPLES
+Change the speed of the second serial port:
+.Dl $ stty 9600 < /dev/ttyS1
+.Pp
+Turn echo off while a password is read, then on again:
+.Dl $ stty -echo; read pw; stty echo
+.Pp
+Use Ctrl-H to erase:
+.Dl $ stty erase ^H
+.Sh SEE ALSO
+.Xr setfont 1 ,
+.Xr tty 1

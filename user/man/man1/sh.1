@@ -1,0 +1,597 @@
+.Dd December 22, 2026
+.Dt SH 1
+.Os Pimix
+.Sh NAME
+.Nm sh
+.Nd the shell, which reads commands and runs them
+.Sh SYNOPSIS
+.Nm
+.Op Fl efilux
+.Op Ar script Op Ar arg ...
+.Nm
+.Op Fl efilux
+.Fl c Ar commands
+.Op Ar name Op Ar arg ...
+.Nm
+.Op Fl efilux
+.Fl s
+.Op Ar arg ...
+.Sh DESCRIPTION
+.Nm
+is Pimix's own shell.
+It is a POSIX shell in most of what scripts use; the differences are under
+.Sx STANDARDS .
+Pimix cannot copy a process, so a subshell, a command substitution and a
+compound command in the background are each run by a new
+.Nm
+that is first given the variables, functions and aliases of this one.
+.Pp
+The options are:
+.Bl -tag -width Ds
+.It Fl c
+Read the commands from the argument
+.Ar commands ;
+the argument after it becomes
+.Ql $0 .
+.It Fl s
+Read the commands from the standard input.
+.It Fl i
+Be interactive, even if the standard input is not a terminal.
+.It Fl l
+Be a login shell, which reads
+.Pa /etc/profile
+and then
+.Pa ~/.profile
+before anything else.
+So is a shell whose $0 begins with a dash.
+No other shell reads a startup file; there is no
+.Ev ENV .
+.It Fl e , f , u , x
+Turn on these options of
+.Ic set ,
+once the startup files have been read; with + in place of -, turn them off.
+.El
+.Pp
+Without
+.Fl c
+or
+.Fl s ,
+the first argument is a script to run; with no arguments at all, commands
+are read from the standard input.
+The arguments left over are the positional parameters.
+A file of commands run as a program is run by
+.Nm
+if it does not begin with
+.Ql #! .
+.Pp
+The shell is interactive when it is given
+.Fl i ,
+or when it reads commands from its standard input and both that and its
+standard error are terminals.
+It then writes the prompt
+.Ev PS1 ,
+or
+.Ev PS2
+for a line that continues a command; lets the line be edited; keeps a
+history; has job control; and takes no notice of SIGTERM and SIGQUIT.
+After a syntax error, or an expansion or assignment that fails, it goes back
+to the prompt, where a script would end with status 2.
+.Ss Commands
+A simple command is a list of words, with any assignments
+.Pq Ar name Ns = Ns Ar value
+before them and redirections among them.
+The first word is a function, a built-in command, or a program looked for in
+.Ev PATH .
+Assignments before it are for that command only, except before a special
+built-in command; alone, they set the shell's variables.
+Commands are put together in these ways:
+.Bd -literal
+a | b          a's output is b's input
+! a | b        with the status reversed
+a ; b          a, then b; the end of a line too
+a &            a in the background
+a && b         b if a succeeds
+a || b         b if a fails
+( list )       list in a new shell
+{ list; }      list in this shell
+if list; then list; [elif list; then list;] ...
+    [else list;] fi
+while list; do list; done
+until list; do list; done
+for name [in word ...]; do list; done
+case word in [(]pattern[|pattern]...) list;;
+    ... esac
+name() compound-command
+.Ed
+.Pp
+A
+.Ic for
+without
+.Ic in
+goes through the positional parameters.
+The body of a function must be a compound command, such as
+.Ql { ...; } .
+.Pp
+A backslash keeps the character after it from being special, and one at the
+end of a line joins it to the next.
+Between single quotes nothing is special; between double quotes only
+.Ql $ ,
+.Ql `
+and
+.Ql \e
+are, and what is expanded is not split into fields or matched against files.
+.Ss Redirections
+.Bd -literal
+< file         input from file
+> file, >| file
+               output to file, emptied first
+>> file        output added to the end of file
+<> file        file open to read and write
+<&n, >&n       a copy of descriptor n
+<&-, >&-       the descriptor closed
+<< word        a here-document
+<<- word       the same, less leading tabs
+.Ed
+.Pp
+A number right before the operator says which descriptor is redirected, as in
+.Ql 2>&1 .
+The lines of a here-document follow the command, up to one that is the word
+alone; parameters, commands and arithmetic in them are expanded unless any
+part of the word is quoted.
+.Ic exec
+with redirections and no command keeps them for the rest of the shell.
+.Ss Expansions
+Words are expanded in this order:
+.Bd -literal
+~, ~/...         HOME, at the start of a word
+                 or of an assigned value
+$name, ${name}   a parameter; see below
+$(list), `list`  what list writes, less the
+                 newlines at its end
+$((expression))  the value of the expression
+.Ed
+.Pp
+What these give outside double quotes is then split into fields at the
+characters of
+.Ev IFS .
+Last, a word with
+.Ql \&? ,
+.Ql *
+or
+.Ql \&[
+in it that is not quoted becomes the files it matches, in order, or stays as
+it is if there are none; a file that begins with a dot is matched only by a
+pattern that does.
+.Pp
+The forms of
+.Ql ${...}
+are these; with a colon after the name, as in
+.Ql ${name:-word} ,
+a variable set to nothing counts as not set.
+.Bd -literal
+${#name}         the length of the value
+${name-word}     the value, or word if not set
+${name=word}     the same, and name set to word
+${name?word}     the value, or else word as a
+                 message and the end of a script
+${name+word}     word if set, else nothing
+${name%pattern}  the value less the shortest end
+                 that matches; %% the longest
+${name#pattern}  the same at the start; ## too
+.Ed
+.Pp
+Arithmetic is done in 64-bit integers with the operators of C other than
+the comma, including the assignments and ++ and --.
+Numbers are decimal, octal after a 0, or hexadecimal after 0x.
+A variable may be written without its $, and may itself hold an expression.
+.Ss Parameters
+.Bd -literal
+$1, $2 ...       the positional parameters,
+                 with ${10} for the tenth
+$@, $*           all of them; "$@" each as a
+                 word, "$*" as one word with the
+                 first character of IFS between
+$#               how many there are
+$0               the shell or the script
+$?               the status of the last command
+$$               the shell's process id, even
+                 in a subshell
+$!               the process id of the last
+                 command put in the background
+$-               the options that are on, and i
+                 if interactive
+.Ed
+.Ss Aliases
+.Dq alias ll='ls -l'
+makes
+.Ic ll
+stand for
+.Ql ls -l
+wherever a command begins, in scripts as well as at the prompt, from the
+next line on.
+The text is not used again for its own word, so
+.Dq alias ls='ls -F'
+works, but another alias at the start of the text is used.
+If the text ends with a blank, the word after it is looked up as an alias
+too, as with
+.Dq alias sudo='sudo\ ' .
+Quoting any part of the word, as in
+.Ql \els ,
+runs the command without the alias.
+A reserved word is never replaced.
+.Ss Built-in commands
+The special ones,
+.Ic \&: \&. break continue eval exec exit export readonly return set shift trap
+and
+.Ic unset ,
+are found before functions, and assignments written before them stay.
+.Bl -tag -width Ds
+.It Ic \&: Op Ar arg ...
+Does nothing, with status 0.
+.It Ic \&. Ar file Op Ar arg ...
+Runs the commands in a file in this shell, with any arguments as the
+positional parameters.
+A file given without a
+.Ql /
+is looked for in
+.Ev PATH ,
+then in the current directory.
+.It Ic alias Op Ar name Ns Oo = Ns Ar text Oc ...
+Defines each alias given a text, and lists each given without; with no
+arguments, lists them all.
+.It Ic bg Oo Ar job Oc , Ic fg Oo Ar job Oc
+Continues a job in the background, or in the foreground.
+.It Ic break Oo Ar n Oc , Ic continue Oo Ar n Oc
+Leaves the innermost
+.Ar n
+loops, or goes on with the next pass of the
+.Ar n Ns th
+loop out; 1 if not given.
+.It Ic cd Op Ar dir | Fl
+Changes the current directory to the one given, or to
+.Ev HOME .
+.Ql cd -
+goes back to
+.Ev OLDPWD
+and writes where that is.
+.It Ic command Ar name Op Ar arg ...
+Runs a built-in command or program, passing over any function.
+.It Ic command Fl v | V Ar name ...
+Says what each would run, briefly or in words.
+.It Ic echo Oo Fl n Oc Op Ar arg ...
+Writes the arguments with spaces between and a newline after, which
+.Fl n
+leaves out.
+Backslashes are written as they are.
+.It Ic eval Op Ar arg ...
+Runs the arguments, joined with spaces, as commands.
+.It Ic exec Op Ar command Op Ar arg ...
+Runs a program in place of the shell.
+.It Ic exit Op Ar n
+Ends the shell with the status given, or that of the last command.
+.It Ic export Oo Fl p Oc Op Ar name Ns Oo = Ns Ar value Oc ...
+Puts each variable in the environment of the programs the shell starts; with
+none given, lists those it does.
+.It Ic history Op Fl c | Ar n
+Lists the history, or its last
+.Ar n
+lines;
+.Fl c
+forgets all of it and removes the file.
+.It Ic jobs Op Fl l | p
+Lists the jobs, with + by the current one and - by the one before;
+.Fl l
+adds their process ids, and
+.Fl p
+lists only those.
+.It Ic kill Oo Fl s Ar signal | Fl Ns Ar signal Oc Ar pid | job ...
+Sends SIGTERM, or the signal given by name or number, to each.
+.Ql kill -l
+lists the signals, and
+.Ql kill -l 143
+says which one gives that status.
+.It Ic local Ar name Ns Oo = Ns Ar value Oc ...
+In a function, makes each variable the function's own until it returns;
+without a value, it starts out not set.
+.It Ic pwd
+Writes the current directory.
+.It Ic read Oo Fl r Oc Op Ar name ...
+Reads a line and splits it at the characters of
+.Ev IFS
+into the variables, the last taking what is left, or into
+.Ev REPLY ;
+.Fl r
+keeps backslashes as they are.
+The status is 1 at the end of the input.
+.It Ic readonly Oo Fl p Oc Op Ar name Ns Oo = Ns Ar value Oc ...
+Makes each variable one that cannot be changed or unset; with none given,
+lists those that are.
+.It Ic return Op Ar n
+Leaves a function, or a file read with
+.Ic \&. ,
+with the status given or that of the last command.
+.It Ic set Oo Fl efux Oc Oo Fl o Ar option Oc Oo Fl \- Oc Op Ar arg ...
+Turns options on, or off when written with +.
+The arguments after them, or all after
+.Fl \- ,
+become the positional parameters; with no arguments at all, the variables
+are listed.
+.Fl e Pq Cm errexit :
+a command that fails ends the shell, unless it is a condition, as of
+.Ic if
+or
+.Ic && .
+.Fl f Pq Cm noglob :
+no files are matched.
+.Fl u Pq Cm nounset :
+a parameter that is not set is an error.
+.Fl x Pq Cm xtrace :
+each command is written to the standard error, after a +, as it is run.
+.Fl o Cm emacs :
+line editing.
+.Fl o
+alone lists the options, and
+.Cm +o
+lists them as commands.
+.It Ic shift Op Ar n
+Removes the first
+.Ar n
+positional parameters, 1 if not given.
+.It Ic test Ar expression , Ic \&[ Ar expression Ic \&]
+Gives status 0 if the expression is true, 1 if not, and 2 if it cannot be
+understood.
+Files:
+.Fl b c d e f g h k L p r S s u w x ,
+and
+.Fl t Ar fd
+for a terminal.
+Strings:
+.Fl n z , Ic = == \&!= < > .
+Numbers:
+.Fl eq ne lt le gt ge .
+Two files:
+.Fl nt ot ef .
+These are put together with
+.Ic \&! , Fl a , o
+and parentheses.
+.It Ic trap Op Ar action signal ...
+Runs the action when the shell gets the signal, once the command it came in
+is over; EXIT or 0 is the end of the shell.
+An empty action ignores the signal, and - puts back what it did before.
+Alone,
+.Ic trap
+lists the traps, and
+.Ql trap -l
+the signals.
+A signal ignored when a script starts stays ignored.
+.It Ic true , Ic false
+Do nothing, with status 0 or 1.
+.It Ic type Ar name ...
+Says whether each is an alias, a function, a built-in command or a program,
+and where the program is.
+.It Ic umask Op Ar mode
+Writes the mask for the modes of new files, or sets it, in octal.
+.It Ic unalias Ar name ... | Fl a
+Removes each alias, or all of them.
+.It Ic unset Oo Fl f | v Oc Ar name ...
+Removes each variable, or with
+.Fl f
+each function; with neither, a function if there is no such variable.
+.It Ic wait Op Ar pid | job ...
+Waits for each, or for all the jobs, and gives the status of the last; 127
+for one the shell does not know.
+.El
+.Ss Line editing
+When the shell is interactive,
+.Ev TERM
+is not
+.Dq dumb
+and
+.Ql set -o emacs
+is on, as it is from the start, the line being typed can be changed before
+Enter is pressed:
+.Bd -literal
+Left, Right     a character (Ctrl-B, Ctrl-F)
+Shift-Left,     a word (Ctrl- or Alt- with the
+  Shift-Right     arrow; Alt-B, Alt-F)
+Home, End       to the start or end (Ctrl-A,
+                Ctrl-E)
+Backspace       deletes the character before
+Del, Ctrl-D     deletes the one at the cursor;
+                Ctrl-D on an empty line ends sh
+Ctrl-W          cuts back to a blank
+Alt-Backspace   cuts back a word
+Alt-D           cuts the word after
+Ctrl-U, Ctrl-K  cut all before, or all after
+Ctrl-Y          puts back what was cut last
+Up, Down        older and newer lines (Ctrl-P,
+                Ctrl-N)
+Ctrl-R          searches the history
+Tab             completes the word
+Ctrl-L          clears the screen
+Ctrl-C          gives up the line
+.Ed
+.Pp
+Ctrl-R searches the history, newest line first, as the text to find is
+typed, and Ctrl-R again finds an older line.
+Enter runs the line found, Ctrl-G or Esc gives up, and any other key takes
+the line and then does what it usually does.
+.Pp
+Tab completes a word as far as what it could be agrees, and a second Tab
+lists what it could be: for the first word of a command, the built-in
+commands, functions, aliases, reserved words and programs in
+.Ev PATH ;
+after a $, the variables; after a ~, the users; otherwise the files.
+.Pp
+Each line is added to the history file as Enter is pressed, so that a shell
+ended by the power going off loses none of it.
+A line that begins with a space, or is the same as the one before, is not
+kept.
+.Pp
+On a serial port the shell asks the terminal program its width at each
+prompt and at Ctrl-L.
+One that does not answer within a quarter of a second three times in a row
+is not asked again, and the width is then what
+.Ql stty cols
+set, or 80.
+.Ss Job control
+An interactive shell on a terminal runs each command line as a job, which
+these keys reach as a whole:
+.Bl -tag -width "Ctrl-Z" -compact
+.It Ctrl-C
+Ends the job in the foreground, and any loop or list it is part of.
+.It Ctrl-\e
+Sends SIGQUIT, which ends a program that takes no notice of Ctrl-C.
+.It Ctrl-Z
+Stops the job and brings back the prompt.
+.El
+.Pp
+For a command put in the background with &, the shell writes the job's
+number and process id, as
+.Ql [1] 23 .
+It says when a job stops or ends, before the next prompt.
+.Ic fg ,
+.Ic bg ,
+.Ic kill
+and
+.Ic wait
+take a job as:
+.Bd -literal
+%1               job 1
+%%, %+           the current job: the one last
+                 stopped, or else last put in
+                 the background
+%-               the one before
+%text            the one whose command begins
+                 with text
+%?text           the one whose command has text
+.Ed
+.Pp
+A job in the background that reads from the terminal is stopped until
+.Ic fg
+brings it to the foreground; one that only writes carries on.
+Jobs still stopped when the shell ends are sent SIGHUP and continued.
+Without job control, as in a script, a command in the background reads from
+.Pa /dev/null
+and takes no notice of Ctrl-C and Ctrl-\e.
+.Sh ENVIRONMENT
+.Bl -tag -width HISTFILE
+.It Ev HOME
+Where
+.Ic cd
+goes with no argument, and what ~ stands for.
+.It Ev PATH
+The directories to look for programs in, separated by colons, an empty one
+being the current directory;
+.Pa /bin:/usr/bin
+if not set.
+.It Ev PS1
+The prompt, expanded each time, so that
+.Dq PS1='$PWD\ #\ '
+follows
+.Ic cd ;
+.Ql $\ \&
+or, for root,
+.Ql #\ \&
+if not set.
+Escape sequences in it, such as those for colours, take no room.
+.It Ev PS2
+The prompt for a line that continues a command;
+.Ql >\ \&
+if not set.
+.It Ev IFS
+The characters that split fields and the lines that
+.Ic read
+reads; space, tab and newline if not set.
+.It Ev HISTSIZE
+How many lines of history are kept; 100 if not set.
+.It Ev HISTFILE
+The history file;
+.Pa ~/.sh_history
+if not set, and none if set to nothing.
+.It Ev TERM
+If
+.Dq dumb ,
+no line editing.
+.It Ev PWD , Ev OLDPWD
+The current directory and the one before, which
+.Ic cd
+sets.
+.It Ev TMPDIR
+Where here-documents are kept while they are read;
+.Pa /tmp
+if not set.
+.El
+.Sh FILES
+.Bl -tag -width "~/.sh_history"
+.It Pa /etc/profile
+Read first by a login shell.
+.It Pa ~/.profile
+Read next by a login shell; the place for aliases and
+.Ev PS1 .
+.It Pa ~/.sh_history
+The history.
+.El
+.Sh EXIT STATUS
+.Nm
+exits with the status of the last command it ran, or the one given to
+.Ic exit .
+A script with a syntax error, or an expansion or assignment that fails, ends
+with 2; one that cannot be opened gives 127.
+A command that is not found has status 127, one that may not be run 126, and
+one ended or stopped by a signal 128 plus the signal's number.
+.Sh EXAMPLES
+Stop a long command, let it go on in the background, and end it:
+.Bd -literal -offset indent
+$ make
+^Z
+[1]+  Stopped                make
+$ bg
+[1] make &
+$ kill %1
+.Ed
+.Sh STANDARDS
+.Nm
+follows POSIX in most of what scripts use.
+Where it differs:
+.Bl -bullet
+.It
+Without job control, as in a script, the last command of a pipeline runs in
+the shell itself if it is not a program, so
+.Ql echo a b | read x y
+sets x and y.
+At the prompt every command of a pipeline is a process of its own, so that
+Ctrl-Z can stop the whole of it.
+.It
+.Ic echo
+takes only
+.Fl n
+and writes backslashes as they are;
+.Xr printf 1
+is for \en and the like.
+.It
+.Ic local ,
+$((i++)) and prompts that are expanded are there although POSIX does not ask
+for them.
+.It
+Aliases are used in scripts as well as at the prompt, as POSIX says.
+.It
+Not there:
+.Ic getopts , fc , hash , times , ulimit ,
+~user, the
+.Ic set
+options not listed above, and the ! that repeats a line from the history.
+.El
+.Sh CAVEATS
+A pipeline may have up to 24 commands, a line 16 here-documents, and the
+shell 32 jobs; functions may call each other up to 100 deep.
+.Sh SEE ALSO
+.Xr echo 1 ,
+.Xr env 1 ,
+.Xr kill 1 ,
+.Xr login 1 ,
+.Xr printf 1 ,
+.Xr stty 1 ,
+.Xr su 1 ,
+.Xr test 1 ,
+.Xr init 8

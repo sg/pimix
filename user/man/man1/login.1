@@ -1,0 +1,96 @@
+.Dd December 22, 2026
+.Dt LOGIN 1
+.Os Pimix
+.Sh NAME
+.Nm login
+.Nd start a session on a terminal
+.Sh SYNOPSIS
+.Nm
+.Op Fl r
+.Op Ar user
+.Sh DESCRIPTION
+.Nm
+asks who is at the terminal and for their password, and starts their shell
+on it.
+It is run by
+.Xr init 8
+on each terminal whose line in
+.Pa /etc/ttys
+has the word
+.Sy login ,
+and by
+.Xr telnetd 8 .
+Only root can run it.
+.Pp
+The name is asked for after the host's name, as
+.Ql pimix login: ,
+unless a
+.Ar user
+is given.
+The password is asked for without being shown.
+An account without a password is let in without the question, unless
+.Fl r
+is given.
+The password is asked for even when there is no such account, so that the
+answer does not tell which accounts exist.
+After a wrong name or password,
+.Nm
+waits two seconds, says
+.Ql Login incorrect ,
+and asks for a name again; after three tries it gives up.
+.Pp
+Once someone is let in, the terminal becomes theirs, with mode 0600, for as
+long as the session lasts.
+.Nm
+then puts the process in the user's groups, changes to the user's home
+directory, or to
+.Pa /
+if it cannot, and starts the user's shell as a shell someone has logged in
+to, which reads
+.Pa /etc/profile
+and
+.Pa ~/.profile .
+The environment it gets has only
+.Ev HOME ,
+.Ev USER ,
+.Ev LOGNAME ,
+.Ev SHELL ,
+.Ev PATH ,
+which is
+.Pa /bin:/usr/bin ,
+and
+.Ev TERM
+if it was set.
+.Pp
+The options are:
+.Bl -tag -width Ds
+.It Fl r
+The terminal is reached over the network, where an account without a
+password is refused.
+.El
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa /etc/passwd , /etc/group
+The accounts, and the groups each user is in.
+.It Pa /etc/shadow
+What is kept of each password.
+.It Pa /etc/ttys
+The terminals, and which of them ask for a name.
+.El
+.Sh EXIT STATUS
+Once someone is let in,
+.Nm
+becomes their shell.
+Otherwise it exits 1, or 2 if the command line is wrong.
+.Sh EXAMPLES
+Have the first of the screen's terminals ask for a name and password, with
+this line in
+.Pa /etc/ttys :
+.Dl tty0   linux   login
+.Sh SEE ALSO
+.Xr passwd 1 ,
+.Xr sh 1 ,
+.Xr su 1 ,
+.Xr adduser 8 ,
+.Xr init 8 ,
+.Xr telnetd 8

@@ -1,0 +1,83 @@
+.Dd December 22, 2026
+.Dt SU 1
+.Os Pimix
+.Sh NAME
+.Nm su
+.Nd start a shell as another user
+.Sh SYNOPSIS
+.Nm
+.Op Fl
+.Op Ar user
+.Sh DESCRIPTION
+.Nm
+starts a shell as
+.Ar user ,
+or as root if no user is given, after asking for that user's password.
+Root is not asked.
+The shell is the one
+.Pa /etc/passwd
+gives the user, or
+.Pa /bin/sh .
+.Pp
+An account without a password cannot be entered through
+.Nm
+by anyone but root, since it would let every user in; such an account is
+open only at a login prompt on one of the machine's own terminals.
+After a wrong password,
+.Nm
+waits two seconds before it says so.
+.Pp
+Without
+.Fl ,
+the shell starts in the current directory and keeps the environment, with
+.Ev HOME ,
+.Ev USER ,
+.Ev LOGNAME
+and
+.Ev SHELL
+set for the new user.
+.Pp
+The options are:
+.Bl -tag -width Ds
+.It Fl , Fl l
+Start the shell as it starts when
+.Ar user
+logs in: in the user's home directory, with only
+.Ev HOME ,
+.Ev USER ,
+.Ev LOGNAME ,
+.Ev SHELL ,
+.Ev PATH
+and
+.Ev TERM
+in the environment, and reading
+.Pa /etc/profile
+and
+.Pa ~/.profile .
+.El
+.Pp
+The program's file has the set-user-id bit, which is what lets it change
+user.
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa /etc/passwd , /etc/group
+The accounts, and the groups each user is in.
+.It Pa /etc/shadow
+What is kept of each password.
+.El
+.Sh EXIT STATUS
+Once the shell has started,
+.Nm
+exits as the shell does.
+Otherwise it exits 1, or 2 if the command line is wrong.
+.Sh EXAMPLES
+Become root for a while:
+.Dl $ su
+.Pp
+Start a shell as alice would have it on logging in:
+.Dl $ su - alice
+.Sh SEE ALSO
+.Xr id 1 ,
+.Xr login 1 ,
+.Xr passwd 1 ,
+.Xr sh 1

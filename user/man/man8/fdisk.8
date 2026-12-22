@@ -1,0 +1,122 @@
+.Dd December 22, 2026
+.Dt FDISK 8
+.Os Pimix
+.Sh NAME
+.Nm fdisk
+.Nd show and change a card's partition table
+.Sh SYNOPSIS
+.Nm
+.Fl l
+.Op Ar device
+.Nm
+.Ar device
+.Sh DESCRIPTION
+.Nm
+shows and changes the partition table in the first sector of
+.Ar device ,
+which is
+.Pa /dev/sd0
+for the SD card.
+Only the four partitions of an MBR table are known, which the kernel has as
+.Pa /dev/sd0p1
+to
+.Pa /dev/sd0p4 :
+not those inside an extended partition, and not a GUID partition table.
+.Pp
+Without
+.Fl l ,
+.Nm
+reads commands, a letter on a line, and nothing is written before
+.Ic w .
+A device with no partition table, or with a FAT file system and no table,
+is given a new, empty one; writing it puts an end to the file system.
+While a partition of the device is mounted, the device cannot be changed:
+unmount them first.
+.Pp
+The options are:
+.Bl -tag -width Ds
+.It Fl l
+List the partitions, of
+.Pa /dev/sd0
+if no device is given, and change nothing.
+.El
+.Sh COMMANDS
+.Bl -tag -width Ds
+.It Ic p
+Show the partition table.
+.It Ic n
+Add a partition.
+It begins at the first free sector that is a multiple of 1 MB, or at the
+sector given, and ends at the next partition or the end of the device, or
+at the sector given.
+.Cm + Ns Ar sectors ,
+or
+.Cm + Ns Ar size
+with K, M or G after it, gives its length instead.
+A new partition is of type 83, Linux.
+.It Ic d
+Delete a partition.
+.It Ic t
+Change a partition's type, given in hexadecimal:
+.Cm c
+for FAT32 or
+.Cm 83
+for Linux;
+.Cm L
+lists the types
+.Nm
+knows.
+.It Ic o
+Start a new, empty table.
+.It Ic w
+Write the table to the device, have the system read it, and leave.
+.It Ic q
+Leave without writing anything.
+.It Ic m
+List the commands.
+.El
+.Sh EXIT STATUS
+.Nm
+exits 0 after
+.Fl l ,
+.Ic w
+or
+.Ic q ,
+and 1 if there is an error, if the system could not read the new table,
+or if the commands run out before
+.Ic w
+or
+.Ic q .
+It exits 2 if the command line is wrong.
+.Sh EXAMPLES
+Divide a card whose files are not wanted into a FAT32 partition of 1 GB,
+for the boot loader and for carrying files, and a Linux partition of the
+rest:
+.Bd -literal -offset indent
+# cd /
+# umount -a
+# fdisk /dev/sd0
+.Ed
+.Pp
+and type
+.Ic o ;
+.Ic n ,
+Enter twice and
+.Cm +1G ;
+.Ic t
+and
+.Cm c ;
+.Ic n
+and Enter three times;
+.Ic w .
+Then make the file systems and mount them:
+.Bd -literal -offset indent
+# mkfs.fat /dev/sd0p1
+# mkfs.ext2 /dev/sd0p2
+# mount -a
+.Ed
+.Sh SEE ALSO
+.Xr mkfs.ext2 8 ,
+.Xr mkfs.fat 8 ,
+.Xr mount 8 ,
+.Xr umount 8

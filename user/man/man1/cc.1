@@ -1,0 +1,196 @@
+.Dd December 22, 2026
+.Dt CC 1
+.Os Pimix
+.Sh NAME
+.Nm cc
+.Nd compile C programs
+.Sh SYNOPSIS
+.Nm
+.Op Fl c | Fl E
+.Op Fl gvw
+.Op Fl o Ar file
+.Op Fl I Ar dir
+.Op Fl D Ar name Ns Op = Ns Ar value
+.Op Fl U Ar name
+.Op Fl O Ns Op Ar n
+.Op Fl L Ar dir
+.Op Fl l Ar name
+.Op Fl Wl , Ns Ar option Ns Op , Ns Ar option ...
+.Ar file ...
+.Sh DESCRIPTION
+.Nm
+compiles C programs on the PicoCalc and links them with
+.Xr ld 1 .
+Each
+.Ar file
+ending in
+.Pa .c ,
+.Pa .s
+or
+.Pa .S
+is compiled, as C or as assembly, by the compiler in
+.Pa /usr/lib/tcc .
+Files ending in
+.Pa .o
+or
+.Pa .a ,
+and any others, go to
+.Xr ld 1
+as they are.
+The objects are linked with
+.Pa /usr/lib/crt0.o
+and the libraries
+.Pa libpimix.a ,
+.Pa libc.a ,
+.Pa libtcc1.a
+and
+.Pa libgcc.a
+in
+.Pa /usr/lib .
+.Pp
+The compiler is a fork of TinyCC for the Cortex-M33, run in its mode for
+ordinary C.
+Its objects can be linked with those that GCC makes for Pimix on the build
+machine.
+Headers are looked for in the directories given with
+.Fl I ,
+then in
+.Pa /usr/lib/tcc/include ,
+.Pa /usr/lib/pimix/include
+and
+.Pa /usr/include .
+The macro
+.Dv __pimix__
+is defined.
+.Pp
+The options are:
+.Bl -tag -width Ds
+.It Fl c
+Compile only.
+The object for each source is written in the current directory, with
+.Pa .o
+in place of the source's suffix.
+.It Fl D Ar name Ns Op = Ns Ar value
+Define a macro.
+.It Fl E
+Preprocess only, to standard output.
+.It Fl g
+Put debugging information in the objects.
+.Xr ld 1
+leaves it out of the program.
+.It Fl I Ar dir
+Look for headers in
+.Ar dir .
+.It Fl L Ar dir
+Look for libraries in
+.Ar dir
+before
+.Pa /usr/lib .
+.It Fl l Ar name
+Link with the library
+.Pa lib Ns Ar name Ns Pa .a .
+.It Fl O Ns Op Ar n
+Have the compiler optimise its code, at level
+.Ar n .
+With no
+.Ar n ,
+it does not optimise.
+.It Fl o Ar file
+Write the program to
+.Ar file
+rather than
+.Pa a.out .
+With
+.Fl c
+or
+.Fl E ,
+write the object or preprocessed text to
+.Ar file ;
+there may then be only one source.
+.It Fl U Ar name
+Undefine a macro.
+.It Fl v
+Show each command on standard error before it is run.
+.It Fl w
+Show no warnings.
+.It Fl Wl , Ns Ar option Ns Op , Ns Ar option ...
+Give the options, separated by commas, to
+.Xr ld 1 .
+.El
+.Pp
+Any other option that begins with
+.Fl f ,
+.Fl m ,
+.Fl W
+or
+.Fl std=
+goes to the compiler.
+.Fl I ,
+.Fl D ,
+.Fl U ,
+.Fl L
+and
+.Fl l
+take their argument in the same word or the next.
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa /usr/lib/tcc/tcc
+The compiler.
+It is on the SD card, not in the system image, so
+.Nm
+needs the card.
+.It Pa /usr/lib/tcc/include
+The compiler's own headers, such as
+.Pa stdarg.h .
+.It Pa /usr/lib/pimix/include
+Pimix's additions to the C library's headers.
+.It Pa /usr/include
+The C library's headers.
+.It Pa /usr/lib
+The libraries and
+.Pa crt0.o .
+.It Pa /tmp/cc Ns Ar pid Ns - Ns Ar n Ns Pa .o
+The objects of a program being compiled and linked, removed afterwards.
+.El
+.Sh EXIT STATUS
+.Nm
+exits 0 if every command succeeded, 1 if the compiler or the linker failed,
+and 2 if it was used wrongly.
+.Sh EXAMPLES
+Compile and link a program, and run it:
+.Bd -literal -offset indent
+$ cc -o hello hello.c
+$ ./hello
+.Ed
+.Pp
+Make a library of two files and link a program with it:
+.Bd -literal -offset indent
+$ cc -c one.c two.c
+$ ar rcs libmine.a one.o two.o
+$ cc -O1 -o prog main.c -L. -lmine
+.Ed
+.Pp
+Give a program 256 KB for its heap and stack:
+.Bd -literal -offset indent
+$ cc -Wl,--memory,256K -o prog prog.c
+.Ed
+.Sh SEE ALSO
+.Xr ar 1 ,
+.Xr kilo 1 ,
+.Xr ld 1 ,
+.Xr make 1
+.Sh CAVEATS
+A program compiled on the PicoCalc keeps its constants, its strings among
+them, in its own memory beside its data, where those of a program built
+with GCC are in the program file and shared by everyone running it.
+.Pp
+The compiler is read from the SD card each time it runs.
+It needs 1.9 MB of memory in one piece for itself and 2 MB in another for
+its work, so it can fail to start when memory is short or split up, even
+though
+.Xr free 1
+shows room.
+.Pp
+The optimiser has been tried only with
+.Fl O1
+and on small programs.

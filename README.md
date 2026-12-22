@@ -26,6 +26,7 @@ What exists so far:
   so less politely, and Ctrl-Z stops it until `fg` or `bg` continues it.
 - `init`, a shell with job control, line editing, history and Tab completion, the utilities of
   [sbase](https://core.suckless.org/sbase/), and the kilo editor.
+- Manual pages for every program, on the SD card, shown by `man` through the pager `more`.
 - The SD card: the card and its partitions as devices, with a cache that writes behind; the
   ext2 and FAT file systems; `mount`, `umount` and `df`; `fdisk`, `mkfs.fat`, `mkfs.ext2` and
   `fsck.ext2`; files sent and received over the serial port with XMODEM.
@@ -340,10 +341,10 @@ and a Linux partition second, and then, with the card's own device in place of `
 The PicoCalc's boot loader wants its own files in the FAT partition; neither way of making a
 card puts them there.
 
-`./build.sh card` makes `build/card.img` with both partitions and the C compiler in `usr`, to
-be given to `picocalc-sim --card` or written to a card of 128 MB or more; `tools/mkcard` makes
-one of another size or with a directory's files in it. For a card made another way, copy the
-files under `build/card` into its ext2 partition.
+`./build.sh card` makes `build/card.img` with both partitions and the C compiler and the manual
+pages in `usr`, to be given to `picocalc-sim --card` or written to a card of 128 MB or more;
+`tools/mkcard` makes one of another size or with a directory's files in it. For a card made
+another way, copy the files under `build/card` into its ext2 partition.
 
 ### Sending and receiving files over the serial port
 
@@ -689,6 +690,34 @@ What differs from programs built with `tools/pimix-cc`:
   link with it in place of the GNU linker. Everything in the image has been linked that way
   and passed the tests.
 
+## Manual pages
+
+`man ls` shows the manual page for `ls`. The pages are on the SD card, under `/usr/share/man`:
+sbase's own for its utilities, and Pimix's for everything else, in section 8 for the programs
+that set the system up and in section 1 for the rest.
+
+| Command | What it does |
+| --- | --- |
+| `man ls`, `man 8 mount` | Shows a page, or the one in section 8 |
+| `man -k network` | Lists the pages that have a word in their names or one-line descriptions |
+| `man -w ls` | Says which file a page is in |
+| `man -l FILE` | Shows a page that is not among the others, such as one being written |
+| `more FILE` | Shows a file a screenful at a time |
+
+A page is formatted to the width of the screen, and goes through `more`: Space for the next
+screenful, Enter for the next line, `b` to go back, `/` and some text to search for it, and `q`
+to quit (`man more` has the rest). The size of a terminal program's window on the serial port is
+not known to Pimix, so pages there are 78 columns wide and `more` takes the screen to be 24
+rows, unless `stty rows 40 cols 100` (with the window's own numbers) says otherwise.
+
+Pimix's own pages are in `user/man`; `./build.sh card` lays them out in `build/card` with
+sbase's, and for a card made another way, copy `build/card/usr/share/man` to the card's
+`usr/share/man`. They are written in mdoc, the language of BSD's manual pages, but `man` also
+formats pages in man, the older language that most other programs' pages are written in, so a
+page copied from another system shows as it should, as long as it is not compressed. It formats
+what pages for programs use, not the whole of roff: of roff itself, strings, number registers,
+macros a page defines, conditions, `.so` and tables written for tbl.
+
 ## The editor
 
 `kilo FILE` edits a file. It is Salvatore Sanfilippo's kilo as PicoCalc Lua extended it, here
@@ -834,7 +863,7 @@ kept there after the last has ended, until its file changes or the memory is wan
 | `kernel` | the kernel: `core`, `fs`, `block`, `tty`, `drivers`, `net` |
 | `include/pimix` | what the kernel and programs share: system call numbers, structures |
 | `lib` | the C library for programs |
-| `user` | `init`, the shell, the editor, Pimix's own small programs (`bin`), how sbase's utilities and the compiler for the card are built (`sbase`, `cc`), and the files the system starts with |
+| `user` | `init`, the shell, the editor, Pimix's own small programs (`bin`), how sbase's utilities and the compiler for the card are built (`sbase`, `cc`), the manual pages (`man`), and the files the system starts with |
 | `tools` | tools for the build machine: `pimix-cc`, `mkbootfs`, `mkcard`, `chmem` |
 | `tests` | tests for the build machine (`host`, `tools`, `sh`), the simulator (`sim`) and the firmware they run |
 | `trials` | experiments that settled design questions in PLAN.md |

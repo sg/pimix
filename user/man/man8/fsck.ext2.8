@@ -1,0 +1,117 @@
+.Dd December 22, 2026
+.Dt FSCK.EXT2 8
+.Os Pimix
+.Sh NAME
+.Nm fsck.ext2
+.Nd check and repair an ext2 file system
+.Sh SYNOPSIS
+.Nm
+.Op Fl p | Fl y | Fl n
+.Op Fl f
+.Op Fl b Ar superblock
+.Ar device
+.Sh DESCRIPTION
+.Nm
+checks the ext2 file system on
+.Ar device ,
+such as
+.Pa /dev/sd0p2 ,
+and puts right what a loss of power or a card taken out left wrong in it.
+A file system that was unmounted cleanly is passed at a glance unless
+.Fl f
+is given.
+.Pp
+The checks are made in the order Linux's
+.Ic e2fsck
+makes them, and are meant to leave a file system that it finds nothing
+wrong with:
+every inode, its blocks and its size; every directory and its entries;
+that every directory can be reached from the root; the count of links to
+each file; and the maps of the blocks and inodes in use.
+Directories and files that are in no directory are put in
+.Pa /lost+found ,
+with their inode number as their name, such as
+.Pa #1234 .
+.Pp
+For each problem,
+.Nm
+says what is wrong and asks whether to fix it: y, n, or a for this and all
+that follow.
+When its standard input is not a terminal it asks nothing and changes
+nothing, unless
+.Fl p
+or
+.Fl y
+is given.
+A file system with a journal, as ext3 and ext4 have, or with features
+.Nm
+does not know, is refused.
+.Pp
+The device must not be mounted, unless
+.Fl n
+is given.
+.Pp
+The options are:
+.Bl -tag -width Ds
+.It Fl b Ar superblock
+Take the superblock and the group descriptors from the copy at this block,
+which then takes the place of the first: 8193 with blocks of 1024 bytes,
+32768 with 4096.
+.It Fl f
+Check the file system even if it was unmounted cleanly.
+.It Fl n
+Change nothing, and say what is wrong.
+.It Fl p
+Repair everything without asking, and say less.
+.Fl a
+is the same.
+.It Fl y
+Repair everything without asking.
+.El
+.Sh EXIT STATUS
+.Bl -tag -width Ds -compact
+.It 0
+Nothing was wrong.
+.It 1
+Problems were put right.
+.It 4
+Problems were left.
+.It 8
+The check could not be made.
+.It 16
+The command line is wrong.
+.El
+.Pp
+When the system starts,
+.Pa /etc/rc
+runs
+.Ic fsck.ext2 -p /dev/sd0p2 ,
+and mounts the card so that it can be read and not written if the status
+is 4 or more.
+.Sh EXAMPLES
+Look at the card's file system while it is mounted:
+.Dl # fsck.ext2 -n /dev/sd0p2
+.Pp
+Check it all, which needs it unmounted:
+.Bd -literal -offset indent
+# cd /
+# umount -a
+# fsck.ext2 -f /dev/sd0p2
+# mount -a
+.Ed
+.Sh SEE ALSO
+.Xr mkfs.ext2 8 ,
+.Xr mount 8 ,
+.Xr umount 8
+.Sh CAVEATS
+.Nm
+keeps a bit for every block and a byte for every inode in memory: about
+100 KB for each gigabyte, with blocks of 4 KB and an inode for every 16
+KB, which is enough for a file system of about 40 GB.
+The check reads every inode, which is quick on a file system made by
+.Xr mkfs.ext2 8
+and can take minutes on a large one made by a PC's
+.Ic mke2fs
+with its usual settings.
+.Pp
+There is no check for FAT file systems.

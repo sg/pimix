@@ -1,0 +1,47 @@
+.Dd December 22, 2026
+.Dt BEEP 1
+.Os Pimix
+.Sh NAME
+.Nm beep
+.Nd play a tone on the speakers
+.Sh SYNOPSIS
+.Nm
+.Op Fl f Ar hertz
+.Op Fl l Ar milliseconds
+.Sh DESCRIPTION
+.Nm
+plays a tone on the PicoCalc's speakers, 440 Hz for 200 milliseconds
+unless told otherwise.
+The tone rises at its start and falls at its end over 5 milliseconds,
+so that it does not click.
+.Pp
+The options are:
+.Bl -tag -width Ds
+.It Fl f Ar hertz
+The pitch, from 1 to 11025 Hz.
+.It Fl l Ar milliseconds
+How long the tone lasts, from 1 to 60000 milliseconds.
+.El
+.Pp
+Only one program can have the sound at a time.
+Using it is for root and the group
+.Sy hw .
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa /dev/audio
+The speakers.
+.El
+.Sh EXIT STATUS
+.Nm
+exits 0 on success, 1 if
+.Pa /dev/audio
+could not be used, and 2 if an option is not understood or out of
+range.
+.Sh EXAMPLES
+A higher tone for half a second:
+.Dl $ beep -f 880 -l 500
+.Pp
+Say when a long command has finished:
+.Dl $ make; beep
+.Sh SEE ALSO
+.Xr play 1

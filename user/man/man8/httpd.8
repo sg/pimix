@@ -1,0 +1,96 @@
+.Dd December 22, 2026
+.Dt HTTPD 8
+.Os Pimix
+.Sh NAME
+.Nm httpd
+.Nd serve the files of a directory to web browsers
+.Sh SYNOPSIS
+.Nm
+.Op Fl p Ar port
+.Op Ar directory
+.Sh DESCRIPTION
+.Nm
+serves the files in
+.Ar directory ,
+or
+.Pa /var/www
+if none is given, to web browsers.
+It answers one request at a time, with HTTP/1.0, and closes the
+connection after each.
+.Pp
+It only reads files: GET and HEAD are answered, and other requests are
+refused.
+A path that would lead out of the directory with
+.Pa ..\&
+is refused, and what follows a question mark is left out.
+For a directory,
+.Nm
+sends its
+.Pa index.html ,
+or a list of what is in it, with links, if it has none.
+An address of a directory without a
+.Ql /
+at the end is sent on to the one with it.
+.Pp
+The kind of file a browser is told of comes from the file's ending:
+HTML for .html and .htm, plain text for .txt, .c, .h, .sh and .md, the
+usual kinds for .css, .js, .json, .png, .jpg, .gif, .svg and .wav, and
+application/octet-stream for anything else.
+.Pp
+Started by root,
+.Nm
+waits on the port and then becomes the user
+.Dq nobody ,
+so that it serves only the files that everyone may read.
+If it cannot become
+.Dq nobody
+it does not serve at all.
+Started by another user, it serves what that user may read.
+It does not ask for a password.
+A browser that sends or takes nothing for ten seconds is dropped.
+.Pp
+.Nm
+stays in the foreground, so it is started with a
+.Ql &
+after it, or at each start of the system by taking the
+.Ql #
+from its line in
+.Pa /etc/rc.network .
+.Pp
+The options are:
+.Bl -tag -width Ds
+.It Fl p Ar port
+Wait for connections to
+.Ar port
+rather than port 80.
+Only root may wait on a port below 1024.
+.El
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa /var/www
+The directory served if none is given.
+The system does not make it.
+.It Pa /etc/rc.network
+Starts the servers that are to run whenever the network is up.
+.El
+.Sh EXIT STATUS
+.Nm
+runs until it is killed.
+It exits 1 if it cannot wait on the port or become
+.Dq nobody ,
+and 2 if an option is wrong.
+.Sh EXAMPLES
+Serve a page of your own:
+.Bd -literal -offset indent
+# mkdir -p /var/www
+# echo hello > /var/www/index.html
+# httpd &
+.Ed
+.Pp
+Serve the SD card's files on port 8080:
+.Dl $ httpd -p 8080 /mnt/sd &
+.Sh SEE ALSO
+.Xr netstat 1 ,
+.Xr wget 1 ,
+.Xr ftpd 8 ,
+.Xr telnetd 8

@@ -1,0 +1,153 @@
+.Dd December 22, 2026
+.Dt INIT 8
+.Os Pimix
+.Sh NAME
+.Nm init
+.Nd the first program
+.Sh SYNOPSIS
+.Nm
+.Sh DESCRIPTION
+.Nm
+is the program the kernel starts first, as process 1.
+It runs
+.Pa /etc/rc
+once with
+.Xr sh 1
+and waits for it to end.
+It then reads
+.Pa /etc/ttys
+and keeps a shell on each terminal listed there for as long as the system
+is up, starting another whenever one ends.
+It also waits for the programs whose parents ended before they did.
+.Pp
+On each terminal, the shell is root's and is started as one that someone
+has logged in to, so that it reads
+.Pa /etc/profile ,
+with
+.Ev HOME
+set to
+.Pa /root ,
+.Ev PATH
+to
+.Pa /bin:/usr/bin
+and
+.Ev TERM
+as
+.Pa /etc/ttys
+gives it.
+A terminal whose line ends in
+.Sy login
+gets
+.Xr login 1
+in place of the shell, to ask for a name and password.
+The terminal's device is given back to root before each start, and a
+shell that ends within two seconds of starting is not started again for
+ten, so that a terminal whose shell cannot run does not take all the
+processor.
+.Pp
+A signal to
+.Nm
+stops the machine:
+.Bl -tag -width "SIGTERM, SIGINT"
+.It Dv SIGTERM , SIGINT
+Start again.
+Ctrl, Alt and Del together send
+.Dv SIGINT .
+.It Dv SIGUSR1
+Stop, with the power left on.
+.It Dv SIGUSR2 , SIGPWR
+Switch the power off.
+The power key sends
+.Dv SIGPWR ,
+and so does the kernel when the battery runs out.
+.It Dv SIGQUIT
+Start again as the USB drive that a new UF2 is copied to.
+.El
+.Pp
+.Nm
+then writes
+.Ql The system is going down.
+and sends every program
+.Dv SIGTERM ,
+.Dv SIGHUP
+and
+.Dv SIGCONT .
+Those that have not ended within three seconds are killed.
+It leaves the time in
+.Pa /var/lib/clock ,
+writes what is waiting to the card, and stops the machine, which leaves the
+file systems marked as clean.
+.Xr reboot 8
+sends these signals.
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa /etc/rc
+Run when the system starts.
+It checks the card's ext2 file system with
+.Ic fsck.ext2 -p ,
+mounts the card's
+.Pa etc
+directory on
+.Pa /etc
+if it has one, runs
+.Ic mount -a ,
+sets the host's name from
+.Pa /etc/hostname ,
+puts the clock forward to the time in
+.Pa /var/lib/clock ,
+and starts
+.Pa /etc/rc.network
+if
+.Pa /etc/wifi.conf
+is there.
+The firmware's copy is always the one run, since it is read before the
+card is mounted.
+.It Pa /etc/ttys
+A line for each terminal, at most eight: its device under
+.Pa /dev ,
+the value of
+.Ev TERM ,
+which is
+.Dq dumb
+if none is given, and the word
+.Sy login
+if it is to ask for a name.
+Lines that begin with
+.Ql #
+are left out.
+If the file cannot be read,
+.Pa /dev/ttyS0
+and
+.Pa /dev/tty0
+are used.
+.It Pa /var/lib/clock
+The time when the system was last stopped.
+The PicoCalc has no clock that runs without power.
+.El
+.Sh EXAMPLES
+The firmware's
+.Pa /etc/ttys
+lists the serial port and the four terminals of the screen, between which
+Alt with F1 to F4 chooses:
+.Bd -literal -offset indent
+ttyS0  vt100
+tty0   linux
+tty1   linux
+tty2   linux
+tty3   linux
+.Ed
+.Sh SEE ALSO
+.Xr login 1 ,
+.Xr sh 1 ,
+.Xr fsck.ext2 8 ,
+.Xr mount 8 ,
+.Xr reboot 8
+.Sh CAVEATS
+.Nm
+reads
+.Pa /etc/ttys
+only when the system starts, and unless the card has an
+.Pa etc
+directory of its own, a change to
+.Pa /etc
+is gone by then.

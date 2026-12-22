@@ -1,0 +1,75 @@
+.Dd December 22, 2026
+.Dt TELNETD 8
+.Os Pimix
+.Sh NAME
+.Nm telnetd
+.Nd give terminals to Telnet clients
+.Sh SYNOPSIS
+.Nm
+.Op Ar port
+.Sh DESCRIPTION
+.Nm
+waits for Telnet connections to port 23, or the
+.Ar port
+given, from any address.
+Each connection is given a terminal of its own, one of
+.Pa /dev/pts/0
+to
+.Pa /dev/pts/3 ,
+on which
+.Xr login 1
+asks for a name and a password and starts the user's shell.
+An account without a password cannot be entered this way.
+.Pp
+Up to four connections are served at a time; another is told that no
+terminal is free, and closed.
+The terminal has the size of the window the client reports, and job
+control works in it.
+When a connection drops, the terminal is hung up, which ends the shell
+and what it was running.
+.Pp
+.Nm
+stays in the foreground, so it is started with a
+.Ql &
+after it, or at each start of the system by taking the
+.Ql #
+from its line in
+.Pa /etc/rc.network .
+It is run by root, since only root may wait on a port below 1024 and
+let users in.
+.Pp
+Everything typed, passwords included, crosses the network as it is, so
+that anyone who can listen on the network can read it.
+.Nm
+is for a network of your own.
+.Sh ENVIRONMENT
+The session starts with
+.Ev PATH
+set to
+.Pa /bin:/usr/bin
+and
+.Ev TERM
+set to
+.Dq vt100 .
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa /bin/login
+Asks who is connecting.
+.It Pa /dev/pts/ Ns Ar n
+The terminals, with
+.Ar n
+from 0 to 3.
+.It Pa /etc/rc.network
+Starts the servers that are to run whenever the network is up.
+.El
+.Sh EXIT STATUS
+.Nm
+runs until it is killed.
+It exits 1 if it cannot wait on the port, and 2 if the arguments are
+wrong.
+.Sh SEE ALSO
+.Xr login 1 ,
+.Xr netstat 1 ,
+.Xr telnet 1 ,
+.Xr ftpd 8 ,
+.Xr wifi 8

@@ -1,0 +1,121 @@
+.Dd December 22, 2026
+.Dt LD 1
+.Os Pimix
+.Sh NAME
+.Nm ld
+.Nd link object files into a program
+.Sh SYNOPSIS
+.Nm
+.Op Fl o Ar file
+.Op Fl e Ar symbol
+.Op Fl L Ar dir
+.Op Fl -memory Ar bytes
+.Op Fl -no-gc-sections
+.Op Fl -map
+.Ar file ...
+.Op Fl l Ns Ar name ...
+.Sh DESCRIPTION
+.Nm
+links ELF object files for the ARM processor, and libraries that
+.Xr ar 1
+made, into a Pimix program.
+It is usually run by
+.Xr cc 1 ,
+which gives it the C library.
+.Pp
+Every object file given is linked.
+From the libraries, only the members that define a symbol still needed are
+taken, found through each library's index.
+All the files are read before anything is looked for in the libraries, so
+the order of objects and libraries on the line does not matter; a symbol
+comes from the first library given that has it.
+A library without an index is refused.
+.Pp
+The program has its code and constants in one segment, which runs wherever
+it is loaded, and its data in another, which the code reaches through
+register r9.
+Every word that holds an address is listed in the program, for the kernel to
+adjust when it loads it.
+An object whose code would have to be changed when the program is loaded,
+because it was not compiled for Pimix, is refused with a message saying why.
+So is one that uses thread-local storage, which Pimix does not have.
+.Pp
+A symbol that is needed and defined nowhere, or defined in two object files,
+is an error, and no program is written.
+.Pp
+Sections that nothing reaches from where the program starts are left out,
+except
+.Li .text.start
+and the lists of functions to run at start and at exit.
+.Pp
+The options are:
+.Bl -tag -width Ds
+.It Fl e Ar symbol
+Start the program at
+.Ar symbol ,
+which has to be a function, rather than at
+.Li _start .
+.It Fl L Ar dir
+Look for libraries in
+.Ar dir .
+The directories are looked through in the order given, wherever they are on
+the line, and then
+.Pa /usr/lib .
+.It Fl l Ns Ar name
+Link with
+.Pa lib Ns Ar name Ns Pa .a ,
+from the first directory that has it.
+.It Fl -map
+Write a line to standard output for each section put in the program: its
+address, its size, its name and the file it came from.
+.It Fl -memory Ar bytes
+Have the program ask for
+.Ar bytes
+of memory beyond its data, for its heap and its stack.
+The number may end in K or M, and may be up to 16 MB.
+Without this, or with 0, the kernel gives 64 KB.
+.It Fl -no-gc-sections
+Keep every section, whether or not anything reaches it.
+.Fl -gc-sections
+turns this off again.
+.It Fl o Ar file
+Write the program to
+.Ar file
+rather than
+.Pa a.out .
+.El
+.Pp
+The argument of
+.Fl L
+or
+.Fl l
+may be in the same word or the next.
+That of
+.Fl -memory
+may follow an
+.Sq = ,
+as in
+.Fl -memory=64K .
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa /usr/lib
+The libraries of the C library and the compiler.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+Link two objects with the C library, as
+.Xr cc 1
+does:
+.Bd -literal -offset indent
+$ ld -o prog /usr/lib/crt0.o main.o \e
+    util.o -lpimix -lc -ltcc1 -lgcc
+.Ed
+.Pp
+See where everything in a program went:
+.Bd -literal -offset indent
+$ cc -Wl,--map -o prog prog.c | more
+.Ed
+.Sh SEE ALSO
+.Xr ar 1 ,
+.Xr cc 1
