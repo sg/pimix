@@ -14,22 +14,46 @@
 #define CONSOLE_TX_PIN 0
 #define CONSOLE_RX_PIN 1
 
-static int held_lf, cr_sent;
 static const struct uart_client *client;
+// a byte taken from the log and not yet sent, or -1
+static int held = -1;
+static uint8_t lf_due, within_message;
+// what the last byte sent, from the log or from a program, was
+static uint8_t after_lf = 1, after_cr;
 
 // The next byte of the log to send, or -1 if it has no more; interrupts must be disabled.
 static int next_log_byte(void)
 {
-    int c = held_lf ? '\n' : klog_console_getc();
-
-    held_lf = 0;
-    // a terminal program on the USB-C port needs CR before LF to return to column 0
-    if (c == '\n' && !cr_sent) {
-        held_lf = cr_sent = 1;
-        return '\r';
+    if (lf_due) {
+        lf_due = 0;
+        return '\n';
     }
-    cr_sent = 0;
+    if (held < 0) {
+        held = klog_console_getc();
+        if (held < 0)
+            return -1;
+        // a message starts on a line of its own, whatever a program has left on this one
+        if (!within_message && !after_lf) {
+            lf_due = 1;
+            return '\r';
+        }
+    }
+    // a terminal program on the USB-C port needs CR before LF to return to column 0
+    if (held == '\n' && !after_cr)
+        return '\r';
+
+    int c = held;
+
+    held = -1;
+    within_message = c != '\n';
     return c;
+}
+
+static void send(uart_hw_t *hw, int c)
+{
+    hw->dr = (uint32_t)c;
+    after_lf = c == '\n';
+    after_cr = c == '\r';
 }
 
 // Fills the transmit FIFO, with the kernel's messages before anything else; interrupts must
@@ -49,7 +73,7 @@ static void pump(void)
                 client->sent();
             return;
         }
-        hw->dr = (uint32_t)c;
+        send(hw, c);
     }
     // The UART interrupts only when a FIFO that was filled past half drains back to half, so
     // the FIFO is filled here before the interrupt is asked for.
@@ -124,7 +148,7 @@ void uart_console_flush(void)
     while ((c = next_log_byte()) >= 0) {
         while (hw->fr & UART_UARTFR_TXFF_BITS)
             ;
-        hw->dr = (uint32_t)c;
+        send(hw, c);
     }
     irq_restore(state);
 }
