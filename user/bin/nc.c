@@ -95,8 +95,10 @@ int main(int argc, char **argv)
                 connect(fd, (struct sockaddr *)&address, sizeof address);
                 peer_known = 1;
             }
-            if (n > 0 && write_all(1, buf, (size_t)n) < 0)
+            if (n > 0 && write_all(1, buf, (size_t)n) < 0) {
+                perror("nc");
                 return 1;
+            }
         }
         if (p[1].revents) {
             n = read(0, buf, sizeof buf);
