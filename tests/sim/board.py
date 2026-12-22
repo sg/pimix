@@ -13,19 +13,27 @@ class Plus2W:
     # what is given out to programs in KB, how its addresses begin, how the kernel says how much
     # there is, and the block cache in KB
     memory, memory_at, memory_line, cache = 8192, "11", "psram: 8192 KB", 512
+    # whether the serial port has a shell only once Enter is pressed there
+    serial_waits = False
     adc_pin = 42
-    button = supply_voltage = scrollback = shells_on_every_terminal = room_for_pictures = trials = True
+    button = supply_voltage = scrollback = room_for_pictures = trials = True
+    large_shell = large_tmp = True
+    greeting = "Welcome to Pimix.\n"
 
 
 class Pico2W:
     build, image = "build-pico2w", "pimix-pico2w.uf2"
-    memory, memory_at, memory_line, cache = 272, "20", "sram: 272 KB for programs", 48
+    memory, memory_at, memory_line, cache = 304, "20", "sram: 304 KB for programs", 48
+    serial_waits = True
     adc_pin = 28
-    button = supply_voltage = scrollback = shells_on_every_terminal = room_for_pictures = trials = False
+    button = supply_voltage = scrollback = room_for_pictures = trials = False
+    large_shell = large_tmp = False
+    greeting = "\nPress Enter for a shell.\n\nWelcome to Pimix.\n"
 
 
 BOARD = {"plus2w": Plus2W, "pico2w": Pico2W}[NAME]
-BUILD = os.path.join(REPO, BOARD.build)
+# PIMIX_BUILD gives another build of the same board, such as one made to measure programs
+BUILD = os.path.join(REPO, os.environ.get("PIMIX_BUILD", BOARD.build))
 
 
 def needs(what):

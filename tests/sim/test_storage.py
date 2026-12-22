@@ -10,7 +10,7 @@ import time
 import unittest
 
 from cards import SECTOR, check_ext2, check_fat, ext2, ext2_file, ext2_state, fat, have_dosfstools, partitioned
-from board import BUILD
+from board import BUILD, needs
 from simulator import REPO, UF2, Simulator
 
 # to be searched for with (?m)
@@ -52,6 +52,7 @@ class CardTest(CardCase):
         self.assertEqual(self.command("dd if=/dev/zero of=/dev/sd0p1 bs=1024 seek=40960 count=1 conv=notrunc 2>&1 | head -n 1"),
                          "dd: write: No space left on device\n")
 
+    @needs("large_tmp")
     def test_reading_and_writing(self):
         self.start(self.image)
         programs = ("sh", "kilo", "sed", "ed")
@@ -288,6 +289,27 @@ class Ext2Test(CardCase):
         self.assertEqual(self.command("umount /home; umount /mnt/sd"), "")
         self.sim.close()
         self.assertEqual(ext2_state(self.image, self.second), "clean")
+
+    def test_the_largest_partition_checked_at_start(self):
+        """512 MB in blocks of 1 KB is what fsck.ext2 has the memory for on every board."""
+        big, tree = os.path.join(self.dir, "big.img"), os.path.join(self.dir, "tree")
+        for i in range(8000):
+            if i % 100 == 0:
+                os.makedirs(os.path.join(tree, f"d{i // 100}"))
+            with open(os.path.join(tree, f"d{i // 100}", f"f{i}"), "w") as f:
+                f.write(str(i))
+        partition = partitioned(big, megabytes=40 + 513)[1]
+        ext2(big, partition, tree, ("-b", "1024", "-i", "4096"))
+        # the state in the superblock says that it was not unmounted
+        with open(big, "r+b") as image:
+            image.seek(partition[0] * SECTOR + 1024 + 58)
+            image.write(bytes(2))
+        self.sim = Simulator(UF2, card=big, terminal=True, args=("--fast",))
+        self.addCleanup(self.sim.close)
+        boot = self.sim.expect(r"(?ms)(.*)" + PROMPT, timeout=120).group(1)
+        self.assertRegex(boot, r"(?m)^/dev/sd0p2: 80\d\d/131072 files, \d+/5\d{5} blocks$")
+        self.assertIn("/dev/sd0p2 on /mnt/sd type ext2 (rw)\n", self.command("mount"))
+        self.assertEqual(self.command("cat /mnt/sd/d79/f7999; echo"), "7999\n")
 
     def test_power_lost_during_a_copy(self):
         for wait in (0.05, 0.2, 0.6):

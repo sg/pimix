@@ -14,8 +14,6 @@ from simulator import REPO, UF2, Simulator
 FONTS = os.path.join(REPO, "user", "root", "lib", "fonts")
 # the prompt /etc/profile sets, as it reads on the screen and as it comes from the serial port
 PROMPT = r"(?m)^/\S* #$"
-# what the terminals but the first show at the start
-OTHER_TERMINAL = r"^Welcome" if BOARD.shells_on_every_terminal else r"\A\s*\Z"
 SERIAL_PROMPT = r"(?m)^/\S* # $"
 
 
@@ -122,7 +120,6 @@ class ConsoleTest(unittest.TestCase):
         self.sim.type("echo " + "x" * 60 + "\n")
         self.sim.expect_screen(r"(?m)^/root # echo x{40}\nx{20}\nx{53}\nx{7}\n/root #$")
 
-    @needs("shells_on_every_terminal")
     def test_four_terminals(self):
         first = self.sim.screen().text
         self.sim.key("alt+f2")
@@ -136,8 +133,8 @@ class ConsoleTest(unittest.TestCase):
         self.sim.key("alt+f1")
         self.assertEqual(self.sim.expect_screen(r"firmware").text, first)
         # what is written to a terminal that is not on the screen is there when it comes back
-        self.assertEqual(self.command("echo meanwhile > /dev/tty2"), "")
-        self.sim.key("alt+f3")
+        self.assertEqual(self.command("echo meanwhile > /dev/tty1"), "")
+        self.sim.key("alt+f2")
         self.sim.expect_screen(r"(?m)^/root # meanwhile$")
 
     def test_colours_and_attributes(self):
@@ -205,7 +202,7 @@ class ConsoleTest(unittest.TestCase):
         self.assertEqual(screen.lines, ["UP", "", "TOP"] + numbers[1:38])
         # another terminal and back, which draws the whole screen again
         self.sim.key("alt+f2")
-        self.sim.expect_screen(OTHER_TERMINAL)
+        self.sim.expect_screen(r"^Welcome")
         self.sim.key("alt+f1")
         # the whole screen is drawn again from the top, so the bottom row shows it has finished
         self.assertEqual(self.sim.expect_screen(r"(?sm)\AUP$.*^99$").lines, ["UP", "", "TOP"] + numbers[1:38])
@@ -460,7 +457,7 @@ class ConsoleTest(unittest.TestCase):
         sim.expect_screen(PROMPT)
         # another terminal is on the screen when it happens
         sim.key("alt+f2")
-        sim.expect_screen(OTHER_TERMINAL)
+        sim.expect_screen(r"^Welcome")
         sim.send("\recho > /dev/panic\r")
         sim.expect(r"panic: asked for with 1 bytes written to /dev/panic\n", panic_ok=True)
         screen = sim.expect_screen(r"(?m)^panic: asked for with 1 bytes written to /dev/panic$")

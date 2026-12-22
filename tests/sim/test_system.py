@@ -146,6 +146,8 @@ class SystemTest(unittest.TestCase):
         self.command("cd /test/sh")
         for script in sorted(name for name in os.listdir(CASES) if name.endswith(".sh")):
             name = script[:-3]
+            if name == "large" and not BOARD.large_shell:
+                continue
             with self.subTest(case=name):
                 result = self.command(f"sh {name}.sh > /tmp/out 2>&1 < /dev/null; cmp -s /tmp/out {name}.out; echo $?",
                                       timeout=120)
@@ -162,7 +164,7 @@ class SystemTest(unittest.TestCase):
         # init starts another shell when one ends
         self.sim.expect("Welcome to Pimix")
         self.sim.expect("(?m)" + PROMPT)
-        self.assertEqual(self.command("exit 3; echo no"), "Welcome to Pimix.\n")
+        self.assertEqual(self.command("exit 3; echo no"), BOARD.greeting)
         self.assertEqual(self.command("echo back"), "back\n")
 
     def typed(self, text, shown):

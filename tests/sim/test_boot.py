@@ -1,3 +1,4 @@
+import re
 import unittest
 
 from board import BOARD
@@ -12,13 +13,13 @@ class BootTest(unittest.TestCase):
             sim.expect(r"flash: quad read, command eb, 75 MHz")
             sim.expect(BOARD.memory_line)
             sim.expect(r"sram: \d+ KB for the kernel heap")
-            sim.expect(r"Welcome to Pimix\.")
+            sim.expect(re.escape(BOARD.greeting.strip().split("\n")[0]))
 
     def test_shell(self):
         with Simulator(terminal=True, args=("--fast",)) as sim:
             # each line of what comes before the prompt is one the system is meant to say
             shown = sim.expect(r"(?ms)^keyboard controller: firmware [^\n]*\n(.*)^/root # $", timeout=20).group(1)
-            self.assertEqual(shown, "Welcome to Pimix.\n")
+            self.assertEqual(shown, BOARD.greeting)
             sim.send("echo $((6 * 7))\r")
             sim.expect(r"(?m)^42$")
 

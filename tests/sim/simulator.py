@@ -20,12 +20,33 @@ UF2 = os.environ.get("PIMIX_UF2", os.path.join(BUILD, BOARD.image))
 # What the shell's line editor sends to a terminal on a serial port to find out its width: the
 # cursor is sent as far right as it goes and the terminal asked where it is, then put back.
 WIDTH_QUESTION = b"\x1b7\x1b[999C\x1b[6n\x1b8"
+# what init writes on a terminal that has no shell until someone asks for one
+ENTER_HINT = b"Press Enter for a shell."
 
 
 def _free_port():
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         return s.getsockname()[1]
+
+
+# What the kernel says of a program that has ended, if it was built with PIMIX_MEASURE. It is taken
+# out of what the tests see and put at the end of the file that PIMIX_MEASURED gives.
+MEASURED = re.compile(rb"\x1e([^\x1f]*)\x1f")
+
+
+def _take_measurements(data):
+    """Splits what has come into what the tests see and what is still to be looked at."""
+    log = os.environ.get("PIMIX_MEASURED")
+    if not log:
+        return data, b""
+    if found := MEASURED.findall(data):
+        with open(log, "ab") as f:
+            f.write(b"".join(line + b"\n" for line in found))
+        data = MEASURED.sub(b"", data)
+    # a report whose end has yet to come waits for it
+    at = data.find(b"\x1e")
+    return (data, b"") if at < 0 else (data[:at], data[at:])
 
 
 class Simulator:
@@ -44,6 +65,9 @@ class Simulator:
     with the width in columns, and is left out of what the tests see as text."""
 
     columns = 80
+
+    # whether a shell on the serial port is asked for as soon as init offers one
+    presses_enter = True
 
     def __init__(self, uf2=UF2, card=None, args=(), terminal=False, keyboard=False, throttled=False):
         for path, what in ((SIM, "picocalc-sim"), (uf2, "UF2")):
@@ -151,9 +175,10 @@ class Simulator:
 
     def _receive(self):
         # the end of what has come, for a question split between two chunks
-        window = b""
+        window = rest = asked = b""
         try:
             while chunk := self._sock.recv(4096):
+                chunk, rest = _take_measurements(rest + chunk)
                 # The answer goes before the prompt after the question can be seen, so that it
                 # comes before anything a test types at the prompt.
                 window += chunk
@@ -161,6 +186,11 @@ class Simulator:
                     self.send_bytes(f"\x1b[24;{self.columns}R".encode())
                     window = window[at + len(WIDTH_QUESTION):]
                 window = window[-(len(WIDTH_QUESTION) - 1):]
+                asked += chunk
+                if BOARD.serial_waits and self.presses_enter and ENTER_HINT in asked:
+                    self.send_bytes(b"\r")
+                    asked = b""
+                asked = asked[-len(ENTER_HINT):]
                 self._raw.extend(chunk)
                 self._terminal.extend(chunk.replace(b"\r", b""))
                 # the question is left out of the text, once all of it has come
@@ -173,7 +203,9 @@ class Simulator:
 
     @staticmethod
     def _drain(stream, sink):
+        rest = b""
         while chunk := stream.read1(4096):
+            chunk, rest = _take_measurements(rest + chunk)
             sink.extend(chunk)
 
     def __enter__(self):

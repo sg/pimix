@@ -21,7 +21,7 @@ import urllib.error
 import urllib.request
 
 from cards import ext2, ext2_file, partitioned
-from board import BUILD
+from board import BUILD, needs
 from simulator import UF2, Simulator
 
 SYSTEM_UF2 = os.path.join(BUILD, "tests", "system", "system_test.uf2")
@@ -332,6 +332,20 @@ class TelnetTest(NetworkCase):
         self.assertTrue(closed)
         self.assertEqual(self.command("ps | grep -c pts"), "0\n")
 
+    def test_a_long_pipeline_beside_the_servers(self):
+        """What a board without PSRAM has to have room for at once."""
+        self.join()
+        self.give_root_a_password()
+        self.serve("telnetd")
+        self.assertRegex(self.command("httpd &"), r"^\[2\] \d+\n$")
+        conn = self.session()
+        self.log_in(conn)
+        want = f"{len(os.listdir(os.path.join(STAGE, 'bin')))}\n"
+        self.assertEqual(self.command("ls /bin | cat | grep . | tr a-z A-Z | cat | wc -l"), want)
+        conn.sendall(b"ls /bin | cat | grep . | tr a-z A-Z | cat | wc -l\r\n")
+        self.read_until(conn, rb"\r\n" + want.strip().encode() + rb"\r\n/root # $")
+        conn.close()
+
     def test_a_connection_that_is_dropped(self):
         self.join()
         self.give_root_a_password()
@@ -522,6 +536,7 @@ class WebTest(NetworkCase):
 class FtpTest(NetworkCase):
     FORWARD = (21,)
 
+    @needs("large_tmp")
     def test_ftp_to_itself(self):
         self.give_root_a_password()
         self.serve("ftpd")
@@ -539,6 +554,7 @@ class FtpTest(NetworkCase):
         self.assertEqual(self.command("echo | ftp -u anonymous 127.0.0.1; echo $?", timeout=60),
                          "ftp: 127.0.0.1 does not let anonymous in (530)\n1\n")
 
+    @needs("large_tmp")
     def test_ftpd_from_outside(self):
         self.join()
         self.serve("ftpd")
