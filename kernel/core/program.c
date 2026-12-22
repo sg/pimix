@@ -4,6 +4,7 @@
 
 #include "core/kmem.h"
 #include "core/pmem.h"
+#include "core/process.h"
 #include "fs/procfs.h"
 
 #define PROGRAMS_MAX 16
@@ -91,6 +92,8 @@ int program_get(struct vnode *v, struct program **out)
     p->ctime = v->ctime;
     p->users = 1;
     p->bytes = pmem_alloc(p->size ? p->size : 1);
+    if (!p->bytes)
+        process_current()->refused = p->size;
     got = p->bytes ? vfs_read_whole(v, p->bytes, p->size) : -ENOMEM;
     if (got != (long)p->size) {
         pmem_free(p->bytes);

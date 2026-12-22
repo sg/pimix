@@ -61,6 +61,8 @@ int elf_inspect(const uint8_t *file, size_t size, struct elf_layout *l)
     l->data_filesz = data->p_filesz;
     l->data_memsz = data->p_memsz;
     l->allowance = stack ? stack->p_memsz : 0;
+    // an address means nothing for this header, so tools/chmem puts the least in its place
+    l->least = stack ? stack->p_paddr : 0;
 
     // the dynamic section and the relocation table are linked into the text segment
     uint32_t dyn_at = dynamic->p_vaddr - text->p_vaddr;

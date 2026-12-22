@@ -702,6 +702,9 @@ SYSCALL(reboot)
     if (!cred_root())
         return -EPERM;
     vfs_shutdown();
+#if PIMIX_MEASURE
+    process_measure_all();
+#endif
     power_stop((int)a0);
 }
 

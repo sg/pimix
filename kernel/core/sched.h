@@ -4,6 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "board.h"
 #include "core/mpu.h"
 #include "core/list.h"
 #include "core/lock.h"
@@ -11,7 +12,7 @@
 
 #define HZ              100
 #define MS_TO_TICKS(ms) (((ms) * HZ + 999) / 1000)
-#define KSTACK_SIZE     4096
+#define KSTACK_SIZE     BOARD_KSTACK
 
 // Priority 0 is the most urgent: a ready task always runs before any task of a less urgent
 // priority, and tasks of one priority take turns.

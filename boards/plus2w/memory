@@ -1,0 +1,19 @@
+# The programs that are given more for heap and stack than the kernel's BOARD_ALLOWANCE, and
+# how much. user/stage.sh sets it in each as it goes into the system's files.
+
+# room for the commands it has read and the depth to which they nest
+sh         128K
+# the whole of the file being edited
+kilo       1M
+# a bit for every block and a byte for every inode, which comes to 2 MB for 40 GB
+fsck.ext2  2M
+# 32 bytes for every group of blocks
+mkfs.ext2  128K
+# every object file it links, and the index of every library
+ld         1M
+# the whole of an archive
+ar         1M
+# the whole of the text it shows, so that it can go back through it
+more       512K
+# a page's tables and macros, and the files and macros it is reading within each other
+man        256K

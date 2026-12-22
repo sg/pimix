@@ -500,6 +500,6 @@ void net_init(void)
         kprintf("net: no room in /proc for the connections\n");
     dev_register("wlan0", &wlan_ops, 0644, NULL);
     dev_register("led", &led_ops, 0664, NULL);
-    if (!kthread_create("radio", radio_task, NULL, PRIO_KERNEL, 4096))
+    if (!kthread_create("radio", radio_task, NULL, PRIO_KERNEL, KSTACK_SIZE))
         kprintf("wlan0: no memory for the radio's task\n");
 }

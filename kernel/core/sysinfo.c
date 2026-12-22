@@ -18,6 +18,9 @@ static void show_meminfo(struct proc_text *t)
     proc_printf(t, "MemTotal: %u kB\n", (unsigned)pmem_total_pages() * page_kb);
     proc_printf(t, "MemFree: %u kB\n", (unsigned)pmem_free_pages() * page_kb);
     proc_printf(t, "MemLargest: %u kB\n", (unsigned)pmem_largest_free() * page_kb);
+    // what the process reading this was refused when it last tried to start a program
+    if (process_current()->refused)
+        proc_printf(t, "MemWanted: %u kB\n", (unsigned)(process_current()->refused + 1023) / 1024);
     // of what is in use: the cache of the SD card, and programs kept in case they are run again
     proc_printf(t, "Cached: %u kB\n", (unsigned)(BCACHE_PIECES * BCACHE_PIECE_SECTORS * 512u / 1024));
     proc_printf(t, "Programs: %u kB\n", (unsigned)(program_idle_bytes() / 1024));

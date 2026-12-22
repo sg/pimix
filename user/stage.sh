@@ -1,22 +1,23 @@
 #!/bin/sh
 # Puts together the directory that becomes the root of the boot archive.
 #
-#   user/stage.sh STAGE ROOT BOARD_ROOT PROGRAM_DIRECTORY... PROGRAM...
+#   user/stage.sh STAGE ROOT BOARD PROGRAM_DIRECTORY... PROGRAM...
 #
-# STAGE is made afresh from the files under ROOT, then those under BOARD_ROOT if there is such a
+# STAGE is made afresh from the files under ROOT, then those under BOARD/root if there is such a
 # directory, and each program, or every program in a directory of them, goes into its bin.
+# BOARD/memory says what heap and stack programs are to be given, with * for those not there.
 set -e
 
 STAGE=$1
 ROOT=$2
-BOARD_ROOT=$3
+BOARD=$3
 shift 3
 
 rm -rf "$STAGE"
 mkdir -p "$STAGE/bin"
 cp -a "$ROOT/." "$STAGE/"
-if [ -d "$BOARD_ROOT" ]; then
-    cp -a "$BOARD_ROOT/." "$STAGE/"
+if [ -d "$BOARD/root" ]; then
+    cp -a "$BOARD/root/." "$STAGE/"
 fi
 for item; do
     if [ -d "$item" ]; then
@@ -25,6 +26,14 @@ for item; do
         cp "$item" "$STAGE/bin/"
     fi
 done
+CHMEM=$(dirname "$0")/../tools/chmem
+while read -r program size; do
+    case "$program" in
+    '' | '#'*) ;;
+    '*') find "$STAGE/bin" -type f -exec "$CHMEM" "$size" {} + > /dev/null ;;
+    *) "$CHMEM" "$size" "$STAGE/bin/$program" > /dev/null ;;
+    esac
+done < "$BOARD/memory"
 # made here because CMake cannot carry a file called [ in a list of dependencies
 ln -s test "$STAGE/bin/["
 # one program that goes by what it is called as

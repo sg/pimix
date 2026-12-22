@@ -1,0 +1,51 @@
+# What each program is given for heap and stack, which user/stage.sh sets in it as it goes into
+# the system's files. A build with PIMIX_MEASURE says what each really uses. All of them share
+# 304 KB, so many have a limit here that they do not have on a board with PSRAM. man does not
+# fit. A second size is the least that will do when there is not so much free. With its data and arguments, each takes a whole number of pages of 4 KB.
+
+# Any that is not below. Most use less than 3 KB, and none of these more than 4; this makes
+# 8 KB in all for the smallest, such as cat, and 12 KB for most.
+*          6656
+
+# one process that is always there, and 1.6 KB is the most it uses
+init       6K
+# 15 KB runs all but the longest scripts; with its data this comes to 32 KB
+sh         26K
+
+# go down into directories, for which cp and mv take 3 KB a level
+cp         32K-12K
+mv         24K-12K
+rm         16K
+du         16K
+find       16K
+tar        16K
+chgrp      16K
+chmod      16K
+chown      16K
+
+# hold what they work on, which this puts a limit to: the files of a directory, the lines of a
+# text, the rules of a makefile, the file being edited
+ls         32K-12K
+sort       32K-12K
+tail       16K
+ed         16K
+sed        16K
+make       24K
+xargs      16K
+dd         16K
+kilo       64K-16K
+more       48K-16K
+
+# a little more than most
+adduser    8K
+grep       8K
+mount      8K
+passwd     8K
+httpd      5K
+telnetd    5K
+
+# answers with a listing it has made in memory
+ftpd       12K
+# a bit for every block and a byte for every file: 512 MB in blocks of 1 KB, with 20,000 files
+fsck.ext2  104K-24K
+mkfs.ext2  32K-16K

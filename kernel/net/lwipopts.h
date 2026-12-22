@@ -1,6 +1,8 @@
 #ifndef PIMIX_NET_LWIPOPTS_H
 #define PIMIX_NET_LWIPOPTS_H
 
+#include "board.h"
+
 // lwIP runs on kernel tasks, and one lock (net_lock) guards it and the radio's driver together.
 #define NO_SYS                          0
 #define SYS_LIGHTWEIGHT_PROT            1
@@ -14,7 +16,7 @@
 #define LWIP_STATS                      0
 
 #define MEM_ALIGNMENT                   4
-#define MEM_SIZE                        (24 * 1024)
+#define MEM_SIZE                        BOARD_NET_HEAP
 #define MEMP_NUM_PBUF                   24
 #define MEMP_NUM_RAW_PCB                4
 #define MEMP_NUM_UDP_PCB                8
@@ -25,7 +27,7 @@
 #define MEMP_NUM_NETCONN                20
 #define MEMP_NUM_TCPIP_MSG_API          16
 #define MEMP_NUM_TCPIP_MSG_INPKT        16
-#define PBUF_POOL_SIZE                  24
+#define PBUF_POOL_SIZE                  BOARD_PACKETS
 
 #define LWIP_IPV4                       1
 #define LWIP_IPV6                       0

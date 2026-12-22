@@ -4,16 +4,30 @@
 // What the kernel has to know of the Raspberry Pi Pico 2 W.
 
 // The pool that programs are given memory from is the top of SRAM, and the kernel's heap ends
-// where it begins. Each process takes 20 KB or more of the pool and about 5 KB of the heap, so the
-// two are divided to run out at about the same time.
+// where it begins. Each process takes 8 KB or more of the pool and about 3.5 KB of the heap, so
+// the two are divided to run out at about the same time.
 #define BOARD_PSRAM 0
-#define BOARD_POOL_PAGES 68u
+#define BOARD_POOL_PAGES 76u
 // Pieces of 4 KB in the block cache. An operation on an ext2 volume can hold four of them while
 // it waits for a fifth, and one on a FAT volume two, so with fewer than 11 the volumes of a card
 // and the mainboard's PSRAM could hold every piece and wait for each other for ever.
 #define BOARD_CACHE_PIECES 12u
-// what a program gets for its heap and stack when its file does not say
+// what a program gets for its heap and stack when its file does not say; those of the system do,
+// and are given less (see memory)
 #define BOARD_ALLOWANCE (16 * 1024)
+// The kernel's stack for each process and for most of its own tasks. The most that the test
+// suites have used of one is 1240 bytes, and going past the end stops the system with a message.
+#define BOARD_KSTACK 2560
+// how many pages of the pool files are not to take, so that when /tmp is full there is still room
+// for rm
+#define BOARD_POOL_KEPT 6u
+// what a pipe holds, which here is from the kernel's heap
+#define BOARD_PIPE 1024
+// how much is kept of what the kernel has said, a power of two
+#define BOARD_LOG 4096
+// what the network has: packets of 1.5 KB received and not yet read, and bytes to send from
+#define BOARD_PACKETS 12
+#define BOARD_NET_HEAP (14 * 1024)
 // Whether the lines that leave the top of a terminal are kept: 128 KB for each is half the pool.
 #define BOARD_SCROLLS_BACK 0
 

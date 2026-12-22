@@ -33,6 +33,10 @@ endif()
 # read mode and clock divisor given in the board's header.
 option(PIMIX_XIP_SETUP "Set the flash read mode at start instead of inheriting it" ON)
 
+# For choosing what programs are given: the kernel then sends a line on UART0 as each program
+# ends, between two bytes that the tests' simulator.py looks for, which says what it used.
+option(PIMIX_MEASURE "Have the kernel report what memory each program used" OFF)
+
 # The kernel core of phase 1, so that the test and trial firmware can be built from the same
 # parts as the kernel.
 set(PIMIX_KERNEL_SOURCES
@@ -121,6 +125,9 @@ function(pimix_kernel_image target)
         PICO_PRINTF_SUPPORT_FLOAT=0
         PICO_PRINTF_SUPPORT_EXPONENTIAL=0
     )
+    if(PIMIX_MEASURE)
+        target_compile_definitions(${target} PRIVATE PIMIX_MEASURE=1)
+    endif()
     if(PIMIX_XIP_SETUP)
         target_compile_definitions(${target} PRIVATE PICO_EMBED_XIP_SETUP=1)
     endif()

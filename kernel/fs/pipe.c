@@ -3,13 +3,28 @@
 #include <errno.h>
 #include <string.h>
 
+#include "board.h"
 #include "core/arch.h"
 #include "core/kmem.h"
 #include "core/pmem.h"
 #include "core/sched.h"
 #include "fs/poll.h"
 
-#define PIPE_SIZE PMEM_PAGE_SIZE
+#define PIPE_SIZE BOARD_PIPE
+
+// A board with little memory for programs has pipes smaller than the pages that is given in.
+static uint8_t *buffer_alloc(void)
+{
+    return PIPE_SIZE < PMEM_PAGE_SIZE ? kmalloc(PIPE_SIZE) : pmem_alloc(PIPE_SIZE);
+}
+
+static void buffer_free(uint8_t *buf)
+{
+    if (PIPE_SIZE < PMEM_PAGE_SIZE)
+        kfree(buf);
+    else
+        pmem_free(buf);
+}
 
 struct pipe {
     uint8_t *buf;
@@ -111,7 +126,7 @@ static void pipe_close(struct file *f)
     waitq_wake_all(&p->write_wait);
     poll_notify();
     if (!p->readers && !p->writers) {
-        pmem_free(p->buf);
+        buffer_free(p->buf);
         kfree(p);
     }
 }
@@ -140,14 +155,14 @@ int pipe_create(struct file *ends[2])
     ends[0] = file_alloc(&read_ops, NULL, PIMIX_O_RDONLY);
     ends[1] = file_alloc(&write_ops, NULL, PIMIX_O_WRONLY);
     if (p)
-        p->buf = pmem_alloc(PIPE_SIZE);
+        p->buf = buffer_alloc();
     if (!p || !p->buf || !ends[0] || !ends[1]) {
         if (p)
-            pmem_free(p->buf);
+            buffer_free(p->buf);
         kfree(p);
         kfree(ends[0]);
         kfree(ends[1]);
-        return -ENFILE;
+        return -ENOMEM;
     }
     list_init(&p->read_wait.tasks);
     list_init(&p->write_wait.tasks);

@@ -10,6 +10,19 @@
 #define BOARD_CACHE_PIECES 128u
 // what a program gets for its heap and stack when its file does not say
 #define BOARD_ALLOWANCE (64 * 1024)
+// The kernel's stack for each process and for most of its own tasks. The most that the test
+// suites have used of one is 1240 bytes.
+#define BOARD_KSTACK 4096
+// how many pages of the pool files are not to take, so that when /tmp is full there is still room
+// for rm
+#define BOARD_POOL_KEPT 0u
+// what a pipe holds
+#define BOARD_PIPE 4096
+// how much is kept of what the kernel has said, a power of two
+#define BOARD_LOG 8192
+// what the network has: packets of 1.5 KB received and not yet read, and bytes to send from
+#define BOARD_PACKETS 24
+#define BOARD_NET_HEAP (24 * 1024)
 // whether the lines that leave the top of a terminal are kept
 #define BOARD_SCROLLS_BACK 1
 

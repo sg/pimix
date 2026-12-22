@@ -13,6 +13,8 @@ struct elf_layout {
     // the memory the program asks for beyond its data, for its heap and stack; 0 if it does
     // not say
     uint32_t allowance;
+    // the least of it that the program can do with, if that is less; 0 if it does not say
+    uint32_t least;
 };
 
 // Both return 0 or a negative number that identifies the check that failed.

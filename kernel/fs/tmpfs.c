@@ -4,6 +4,7 @@
 #include <string.h>
 #include <sys/stat.h>
 
+#include "board.h"
 #include "core/kmem.h"
 #include "core/ktime.h"
 #include "core/pmem.h"
@@ -411,7 +412,7 @@ static uint8_t *page_for_write(struct tmpfs_node *n, uint32_t index)
     if (slots_reach(n, index) != 0)
         return NULL;
     if (!n->pages[index]) {
-        n->pages[index] = pmem_alloc(PAGE);
+        n->pages[index] = pmem_alloc_far(PAGE, BOARD_POOL_KEPT);
         if (n->pages[index])
             memset(n->pages[index], 0, PAGE);
     }
@@ -565,7 +566,8 @@ static int tmpfs_statfs(struct mount *m, struct pimix_statfs *st)
 
     st->bsize = PAGE;
     st->blocks = pmem_total_pages();
-    st->bfree = st->bavail = pmem_free_pages();
+    st->bfree = pmem_free_pages();
+    st->bavail = st->bfree > BOARD_POOL_KEPT ? st->bfree - BOARD_POOL_KEPT : 0;
     st->files = fs->next_ino - 1;
     return 0;
 }

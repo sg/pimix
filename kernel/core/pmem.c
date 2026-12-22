@@ -43,16 +43,18 @@ void pmem_on_shortage(int (*give_up)(void))
     shortage = give_up;
 }
 
-static void *take(size_t need)
+static void *take(size_t need, int far)
 {
     void *result = NULL;
 
     preempt_disable();
     size_t run = 0;
-    for (size_t page = 0; page < page_count; page++) {
+    for (size_t i = 0; i < page_count; i++) {
+        size_t page = far ? page_count - 1 - i : i;
+
         run = is_used(page) ? 0 : run + 1;
         if (run == need) {
-            size_t first = page + 1 - need;
+            size_t first = far ? page : page + 1 - need;
 
             mark(first, need, 1);
             run_length[first] = (uint16_t)need;
@@ -65,18 +67,28 @@ static void *take(size_t need)
     return result;
 }
 
-void *pmem_alloc(size_t size)
+static void *alloc(size_t size, int far, size_t kept)
 {
     size_t need = (size + PMEM_PAGE_SIZE - 1) / PMEM_PAGE_SIZE;
-    void *result;
+    void *result = NULL;
 
     if (need == 0 || need > page_count)
         return NULL;
     // what is kept only to save time later is given up, a piece at a time, before the
     // caller is told there is no room
-    while (!(result = take(need)) && shortage && shortage())
+    while (!(free_count >= need + kept && (result = take(need, far))) && shortage && shortage())
         ;
     return result;
+}
+
+void *pmem_alloc(size_t size)
+{
+    return alloc(size, 0, 0);
+}
+
+void *pmem_alloc_far(size_t size, size_t kept)
+{
+    return alloc(size, 1, kept);
 }
 
 void pmem_free(void *p)

@@ -107,6 +107,19 @@ void uart_console_attach(const struct uart_client *c)
     irq_restore(state);
 }
 
+void uart_console_note(const char *s)
+{
+    uart_hw_t *hw = uart_get_hw(CONSOLE_UART);
+    uint32_t state = irq_save();
+
+    for (; *s; s++) {
+        while (hw->fr & UART_UARTFR_TXFF_BITS)
+            ;
+        hw->dr = (uint32_t)(unsigned char)*s;
+    }
+    irq_restore(state);
+}
+
 int uart_console_sending(void)
 {
     return !(uart_get_hw(CONSOLE_UART)->fr & UART_UARTFR_TXFE_BITS);

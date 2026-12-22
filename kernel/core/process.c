@@ -263,12 +263,63 @@ static void vector_copy(const char *const v[], unsigned count, uint32_t **slots,
     *(*slots)++ = 0;
 }
 
+static uint32_t whole_pages(size_t size)
+{
+    return (uint32_t)((size + PMEM_PAGE_SIZE - 1) & ~(size_t)(PMEM_PAGE_SIZE - 1));
+}
+
 static void image_free(struct image *im)
 {
     pmem_free(im->block);
     pmem_free(im->text_copy);
     program_put(im->program);
 }
+
+#if PIMIX_MEASURE
+#include <stdio.h>
+
+#include "drivers/uart.h"
+
+#define UNTOUCHED 0xa5c3a5c3u
+
+static void measure_start(const struct image *im)
+{
+    for (uint32_t *at = (uint32_t *)im->brk; at < (uint32_t *)im->sp; at++)
+        *at = UNTOUCHED;
+}
+
+// Reports, in bytes, a program's data, the most heap and stack it had (its arguments are at
+// the top of its stack), and how much of its kernel stack was used.
+static void measure_end(const struct process *p)
+{
+    const uint32_t *at = (const uint32_t *)((p->brk + 3) & ~3u), *end = (const uint32_t *)((uint32_t)p->block + p->block_size);
+    char line[96];
+
+    if (!p->task)
+        return;
+    while (at < end && *at == UNTOUCHED)
+        at++;
+    snprintf(line, sizeof line, "\x1e%s %u %u %u %u\x1f", p->name, (unsigned)(p->brk_min - (uint32_t)p->block),
+             (unsigned)(p->brk - p->brk_min), (unsigned)((uint32_t)end - (uint32_t)at),
+             (unsigned)(p->task->stack_size - task_stack_unused(p->task)));
+    uart_console_note(line);
+}
+
+static void measure_process(struct process *p, void *arg)
+{
+    (void)arg;
+    if (p->block && !p->lender)
+        measure_end(p);
+}
+
+void process_measure_all(void)
+{
+    process_each(measure_process, NULL);
+    sched_dump();
+}
+#endif
+
+#define LEFT_FOR_OTHERS (32 * 1024)
 
 static int image_build(const uint8_t *file, size_t size, const char *const argv[], const char *const envp[],
                        struct image *im)
@@ -295,15 +346,27 @@ static int image_build(const uint8_t *file, size_t size, const char *const argv[
     uintptr_t text = (uintptr_t)file + l.text_offset;
     if ((text - l.text_vaddr) % (l.text_align ? l.text_align : 1) != 0) {
         im->text_copy = pmem_alloc(l.text_size);
-        if (!im->text_copy)
+        if (!im->text_copy) {
+            process_current()->refused = l.text_size;
             return -ENOMEM;
+        }
         im->text_size = l.text_size;
         memcpy(im->text_copy, file + l.text_offset, l.text_size);
         text = (uintptr_t)im->text_copy;
     }
 
     im->block = pmem_alloc(im->block_size);
+    if (!im->block && l.least && l.least < allowance) {
+        // a program whose need depends on what it is given to do gets what there is in one
+        // piece, less some for whatever is to run beside it
+        size_t least = whole_pages(data_end + l.least + args), most = pmem_largest_free() * PMEM_PAGE_SIZE;
+
+        im->block_size = most > least + LEFT_FOR_OTHERS ? most - LEFT_FOR_OTHERS : least;
+        if (most >= least)
+            im->block = pmem_alloc(im->block_size);
+    }
     if (!im->block) {
+        process_current()->refused = im->block_size;
         image_free(im);
         return -ENOMEM;
     }
@@ -329,12 +392,10 @@ static int image_build(const uint8_t *file, size_t size, const char *const argv[
     frame[6] = (text + (l.entry - l.text_vaddr)) & ~1u;
     frame[7] = XPSR_THUMB;
     im->sp = (uint32_t)frame;
+#if PIMIX_MEASURE
+    measure_start(im);
+#endif
     return 0;
-}
-
-static uint32_t whole_pages(size_t size)
-{
-    return (uint32_t)((size + PMEM_PAGE_SIZE - 1) & ~(size_t)(PMEM_PAGE_SIZE - 1));
 }
 
 // Sets which memory the task's program may touch: the process's own, or its parent's for as
@@ -402,6 +463,10 @@ static void memory_release(struct process *p)
         p->lender = NULL;
         waitq_wake_all(&lender->child_wait);
     } else {
+#if PIMIX_MEASURE
+        if (p->block)
+            measure_end(p);
+#endif
         pmem_free(p->block);
         pmem_free(p->text_copy);
         program_put(p->program);
@@ -567,6 +632,9 @@ static int image_load(const char *path, const char *const argv[], const char *co
 {
     struct vnode *v;
     size_t size = 0;
+
+    process_current()->refused = 0;
+
     int err = vfs_lookup(path, 1, &v);
 
     if (err)

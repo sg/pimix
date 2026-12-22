@@ -16,6 +16,7 @@
 #include "core/sched.h"
 #include "fs/bootfs.h"
 #include "fs/dev.h"
+#include "board.h"
 #include "fs/pipe.h"
 #include "fs/tmpfs.h"
 #include "fs/vfs.h"
@@ -667,7 +668,7 @@ static void test_pipes(void)
     // what is written comes out in order, across the point where the buffer wraps round
     size_t sent = 0, received = 0;
     for (int round = 0; round < 40; round++) {
-        size_t n = 100 + (size_t)round * 37 % 900;
+        size_t n = 100 + (size_t)round * 37 % (BOARD_PIPE * 2 / 9);
 
         if (sent + n > sizeof out)
             break;
@@ -676,13 +677,13 @@ static void test_pipes(void)
         long got = vfs_read(fds[0], in + received, n / 2 + 1);
         CHECK(got == (long)(n / 2 + 1));
         received += (size_t)got;
-        if (sent - received > 3000) {
+        if (sent - received > BOARD_PIPE * 2 / 3) {
             got = vfs_read(fds[0], in + received, sizeof in - received);
             CHECK(got == (long)(sent - received));
             received += (size_t)got;
         }
     }
-    long rest = vfs_read(fds[0], in + received, sizeof in - received);
+    long rest = sent == received ? 0 : vfs_read(fds[0], in + received, sizeof in - received);
     CHECK(rest == (long)(sent - received));
     CHECK(memcmp(in, out, sent) == 0);
 
@@ -691,13 +692,13 @@ static void test_pipes(void)
     CHECK(vfs_fcntl(fds[1], PIMIX_F_SETFL, PIMIX_O_NONBLOCK) == 0);
     CHECK(vfs_read(fds[0], in, 10) == -EAGAIN);
     CHECK(vfs_read(fds[0], in, 0) == 0);
-    CHECK(vfs_write(fds[1], out, sizeof out) == 4096);
+    CHECK(vfs_write(fds[1], out, sizeof out) == BOARD_PIPE);
     CHECK(vfs_write(fds[1], out, 1) == -EAGAIN);
     CHECK(vfs_read(fds[0], in, 100) == 100);
     // a small write goes in whole or not at all
     CHECK(vfs_write(fds[1], out, 200) == -EAGAIN);
     CHECK(vfs_write(fds[1], out, 100) == 100);
-    CHECK(vfs_read(fds[0], in, sizeof in) == 4096 && memcmp(in, out + 100, 3996) == 0);
+    CHECK(vfs_read(fds[0], in, sizeof in) == BOARD_PIPE && memcmp(in, out + 100, BOARD_PIPE - 100) == 0);
 
     // when the writing end is closed, what was written can still be read, and then the file ends
     int writer2 = vfs_dup(fds[1], 0, 0);

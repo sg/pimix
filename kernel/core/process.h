@@ -55,6 +55,8 @@ struct process {
     size_t text_size;
     // the whole executable file in the pool, for one whose bytes are not in flash
     struct program *program;
+    // how large a piece of the pool the last program it tried to start was refused, or 0
+    size_t refused;
     // for a process made by vfork() that has not yet run a program of its own: the parent,
     // whose memory it is running in and who sleeps until it has stopped doing so
     struct process *lender;
@@ -152,5 +154,11 @@ void process_times(struct pimix_tms *tms);
 // Moves the end of the calling process's heap, as brk() does; returns the end, which is
 // unchanged if addr was refused.
 uint32_t process_brk(uint32_t addr);
+
+#if PIMIX_MEASURE
+// Reports what the processes there are have used, for when the machine is about to stop, and
+// the kernel's tasks.
+void process_measure_all(void);
+#endif
 
 #endif

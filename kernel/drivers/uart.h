@@ -14,6 +14,9 @@ void uart_console_kick(void);
 // about to stop.
 void uart_console_flush(void);
 
+// Sends a string at once, in the middle of whatever else is being sent.
+void uart_console_note(const char *s);
+
 // A second user of the same UART, which the terminal in uart_tty.c is: its functions are
 // called with interrupts disabled, and from the interrupt handler.
 struct uart_client {

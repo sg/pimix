@@ -5,11 +5,13 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "board.h"
+
 // Kernel messages, cut short at 255 characters and with no floating-point conversions, go into
 // a buffer that keeps the most recent KLOG_SIZE bytes; the console sends them from there
 // without kprintf() waiting, so kprintf() can be called anywhere, and skips the oldest when it
 // falls a whole buffer behind.
-#define KLOG_SIZE 8192
+#define KLOG_SIZE BOARD_LOG
 
 void kprintf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void kvprintf(const char *fmt, va_list ap);
