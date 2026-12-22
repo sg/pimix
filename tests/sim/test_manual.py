@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 import cards
-from board import BUILD
+from board import BUILD, needs
 from simulator import REPO, UF2, Simulator
 
 TREE = os.path.join(BUILD, "card")
@@ -18,6 +18,7 @@ SERIAL_PROMPT = r"(?m)^/\S* # $"
 SCREEN_PROMPT = r"(?m)^/\S* #$"
 
 
+@needs("room_for_man")
 @unittest.skipUnless(os.path.isdir(PAGES), "build/card has no manual pages; run ./build.sh card")
 class ManualTest(unittest.TestCase):
     @classmethod

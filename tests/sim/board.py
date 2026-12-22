@@ -17,7 +17,7 @@ class Plus2W:
     serial_waits = False
     adc_pin = 42
     button = supply_voltage = scrollback = room_for_pictures = trials = True
-    large_shell = large_tmp = True
+    large_shell = large_tmp = room_for_man = True
     greeting = "Welcome to Pimix.\n"
 
 
@@ -27,7 +27,7 @@ class Pico2W:
     serial_waits = True
     adc_pin = 28
     button = supply_voltage = scrollback = room_for_pictures = trials = False
-    large_shell = large_tmp = False
+    large_shell = large_tmp = room_for_man = False
     greeting = "\nPress Enter for a shell.\n\nWelcome to Pimix.\n"
 
 
