@@ -68,10 +68,16 @@ third_party/fetch.sh    # once: clones picolibc, sbase and the C compiler at fix
 ```
 
 `PIMIX_BOARD=pico2w` before any of these builds for the Raspberry Pi Pico 2 W instead, in
-`build-pico2w`, where the image is `pimix-pico2w.uf2`. That build is being worked on and is not yet of
-much use: the board has no PSRAM, so programs share 272 KB of SRAM, in which `man`, the compiler
-and many pipelines do not fit and `ls` fails on a directory as large as `/bin`. It has run in
-picocalc-sim and not on a board. What differs between the two boards is in `boards/`.
+`build-pico2w`, where the image is `pimix-pico2w.uf2`. That build is still being worked on, and has run
+in picocalc-sim and not on a board. The board has no PSRAM, so programs, `/tmp` and the card's cache
+share 304 KB of SRAM. The shell, the utilities and the network's programs run in that, with a
+pipeline of six commands beside `telnetd`, `httpd` and someone logged in; `man` and scrolling back do not
+work yet, the C compiler is left out, and a shell on any terminal but the screen's first is started
+only when the terminal is used. What differs between the two boards is in `boards/`: `board.h` for the
+kernel, and `memory` for how much heap and stack each program is given. To see what programs really
+use, build with `-DPIMIX_MEASURE=ON` in a directory of its own, and run the tests with `PIMIX_BUILD`
+set to that directory and `PIMIX_MEASURED` to a file, which gets a line for each program that ends:
+its data, heap, stack and kernel stack in bytes.
 
 A program of your own is built with `tools/pimix-cc`, which takes the options of `gcc`:
 
@@ -655,6 +661,10 @@ for a name and password, put the word `login` after its line in `/etc/ttys`:
 ```
 tty0   linux   login
 ```
+
+The word `wait` there has the shell started only once someone is at the terminal: when it is first
+shown on the screen, or when Enter is pressed on the serial port. It then takes no memory until it
+is used, nor after its shell has ended.
 
 The accounts are in `/etc/passwd` and `/etc/group`, and what is kept of each password in
 `/etc/shadow`, which only root can read. All of `/etc` is in memory and starts afresh at every
