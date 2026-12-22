@@ -355,7 +355,8 @@ int main(int argc, char **argv)
 
             m.name = (char *)base_name(argv[i]);
             m.bytes = slurp(argv[i], &m.size);
-            int at = find(m.name);
+            // q adds to the end without looking, so an archive may then hold a name twice
+            int at = operation == 'r' ? find(m.name) : -1;
             if (at >= 0) {
                 members[at] = m;
             } else {
@@ -377,7 +378,7 @@ int main(int argc, char **argv)
             memmove(&members[at], &members[at + 1], (count - at - 1) * sizeof *members);
             count--;
             if (verbose)
-                printf("d - %s\n", argv[i]);
+                printf("d - %s\n", base_name(argv[i]));
         }
         save();
         break;

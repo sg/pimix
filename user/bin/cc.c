@@ -141,7 +141,8 @@ int main(int argc, char **argv)
         }
     }
     if (inputs.count == 0) {
-        fprintf(stderr, "usage: cc [-c | -E] [-o FILE] [-I DIR] [-D NAME[=VALUE]] [-O[N]] [-v] [-l NAME] FILE...\n");
+        fprintf(stderr, "usage: cc [-c | -E] [-o FILE] [-I DIR] [-D NAME[=VALUE]] [-U NAME] [-O[N]] [-g] [-w]\n"
+                        "          [-v] [-L DIR] [-l NAME] [-Wl,OPTION,...] FILE...\n");
         return 2;
     }
     if (mode != 'l' && output && sources > 1) {

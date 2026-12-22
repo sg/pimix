@@ -52,7 +52,7 @@ static void fail(const char *fmt, ...)
 static void usage(void)
 {
     fprintf(stderr, "usage: mkfs.ext2 [-b blocksize] [-i bytes-per-inode] [-L label] [-q] device [blocks]\n");
-    exit(1);
+    exit(2);
 }
 
 static void write_at(uint64_t offset, const void *buf, size_t n)

@@ -138,6 +138,9 @@ class CompilerTest(unittest.TestCase):
                      "int main(void) { printf(\"%%d\\\\n\", twice(thrice(7))); return 0; }\\n' > main.c")
         self.assertEqual(self.command("cc -c twice.c thrice.c; echo $?"), "0\n")
         self.assertEqual(self.command("ar rcs libtimes.a twice.o thrice.o; ar t libtimes.a"), "twice.o\nthrice.o\n")
+        # q adds at the end even when the name is there; d takes the first of a name out
+        self.assertEqual(self.command("cp libtimes.a q.a; ar q q.a twice.o; ar t q.a; ar dv q.a /tmp/twice.o; ar t q.a"),
+                         "twice.o\nthrice.o\ntwice.o\nd - twice.o\nthrice.o\ntwice.o\n")
         self.assertEqual(self.command("cc -o times main.c -L. -ltimes && ./times"), "42\n")
         self.assertEqual(self.command("cc -o add3 /mnt/sd/src/add3.c /mnt/sd/src/add3.s && ./add3"), "42\n")
         # a library member that nothing needs is left out
@@ -167,6 +170,10 @@ class CompilerTest(unittest.TestCase):
         self.assertIn("cc -O1 -c twice.c\n", said)
         self.assertNotIn("thrice.c", said)
         self.assertIn("cc -o times main.o -L. -ltimes\n", said)
+        # -t touches what is out of date, and none of what it is made from
+        said = self.command("sleep 1; touch twice.c; make -t; make -q; echo $?")
+        self.assertEqual(said, "touch twice.o\ntouch libtimes.a\ntouch times\n0\n")
+        self.assertEqual(self.command("make -f nothing; echo $?"), "make: error: nothing: No such file or directory\n1\n")
 
     def test_rebuilding_cat(self):
         """One of sbase's programs, compiled again here against the library the host built."""

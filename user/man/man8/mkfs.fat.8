@@ -38,7 +38,10 @@ The options are:
 .It Fl F Cm 16 | Cm 32
 Make FAT16 or FAT32, or fail if that cannot be done.
 .It Fl n Ar label
-Give the file system a label of 1 to 11 characters.
+Give the file system a label of 1 to 11 characters, which does not begin
+with a space and has none of
+.Ql \&"*+,./:;<=>?[\e]| .
+Letters are made capitals.
 Small letters are made capitals; it cannot begin with a space or have any
 of these: " * + , . / : ; < = > ? [ \e ] |
 .It Fl s Ar sectors

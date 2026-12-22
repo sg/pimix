@@ -70,8 +70,10 @@ A member of the same name is replaced where it is; others are added at the
 end.
 A member's name is the last part of the file's path.
 .It Cm q
-The same as
-.Cm r .
+Add each
+.Ar file
+at the end of the archive, making the archive if there is none, without
+looking for a member of the same name; the archive may then hold two.
 .It Cm d
 Take the members given out of the archive.
 If one is not there, the archive is not changed.

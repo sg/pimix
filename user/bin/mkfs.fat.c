@@ -296,7 +296,7 @@ int main(int argc, char *argv[])
             break;
         case 'n':
             if (label_set(label, optarg) < 0) {
-                fprintf(stderr, "mkfs.fat: a label is 1 to 11 letters, digits and spaces\n");
+                fprintf(stderr, "mkfs.fat: a label is 1 to 11 characters, not beginning with a space, and none of \"*+,./:;<=>?[\\]|\n");
                 return 2;
             }
             labelled = 1;

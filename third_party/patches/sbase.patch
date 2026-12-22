@@ -22,6 +22,23 @@ index 36eb409..563fe9c 100644
  			eprintf("ftruncate:");
  		if (lseek(ofd, seek * ibs, SEEK_SET) < 0)
  			eprintf("lseek:");
+diff --git a/grep.c b/grep.c
+index 8ca6d51..9d41719 100644
+--- a/grep.c
++++ b/grep.c
+@@ -131,8 +131,11 @@ grep(FILE *fp, const char *str)
+ 			}
+ 		}
+ 	}
+-	if (mode == 'c')
++	if (mode == 'c') {
++		if (!hflag && (many || Hflag))
++			printf("%s:", str);
+ 		printf("%ld\n", c);
++	}
+ end:
+ 	if (ferror(fp)) {
+ 		weprintf("%s: read error:", str);
 diff --git a/ls.c b/ls.c
 index f6ff434..b8e6563 100644
 --- a/ls.c
@@ -35,6 +52,74 @@ index f6ff434..b8e6563 100644
  	else if (hflag)
  		printf("%10s ", humansize(ent->size));
  	else
+diff --git a/make/main.c b/make/main.c
+index e7e81fd..b59ff1c 100644
+--- a/make/main.c
++++ b/make/main.c
+@@ -97,7 +97,7 @@ sighandler(int signo)
+ static void
+ usage(void)
+ {
+-	fputs("usage: make [-eiknprSstd] [-f file] [-j jobs] "
++	fputs("usage: make [-eiknpqrSstd] [-f file] [-j jobs] "
+ 	      "[macro=value ...] [target ...]\n",
+ 	      stderr);
+ 	exit(EXIT_FAILURE);
+@@ -300,7 +300,8 @@ parsemakefiles(char **argv)
+ 			if (c == 'f') {
+ 				if (strcmp(arg, "-") == 0)
+ 					arg = NULL;
+-				parse(arg);
++				if (!parse(arg))
++					error("%s: %s", arg, strerror(errno));
+ 				hasmake = 1;
+ 			}
+ 		}
+diff --git a/make/rules.c b/make/rules.c
+index 7f7c0fd..21f9034 100644
+--- a/make/rules.c
++++ b/make/rules.c
+@@ -294,27 +294,6 @@ touch(char *name, int ignore, int silence)
+ 	return r;
+ }
+ 
+-static int
+-touchdeps(Target *tp, int ignore, int silent)
+-{
+-	int r;
+-	Target **p;
+-
+-	if (tp->req) {
+-		r = touch(tp->req, silent, ignore);
+-		if (r)
+-			return r;
+-	}
+-
+-	for (p = tp->deps; p && *p; ++p) {
+-		r = touch((*p)->name, silent, ignore);
+-		if (r)
+-			return r;
+-	}
+-
+-	return 0;
+-}
+-
+ static int
+ run(Target *tp)
+ {
+@@ -340,12 +319,6 @@ run(Target *tp)
+ 		}
+ 	}
+ 
+-	if (tflag) {
+-		r = touchdeps(tp, ignore, silent);
+-		if (r)
+-			return r;
+-	}
+-
+ 	for (i = 0; i < tp->nactions; i++) {
+ 		struct action *p;
+ 
 diff --git a/od.c b/od.c
 index d0ff13f..45d67c8 100644
 --- a/od.c
