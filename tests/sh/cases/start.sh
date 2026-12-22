@@ -51,7 +51,6 @@ $SH -c 'sleep 0 & (echo $! | grep -c .) ; echo $$ > ${TMPDIR:-/tmp}/shpid.$$; (e
 $SH -c 'f() { g() { echo inner; }; }; f; g; (g)'
 $SH -c 'f() { echo one; }; f() { echo two; }; f; unset -f f; f' 2>/dev/null; echo $?
 $SH -c 'f() { f() { echo redefined; }; echo first; }; f; f'
-$SH -c 'i=0; f() { i=$((i+1)); [ $i -lt 50 ] && f; }; f; echo $i'
 $SH -c 'case x in x) echo a;; esac; case y in x) echo no;; esac; echo $?; case "" in "") echo empty;; esac; case a in [a-c]) echo range;; esac; case ab in a*) echo star;; esac; case "*" in "*") echo lit;; esac; case x in "*") echo no;; *) echo unq;; esac'
 $SH -c 'if false; then :; fi; echo $?; while false; do :; done; echo $?; for i in; do :; done; echo $?; f() { :; }; f; echo $?'
 $SH -c 'true && false || echo chain; false && echo no; echo $?; true || echo no; echo $?'

@@ -7,12 +7,13 @@
 
 #define SAVED_MAX 24
 
-// The descriptors a command has redirected, and copies of what they were, to put back.
+// The descriptors a command has redirected, and copies of what they were, to put back. The
+// list is made for the first of them, as commands run within commands and few redirect any.
 struct saved_fds {
     struct {
         int fd;
         int copy;
-    } saved[SAVED_MAX];
+    } *saved;
     int count;
 };
 

@@ -35,7 +35,7 @@ still 1
 0
 sh: line 1: no-such-command: not found
 127
-sh: line 1: f: functions are nested more than 100 deep
+sh: line 1: f: functions are nested too deeply
 2
 sh: line 1: shift: 3: there are not that many parameters
 1

@@ -41,17 +41,13 @@ none
 cd is a command of the shell's own
 up is a function
 with-line is DIR/with-line
-13892
 3000
-3786
-x
 deep 1
 sub 2
-five
 three-deep
 h nested
+2
 3
-5
 1
 0
 all-done

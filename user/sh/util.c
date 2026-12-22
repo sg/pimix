@@ -84,10 +84,13 @@ char *xstrdup(const char *s)
     return xstrndup(s, strlen(s));
 }
 
-static void buf_room(struct buf *b, size_t more)
+void buf_room(struct buf *b, size_t more)
 {
     if (b->len + more + 1 > b->cap) {
-        b->cap = (b->len + more + 1) * 2 + 16;
+        size_t need = b->len + more + 1;
+
+        // by a quarter, as the old and the new are both held while one is copied to the other
+        b->cap = need + need / 4 + 16;
         b->s = xrealloc(b->s, b->cap);
     }
 }
@@ -153,7 +156,9 @@ struct arena {
     struct chunk *chunks;
 };
 
-#define CHUNK_SIZE 2000
+// the first is small, since each function defined has an arena of its own and most are short
+#define CHUNK_FIRST 240
+#define CHUNK_MOST  2000
 
 struct arena *arena_new(void)
 {
@@ -180,7 +185,12 @@ void *arena_alloc(struct arena *a, size_t n)
 {
     n = (n + 7) & ~(size_t)7;
     if (!a->chunks || a->chunks->used + n > a->chunks->size) {
-        size_t size = n > CHUNK_SIZE ? n : CHUNK_SIZE;
+        size_t size = a->chunks ? a->chunks->size * 2 : CHUNK_FIRST;
+
+        if (size > CHUNK_MOST)
+            size = CHUNK_MOST;
+        if (size < n)
+            size = n;
         struct chunk *c = xmalloc(sizeof *c + size);
 
         c->next = a->chunks;

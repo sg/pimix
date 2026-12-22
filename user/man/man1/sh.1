@@ -592,7 +592,8 @@ options not listed above, and the ! that repeats a line from the history.
 .El
 .Sh CAVEATS
 A pipeline may have up to 24 commands, a line 16 here-documents, and the
-shell 32 jobs; functions may call each other up to 100 deep.
+shell 32 jobs; functions may call each other up to 100 deep, or fewer on a board
+without PSRAM, where the shell has less memory.
 .Sh SEE ALSO
 .Xr echo 1 ,
 .Xr env 1 ,

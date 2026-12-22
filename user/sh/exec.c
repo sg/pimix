@@ -18,6 +18,10 @@
 
 struct shell sh;
 
+// execute() calls itself for a command within a command, so what it calls has to keep its
+// variables in a frame of its own and not have the compiler add them to execute()'s.
+#define APART __attribute__((noinline))
+
 // ---- descriptors
 
 // Descriptors the shell keeps for itself are moved up here, out of the way of the ones
@@ -31,6 +35,7 @@ void fds_save(struct saved_fds *s, int fd)
 
     int copy = fcntl(fd, F_DUPFD_CLOEXEC, FD_KEEP);
 
+    s->saved = xrealloc(s->saved, (size_t)(s->count + 1) * sizeof *s->saved);
     s->saved[s->count].fd = fd;
     // one that was not open is closed again afterwards
     s->saved[s->count].copy = copy;
@@ -50,6 +55,8 @@ void fds_restore(struct saved_fds *s)
             close(fd);
         }
     }
+    free(s->saved);
+    s->saved = NULL;
 }
 
 // Keeps what was redirected as it is now, for exec with no command.
@@ -58,6 +65,8 @@ static void fds_forget(struct saved_fds *s)
     while (s->count > 0)
         if (s->saved[--s->count].copy >= 0)
             close(s->saved[s->count].copy);
+    free(s->saved);
+    s->saved = NULL;
 }
 
 // Puts an open descriptor in the place of fd, remembering what was there.
@@ -375,7 +384,7 @@ static pid_t spawn_program(char **argv, char **assigned, int *status)
         free(with);
     }
     if (err) {
-        warn("%s: %s", argv[0], strerror(err));
+        warn("%s: %s", argv[0], spawn_error(err));
         *status = err == ENOENT ? 127 : 126;
         pid = -1;
     }
@@ -457,7 +466,7 @@ static pid_t spawn_subshell(const char *text, int unparsed)
     free(env);
     free(argv);
     if (err) {
-        warn("%s: %s", self_path(), strerror(err));
+        warn("%s: %s", self_path(), spawn_error(err));
         pid = -1;
     }
     if (state[0] >= 0) {
@@ -710,6 +719,27 @@ int local_save(const char *name)
 }
 
 #define FUNCTION_DEPTH_MAX 100
+// what one more function, and the largest command in it, may need of the stack
+#define FUNCTION_STACK (6 * 1024)
+
+const char *spawn_error(int err)
+{
+#ifdef __pimix__
+    return posix_spawn_strerror_np(err);
+#else
+    return strerror(err);
+#endif
+}
+
+int too_deep(void)
+{
+#ifdef __pimix__
+    // the stack ends where the heap does, and going past that ends the shell
+    if ((char *)__builtin_frame_address(0) - (char *)sbrk(0) < FUNCTION_STACK)
+        return 1;
+#endif
+    return sh.function_depth >= FUNCTION_DEPTH_MAX;
+}
 
 static int call_function(struct function *f, int argc, char **argv)
 {
@@ -718,8 +748,8 @@ static int call_function(struct function *f, int argc, char **argv)
     struct locals mine = { NULL, 0 }, *outer = locals;
 
     // a function that calls itself without end would otherwise run the shell out of stack
-    if (sh.function_depth >= FUNCTION_DEPTH_MAX) {
-        warn("%s: functions are nested more than %d deep", argv[0], FUNCTION_DEPTH_MAX);
+    if (too_deep()) {
+        warn("%s: functions are nested too deeply", argv[0]);
         sh.fatal = 1;
         return 1;
     }
@@ -891,10 +921,10 @@ static int flatten(struct node *n, struct node **list, int count)
     return count;
 }
 
-static int run_pipeline(struct node *n)
+static APART int run_pipeline(struct node *n)
 {
     struct node *elements[PIPELINE_MAX];
-    struct prepared prepared[PIPELINE_MAX];
+    struct prepared *prepared;
     pid_t pids[PIPELINE_MAX];
     int statuses[PIPELINE_MAX];
     int count = flatten(n, elements, 0);
@@ -903,6 +933,7 @@ static int run_pipeline(struct node *n)
         warn("too many commands in one pipeline");
         return 1;
     }
+    prepared = xmalloc((size_t)count * sizeof *prepared);
     for (int i = 0; i < count; i++)
         prepare(elements[i], &prepared[i]);
 
@@ -984,6 +1015,7 @@ static int run_pipeline(struct node *n)
         statuses[count - 1] = last;
     for (int i = 0; i < count; i++)
         prepared_free(&prepared[i]);
+    free(prepared);
     return failed ? 1 : statuses[count - 1];
 }
 
@@ -1088,7 +1120,7 @@ static int run_case(struct node *n)
 }
 
 // Runs a compound command here in the shell, with its redirections in force.
-static int run_compound(struct node *n)
+static APART int run_compound(struct node *n)
 {
     struct saved_fds saved = { .count = 0 };
     int status = 0;
@@ -1133,7 +1165,7 @@ static int run_compound(struct node *n)
 
 // A command followed by &: started and not waited for, with nothing to read unless it says
 // what.
-static int run_background(struct node *n)
+static APART int run_background(struct node *n)
 {
     struct saved_fds saved = { .count = 0 };
     struct prepared p;
@@ -1163,6 +1195,17 @@ static int run_background(struct node *n)
     return job_background(job, status);
 }
 
+static APART int run_simple(struct node *n)
+{
+    struct prepared p;
+    int status;
+
+    prepare(n, &p);
+    status = run_prepared(&p);
+    prepared_free(&p);
+    return status;
+}
+
 int execute(struct node *n)
 {
     int status = 0, checked = 0;
@@ -1176,27 +1219,15 @@ int execute(struct node *n)
     }
     sh.line = n->line;
     switch (n->kind) {
-    case N_SIMPLE: {
-        struct prepared p;
-
-        prepare(n, &p);
-        status = run_prepared(&p);
-        prepared_free(&p);
+    case N_SIMPLE:
+    case N_SUBSHELL:
+        status = run_simple(n);
         checked = 1;
         break;
-    }
     case N_PIPE:
         status = run_pipeline(n);
         checked = 1;
         break;
-    case N_SUBSHELL: {
-        struct prepared p;
-
-        prepare(n, &p);
-        status = run_prepared(&p);
-        checked = 1;
-        break;
-    }
     case N_NOT:
         sh.no_errexit++;
         status = !execute(n->left);

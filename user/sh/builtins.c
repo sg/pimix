@@ -569,6 +569,12 @@ static int b_dot(int argc, char **argv)
         warn(".: %s: %s", argv[1], strerror(errno));
         return sh.interactive ? 1 : (sh.unwind = U_EXIT, sh.status = 127);
     }
+    if (too_deep()) {
+        warn(".: %s: files are nested too deeply", argv[1]);
+        close(fd);
+        sh.fatal = 1;
+        return 1;
+    }
     int keep = fcntl(fd, F_DUPFD_CLOEXEC, 10);
     if (keep >= 0) {
         close(fd);
@@ -618,7 +624,7 @@ static int b_exec(int argc, char **argv)
         free(env);
         free(path);
     }
-    warn("exec: %s: %s", argv[1], err == ENOENT ? "not found" : strerror(err));
+    warn("exec: %s: %s", argv[1], err == ENOENT ? "not found" : spawn_error(err));
     sh.status = err == ENOENT ? 127 : 126;
     // a script has nothing to go on with
     if (!sh.interactive)

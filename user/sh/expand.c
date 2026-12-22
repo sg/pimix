@@ -42,6 +42,11 @@ static void add(struct expansion *e, int c, int kind)
 
 static void add_string(struct expansion *e, const char *s, int kind)
 {
+    size_t n = strlen(s);
+
+    // all at once, as two that grow by turns are each moved every time
+    buf_room(&e->chars, n);
+    buf_room(&e->kinds, n);
     for (; *s; s++)
         add(e, (unsigned char)*s, kind);
 }
@@ -805,6 +810,7 @@ static char *to_string(const struct expansion *e, int pattern)
     struct buf out = { 0 };
 
     buf_reset(&out);
+    buf_room(&out, e->chars.len);
     for (size_t i = 0; i < e->chars.len; i++) {
         int c = (unsigned char)e->chars.s[i], kind = e->kinds.s[i];
 

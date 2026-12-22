@@ -24,6 +24,8 @@ struct buf {
     size_t len;
     size_t cap;
 };
+// Makes sure that there is room for so many more characters.
+void buf_room(struct buf *b, size_t more);
 void buf_putc(struct buf *b, int c);
 void buf_put(struct buf *b, const char *s, size_t n);
 void buf_puts(struct buf *b, const char *s);
@@ -205,6 +207,11 @@ struct shell {
 extern struct shell sh;
 
 int execute(struct node *n);
+// Whether there is too little left of the stack for one more function or file to be run within
+// those that are running.
+int too_deep(void);
+// What to say of an error that kept a program from being started.
+const char *spawn_error(int err);
 // Parses and runs everything an input holds; returns the last status.
 int run_input(struct input *in);
 // Runs text as a subshell would and returns what it wrote, without the newlines at its end.

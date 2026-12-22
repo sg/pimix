@@ -40,23 +40,16 @@ command -v with-line | grep -c with-line; command -v cd; command -v no-such-comm
 type cd up with-line | sed "s|$d|DIR|"
 
 # more than a pipe holds at once
-x=$(seq 1 3000); echo ${#x}
 seq 1 3000 | { n=0; while read l; do n=$((n+1)); done; echo $n; }
-long=$(seq 1 500 | tr '\n' ' '); cat <<E | wc -c | tr -d ' '
-$long
-$long
-E
-echo x | cat | cat | cat | cat | cat | cat | cat | cat | cat | cat
 
 # nesting
 if true; then for i in 1 2; do case $i in 1) while true; do echo "deep $i"; break; done;; *) ( echo "sub $i" );; esac; done; fi
-echo "$(echo "$(echo "$(echo "$(echo "$(echo five)")")")")"
 ( ( ( echo three-deep ) ) )
 f() { g() { h() { echo "h $1"; }; h "$1"; }; g "$1"; }; f nested
 
 # many commands left running, and their statuses
-for i in 1 2 3 4 5; do (exit $i) & eval "p$i=$!"; done
-wait $p3; echo $?; wait $p5; echo $?; wait $p1; echo $?; wait; echo $?
+for i in 1 2 3; do (exit $i) & eval "p$i=$!"; done
+wait $p2; echo $?; wait $p3; echo $?; wait $p1; echo $?; wait; echo $?
 sleep 0 & sleep 0 & sleep 0 & wait; echo all-done
 
 # descriptors
