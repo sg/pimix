@@ -19,13 +19,17 @@ add_custom_command(OUTPUT ${KILO_SIZED}
 # Pimix's own small programs, each of one source file. Some are given more memory than most:
 # fsck.ext2 keeps a bit for every block and a byte for every inode, which comes to 2 MB for a
 # file system of 40 GB; mkfs.ext2 keeps 32 bytes for every group of blocks; ld keeps every
-# object file it links and the index of every library, and ar the whole of an archive.
+# object file it links and the index of every library, ar the whole of an archive, more the
+# whole of the text it shows, so that it can go back through it, and man a page's tables and
+# macros, and the files and macros it is reading within each other.
 file(GLOB BIN_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/bin/*.c)
 file(GLOB BIN_HEADERS CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/bin/*.h)
 set(BIN_MEMORY_fsck.ext2 2M)
 set(BIN_MEMORY_mkfs.ext2 128K)
 set(BIN_MEMORY_ld 1M)
 set(BIN_MEMORY_ar 1M)
+set(BIN_MEMORY_more 512K)
+set(BIN_MEMORY_man 256K)
 set(BIN_FILES)
 foreach(source ${BIN_SOURCES})
     # a program's name may have a dot of its own, as mkfs.ext2 has

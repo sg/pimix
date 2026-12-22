@@ -1,0 +1,133 @@
+.Dd December 22, 2026
+.Dt MAN 1
+.Os Pimix
+.Sh NAME
+.Nm man
+.Nd show the manual pages
+.Sh SYNOPSIS
+.Nm
+.Op Fl W
+.Op Ar section
+.Ar name ...
+.Nm
+.Fl k
+.Ar word ...
+.Nm
+.Fl w
+.Op Ar section
+.Ar name ...
+.Nm
+.Op Fl W
+.Fl l
+.Ar file ...
+.Sh DESCRIPTION
+.Nm
+formats the manual page for each
+.Ar name
+and shows it.
+Written to a terminal, a page is formatted to the terminal's width, with
+bold and underlined words, and goes through a pager:
+.Ev MANPAGER ,
+or else
+.Ev PAGER ,
+or else
+.Xr more 1 .
+Written anywhere else, it is plain text 78 columns wide, or as wide as
+.Ev COLUMNS
+says.
+The size of the window of a terminal program on the serial port is not known
+until
+.Xr stty 1
+gives it, as in
+.Ql stty rows 40 cols 100 ;
+until then pages there are 78 columns wide.
+.Pp
+A page is looked for in each directory of
+.Ev MANPATH
+as
+.Pa man Ns Ar section Ns / Ns Ar name . Ns Ar section ,
+in sections 1, 8, 6, 4, 5, 7, 2, 3 and 9 in that order unless a
+.Ar section
+is given.
+If there is no such file, the names in the NAME section of each page are
+looked through, so that one page can describe several programs, as
+.Xr reboot 8
+does
+.Nm halt
+and
+.Nm poweroff .
+.Pp
+The options are:
+.Bl -tag -width Ds
+.It Fl k
+List the pages whose names or one-line descriptions have one of the
+.Ar word Ns s
+in them, ignoring case.
+.It Fl l
+Format the files given, rather than looking for pages by name.
+A
+.Ar name
+with a
+.Sq /
+in it is taken as a file anyway.
+.It Fl W
+Say on standard error what in a page could not be formatted.
+.It Fl w
+Say which file each page is in, rather than showing it.
+.El
+.Pp
+A page may be written in mdoc, the language of BSD's manual pages and
+sbase's, or in man, the older one that most other manual pages are written
+in.
+.Nm
+formats what manual pages for programs use, not the whole of roff:
+.Xr mdoc 7
+and
+.Xr man 7
+on another system describe the two.
+Of roff itself it takes strings, number registers, macros a page defines,
+conditions, other files read in with
+.Ql .so ,
+and tables written for tbl.
+A file that is only
+.Ql .so man1/other.1
+shows the page in
+.Pa man1/other.1 ,
+looked for from the directory above the page's.
+.Sh ENVIRONMENT
+.Bl -tag -width MANPAGER
+.It Ev COLUMNS
+The width to format to when not writing to a terminal.
+.It Ev MANPAGER , Ev PAGER
+The pager, run with
+.Xr sh 1 .
+.It Ev MANPATH
+The directories to look for pages in, separated by colons;
+.Pa /usr/share/man
+if not set.
+.It Ev TERM
+If
+.Dq dumb ,
+no bold or underlined words.
+.El
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa /usr/share/man
+The pages, which are on the SD card.
+.El
+.Sh EXIT STATUS
+.Nm
+exits 0 if every page was found, and 1 if one was not.
+.Sh EXAMPLES
+Show the page for
+.Xr ls 1 :
+.Dl $ man ls
+.Pp
+Find the pages that have to do with the network:
+.Dl $ man -k network
+.Pp
+Look at a page being written, as it will be shown:
+.Dl $ man -l mytool.1
+.Sh SEE ALSO
+.Xr more 1 ,
+.Xr stty 1

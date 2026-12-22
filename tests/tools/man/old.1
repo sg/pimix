@@ -1,0 +1,146 @@
+'\" t
+.\" A page in man(7), the older language of manual pages, that uses everything man formats of
+.\" it, with the parts of roff that such pages use.  tests/tools/man.sh checks it against
+.\" old.txt.
+.de Ex
+.  nf
+.  in +4
+..
+.de Ee
+.  in
+.  fi
+..
+.de Qu
+\\$2\(lq\\$1\(rq\\$3
+..
+.ds Pr \fBold\fP
+.ds Aq \(aq
+.nr Lv 2
+.if n \{\
+.  ds Te on a terminal
+.\}
+.if t \{\
+.  ds Te on paper
+.  nr Lv 9
+.\}
+.ie \n(.g .ds Gr groff's
+.el .ds Gr roff's
+.TH OLD 1 "December 22, 2026" "Pimix" "Pimix Manual"
+.SH NAME
+old \- a page in the older language
+.SH SYNOPSIS
+.SY old
+.OP \-a
+.OP \-o file
+.RI [ name ...]
+.YS
+.SY old
+.B \-\-version
+.YS
+.SH DESCRIPTION
+\*(Pr shows what
+.BR man (1)
+makes of a page written in man(7), \*(Te, at level \n(Lv, with \*(Gr
+registers.
+Words may be in
+.B bold
+or
+.IR "italic type" ,
+or change
+.BI font s
+within themselves, as \fBhere\fP and \fIhere\fR.
+A reference may be made with
+.MR more 1 .
+.PP
+A sentence that ends a line is followed by two spaces.
+That is not so for e.g.\&
+an abbreviation, or for a quotation such as
+.Qu "this one." ( ).
+Characters may be named: \(em, \[u2014], \(:a, \*(Aq and \(bu.
+.SS "Options"
+.TP
+.B \-a
+Shows all of it.
+.TP
+.BI \-o " file"
+Writes to
+.I file
+rather than to the standard output.
+.TP
+.B \-\-a\-long\-option
+Has a tag too wide for the indent, so this goes on the next line.
+.TP
+.B \-l
+.TQ
+.B \-\-list
+Two tags with the same text.
+.TP 4
+.B \-x
+Has a narrower indent.
+.SS Lists
+.IP \(bu 2
+The first item, with a bullet, and enough text to go on to a second line.
+.IP \(bu
+The second, as far in.
+.PD 0
+.IP 1. 4
+One.
+.IP 2.
+Two, with no blank line before it.
+.PD
+.IP "" 4
+A paragraph with no tag, as far in as the last.
+.HP
+A hanging paragraph, whose lines after the first are indented, as
+this one's second line is.
+.PP
+Before an inset.
+.RS
+In an inset, as far in as a tagged paragraph's text.
+.RS 8
+In an inset within it, given its own indent.
+.RE
+Back in the first.
+.RE
+Back out.
+.SH EXAMPLES
+.EX
+$ old \-a name
+    kept as it was written
+.EE
+.Ex
+indented by a macro of the page's own
+.Ee
+.in +2
+Indented by two.
+.in
+.ti +3
+The first line of this is indented by three, and the lines after it are
+as far in as usual.
+  A line that begins with blanks keeps them.
+.sp 2
+Two blank lines before this one.
+.ce
+Centred
+.SH TABLES
+.TS
+box tab(;);
+lb lb rb
+l l r.
+Name;What it is;Size
+_
+alpha;T{
+A cell of text long enough that it is filled over more than one line.
+T};1
+beta;a short one;22
+.T&
+l s s.
+a row that spans all three columns
+.TE
+.SH "SEE ALSO"
+.UR https://example.org/old
+the old page's site
+.UE ,
+.MT someone@example.org
+someone
+.ME .

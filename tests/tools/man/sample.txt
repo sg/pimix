@@ -1,0 +1,70 @@
+SAMPLE(1)     General Commands Manual      SAMPLE(1)
+
+NAME
+     sample, example - try out the formatter
+
+SYNOPSIS
+     sample [-abc] [-o file] [-x | -y] [-n count]
+            input ...
+
+     example -q
+
+DESCRIPTION
+     The sample program reads each input, or
+     standard input, and writes it out again.  A
+     sentence that ends a line gets two spaces after
+     it.  Words that run on past the right side of
+     the screen go on to the next line, and
+     punctuation stays with its word (as here).  See
+     cat(1) and sh(1), or the section OPTIONS.
+     Fonts: bold, under, normal; quotes: "double",
+     'single', 'literal'; escapes: back\slash, --
+     dash, .dot, en-dash.  (-a) and files join up.
+     if=path is written as one word.  IEEE Std
+     1003.1-2008 ("POSIX.1") says so.
+
+   A subsection
+     Text under a subsection.
+
+OPTIONS
+     -a    A tag that fits beside its text.
+
+     -o file
+           A tag too wide for its column, so that
+           the text begins on the line under it and
+           wraps at the same indent.
+
+     -x, -y
+           Two flags.
+
+   Lists
+     o One.
+     o Two, which is long enough to go on to a
+       second line of the screen.
+
+           1.  First.
+
+           2.  Second.
+
+           Head   Other
+           a      b
+           long one c
+
+           literal    spaces       and a tab
+             kept as they are
+           $ sample -a input
+
+     -o file  A width given as text.
+              - Nested.
+              Back in the item.
+
+EXIT STATUS
+     The sample utility exits 0 on success, and >0
+     if an error occurs.
+
+SEE ALSO
+     man(1)
+
+     A. Writer and B. Writer, "A Title", 2026.
+
+Pimix             March 4 2026             SAMPLE(1)

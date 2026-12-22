@@ -1,0 +1,93 @@
+OLD(1)              Pimix Manual              OLD(1)
+
+NAME
+     old - a page in the older language
+
+SYNOPSIS
+     old [-a] [-o file] [name...]
+
+     old --version
+
+DESCRIPTION
+     old shows what man(1) makes of a page written
+     in man(7), on a terminal, at level 2, with
+     groff's registers.  Words may be in bold or
+     italic type, or change fonts within themselves,
+     as here and here.  A reference may be made with
+     more(1).
+
+     A sentence that ends a line is followed by two
+     spaces.  That is not so for e.g. an
+     abbreviation, or for a quotation such as ("this
+     one.").  Characters may be named: --, --, a, '
+     and o.
+
+   Options
+     -a    Shows all of it.
+
+     -o file
+           Writes to file rather than to the
+           standard output.
+
+     --a-long-option
+           Has a tag too wide for the indent, so
+           this goes on the next line.
+
+     -l
+     --list
+           Two tags with the same text.
+
+     -x  Has a narrower indent.
+
+   Lists
+     o The first item, with a bullet, and enough
+       text to go on to a second line.
+
+     o The second, as far in.
+     1.  One.
+     2.  Two, with no blank line before it.
+
+         A paragraph with no tag, as far in as the
+         last.
+
+     A hanging paragraph, whose lines after the
+         first are indented, as this one's second
+         line is.
+
+     Before an inset.
+           In an inset, as far in as a tagged
+           paragraph's text.
+                   In an inset within it, given its
+                   own indent.
+           Back in the first.
+     Back out.
+
+EXAMPLES
+     $ old -a name
+         kept as it was written
+         indented by a macro of the page's own
+       Indented by two.
+        The first line of this is indented by three,
+     and the lines after it are as far in as usual.
+       A line that begins with blanks keeps them.
+
+
+     Two blank lines before this one.
+                         Centred
+
+TABLES
+     -----------------------------------------------
+     Name    What it is                         Size
+     -----------------------------------------------
+     alpha   A cell of text long enough that       1
+             it is filled over more than one
+             line.
+     beta    a short one                          22
+     a row that spans all three columns
+     -----------------------------------------------
+
+SEE ALSO
+     the old page's site <https://example.org/old>,
+     someone <someone@example.org>.
+
+Pimix            December 22, 2026            OLD(1)

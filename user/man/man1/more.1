@@ -1,0 +1,89 @@
+.Dd December 22, 2026
+.Dt MORE 1
+.Os Pimix
+.Sh NAME
+.Nm more
+.Nd show text a screenful at a time
+.Sh SYNOPSIS
+.Nm
+.Op Ar file ...
+.Sh DESCRIPTION
+.Nm
+shows each
+.Ar file ,
+or its standard input if there are none, as much as fits on the terminal at a
+time, and waits for a key.
+Text that fits on the screen is written out without waiting.
+When there are several files, each begins with its name between rows of colons.
+.Pp
+Lines wider than the terminal go on to the next row.
+The escape sequences that make text bold or underlined, as
+.Xr man 1
+writes, are kept; others are left out, since they would move the cursor about
+the screen.
+The whole of the text is kept in memory, so that it can be gone back through.
+.Pp
+When its standard output is not a terminal,
+.Nm
+copies its input there as
+.Xr cat 1
+would.
+.Sh KEYS
+.Bl -tag -width "Space, PgDn"
+.It Space , PgDn
+The next screenful.
+Space at the end quits.
+.It Enter , Down
+The next line.
+.It d
+Half a screenful on.
+.It b , PgUp
+The screenful before.
+.It Up
+The line before.
+.It u
+Half a screenful back.
+.It g , Home
+The start.
+.It G , End
+The end.
+.It / Ns Ar text
+The next line with
+.Ar text
+in it, after Enter.
+The text is an extended regular expression, as
+.Xr grep 1
+.Fl E
+takes, which ignores case unless it has a capital letter in it.
+.It n
+The next line that matches.
+.It N
+The line before that matches.
+.It Ctrl-L
+Draw the screen again.
+.It q
+Quit.
+.El
+.Pp
+.Nm
+also takes the keys of less and vi for these: f, Ctrl-F, Ctrl-V, j, e,
+Ctrl-N, Ctrl-E, Ctrl-D, Ctrl-B, k, y, Ctrl-P, Ctrl-Y, Ctrl-U, < and >.
+.Sh ENVIRONMENT
+.Bl -tag -width COLUMNS
+.It Ev LINES , Ev COLUMNS
+The size of the screen, if the terminal cannot say.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+Page through a long listing:
+.Dl $ ls -l /bin | more
+.Pp
+With an alias in
+.Pa ~/.profile ,
+.Nm
+is run for those who type
+.Nm less :
+.Dl alias less=more
+.Sh SEE ALSO
+.Xr man 1

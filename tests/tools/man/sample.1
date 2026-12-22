@@ -1,0 +1,103 @@
+.\" What man must make of each part of mdoc that it formats; sample.txt is the result.
+.Dd $Mdocdate: March 4 2026 $
+.Dt SAMPLE 1
+.Os Pimix
+.Sh NAME
+.Nm sample ,
+.Nm example
+.Nd try out the formatter
+.Sh SYNOPSIS
+.Nm
+.Op Fl abc
+.Op Fl o Ar file
+.Op Fl x | Fl y
+.Oo Fl n Ar count Oc
+.Ar input ...
+.Nm example
+.Fl q
+.Sh DESCRIPTION
+.Pp
+The
+.Nm
+program reads each
+.Ar input ,
+or standard input, and writes it out again.
+A sentence that ends a line gets two spaces after it.
+Words that run on past the right side of the screen go on to the next line, and
+punctuation stays with its word
+.Pq as here .
+See
+.Xr cat 1
+and
+.Xr sh 1 ,
+or the section
+.Sx OPTIONS .
+Fonts: \fBbold\fR, \fIunder\fP, normal; quotes:
+.Dq double ,
+.Sq single ,
+.Ql literal ;
+escapes: back\eslash, \(em dash, \&.dot, en\-dash.
+.Pf ( Fl a Ns )
+and
+.Ar file Ns s
+join up.
+.Sm off
+.Cm if= Ar path
+.Sm on
+is written as one word.
+.St -p1003.1-2008
+says so.
+.Ss A subsection
+Text under a subsection.
+.Sh OPTIONS
+.Bl -tag -width Ds
+.It Fl a
+A tag that fits beside its text.
+.It Fl o Ar file
+A tag too wide for its column, so that the text begins on the line under it
+and wraps at the same indent.
+.It Fl x , Fl y
+Two flags.
+.El
+.Ss Lists
+.Bl -bullet -compact
+.It
+One.
+.It
+Two, which is long enough to go on to a second line of the screen.
+.El
+.Bl -enum -offset indent
+.It
+First.
+.It
+Second.
+.El
+.Bl -column "Column" "Second" -offset indent
+.It Em Head Ta Em Other
+.It a Ta b
+.It "long one" Ta c
+.El
+.Bd -literal -offset indent
+literal    spaces	and a tab
+  kept as they are
+.Ed
+.Dl $ sample -a input
+.Bl -tag -width "-o file"
+.It Fl o Ar file
+A width given as text.
+.Bl -dash -compact
+.It
+Nested.
+.El
+Back in the item.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh SEE ALSO
+.Xr man 1
+.Rs
+.%A A. Writer
+.%A B. Writer
+.%T A Title
+.%D 2026
+.Re
