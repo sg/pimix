@@ -20,7 +20,7 @@ static const char *const securities[] = { "", "wpa", "wpa2", "wpa3", "wpa2+wpa",
 
 static int usage(void)
 {
-    fprintf(stderr, "usage: wifi                              what the radio is doing\n"
+    fprintf(stderr, "usage: wifi [status]                     what the radio is doing\n"
                     "       wifi scan                         the networks in range\n"
                     "       wifi join [-n] [-s SECURITY] [-t SECONDS] NAME [KEY]\n"
                     "                                         asks for the key if none is given; -n does\n"

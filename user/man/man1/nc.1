@@ -40,12 +40,13 @@ Wait for one connection to
 from any address, rather than connecting.
 Only root may wait on a port below 1024.
 .It Fl p
-Does nothing, so that the port may be given as
+With
+.Fl l ,
+another way to give the port, as
 .Fl l Fl p Ar port ,
 as older versions of
 .Nm
 take it.
-It must come after the other options.
 .It Fl u
 Send and receive UDP datagrams rather than use a TCP connection.
 Each read from standard input is sent as one datagram, and

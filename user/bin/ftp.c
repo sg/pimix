@@ -205,7 +205,10 @@ static int obey(char *line)
         code = command(0, "MKD %s", word[1]);
     else if (!strcmp(word[0], "rmdir"))
         code = command(0, "RMD %s", word[1]);
-    else if (!strcmp(word[0], "mv") && n == 3)
+    else if (!strcmp(word[0], "mv") && n < 3) {
+        fprintf(stderr, "ftp: mv needs the name the file has and the one it is to have\n");
+        return 1;
+    } else if (!strcmp(word[0], "mv"))
         code = command(0, "RNFR %s", word[1]) == 350 ? command(0, "RNTO %s", word[2]) : 550;
     else {
         fprintf(stderr, "ftp: no such command as %s; \"help\" lists them\n", word[0]);

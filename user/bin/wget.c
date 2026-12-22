@@ -104,11 +104,22 @@ static int fetch(char *url, const char *output, char *next, size_t next_size)
             snprintf(next, next_size, "%s", line + 9 + strspn(line + 9, " \t"));
     }
     if (status >= 300 && status < 400 && next[0]) {
-        // an address on the same server may be given as a path alone
-        if (next[0] == '/') {
+        // An address without "http://" is relative: one that begins with two slashes lacks only
+        // the scheme, one with a single slash is a path on the same server, and any other is a
+        // path from the directory of the one fetched.
+        if (!strstr(next, "://")) {
             char server[300];
-            int n = snprintf(server, sizeof server, "http://%s:%s", host, port);
+            int n, dir = (int)strcspn(path, "?");
 
+            // the directory ends at the last slash before any question mark
+            while (dir > 1 && path[dir - 1] != '/')
+                dir--;
+            if (next[0] == '/' && next[1] == '/')
+                n = snprintf(server, sizeof server, "http:");
+            else if (next[0] == '/')
+                n = snprintf(server, sizeof server, "http://%s:%s", host, port);
+            else
+                n = snprintf(server, sizeof server, "http://%s:%s%.*s", host, port, dir, path);
             if (n < 0 || (size_t)n >= sizeof server || (size_t)n + strlen(next) >= next_size) {
                 fprintf(stderr, "wget: the address the server sends on to is too long\n");
                 fclose(in);

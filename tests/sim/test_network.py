@@ -221,7 +221,8 @@ class ConnectionTest(NetworkCase):
 
     def test_a_connection_in(self):
         self.join()
-        self.sim.send("nc -l 2000 > /tmp/got\r")
+        # -p before -l, as older versions of nc take it
+        self.sim.send("nc -p 2000 -l > /tmp/got\r")
         time.sleep(1.0)
         payload = bytes(range(256)) * 400
         with socket.create_connection(("127.0.0.1", self.ports[2000]), timeout=10) as conn:
@@ -428,6 +429,11 @@ class Web(http.server.SimpleHTTPRequestHandler):
             self.send_response(302)
             self.send_header("Location", "/hello.txt")
             self.end_headers()
+        elif self.path == "/sub/moved?from=/x":
+            # an address from the directory of the one asked for
+            self.send_response(302)
+            self.send_header("Location", "hello.txt")
+            self.end_headers()
         else:
             super().do_GET()
 
@@ -448,6 +454,9 @@ class WebTest(NetworkCase):
             f.write(data)
         with open(os.path.join(web, "hello.txt"), "w") as f:
             f.write("hello from outside\n")
+        os.mkdir(os.path.join(web, "sub"))
+        with open(os.path.join(web, "sub", "hello.txt"), "w") as f:
+            f.write("hello from below\n")
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), lambda *a: Web(*a, directory=web))
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.shutdown)
@@ -461,6 +470,7 @@ class WebTest(NetworkCase):
         self.assertEqual(self.command(f"cd /mnt/sd; wget {there}/big.bin; echo $?; cd", timeout=120), "big.bin: 200000 bytes\n0\n")
         self.assertEqual(self.command("cksum < /mnt/sd/big.bin"), f"{cksum(data)} {len(data)}\n")
         self.assertEqual(self.command(f"wget -q -O - {there}/moved"), "hello from outside\n")
+        self.assertEqual(self.command(f"wget -q -O - '{there}/sub/moved?from=/x'"), "hello from below\n")
         self.assertEqual(self.command(f"wget {there}/nothing; echo $?"), "wget: /nothing: the server answered 404\n1\n")
         self.assertRegex(self.command("wget http://10.0.2.2:1/x; echo $?"), r"^wget: 10.0.2.2 port 1: Connection refused\n1\n$")
         self.assertEqual(self.command("wget https://10.0.2.2/x"), "wget: https is not supported: https://10.0.2.2/x\n")
@@ -488,8 +498,16 @@ class WebTest(NetworkCase):
             listing = page.read().decode()
         self.assertIn('<li><a href="sh.bin">sh.bin</a></li>', listing)
         self.assertIn('<li><a href="a.txt">a.txt</a></li>', listing)
+        # a name is not taken as part of the page, and its link leads to it
+        self.assertEqual(self.command("echo odd > '/var/www/sub/<b>&\"x y'"), "")
+        with urllib.request.urlopen(here + "/sub/", timeout=20) as page:
+            listing = page.read().decode()
+        self.assertIn('<li><a href="%3Cb%3E%26%22x%20y">&lt;b&gt;&amp;&quot;x y</a></li>', listing)
+        with urllib.request.urlopen(here + "/sub/%3Cb%3E%26%22x%20y", timeout=20) as page:
+            self.assertEqual(page.read(), b"odd\n")
         # nothing above the directory that is served can be asked for
-        for path, status in (("/missing", 404), ("/../etc/passwd", 400), ("/sub/%2e%2e/%2e%2e/etc/passwd", 400)):
+        for path, status in (("/missing", 404), ("/../etc/passwd", 400), ("/sub/%2e%2e/%2e%2e/etc/passwd", 400),
+                             ("/sub/a.txt%00.html", 400)):
             with self.assertRaises(urllib.error.HTTPError) as refused:
                 urllib.request.urlopen(here + path, timeout=20)
             self.assertEqual(refused.exception.code, status, path)

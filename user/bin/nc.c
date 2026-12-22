@@ -8,7 +8,7 @@
 static int usage(void)
 {
     fprintf(stderr, "usage: nc [-u] HOST PORT     connects\n"
-                    "       nc -l [-u] PORT       waits for one connection\n");
+                    "       nc -l [-u] [-p] PORT  waits for one connection\n");
     return 2;
 }
 
@@ -16,7 +16,8 @@ int main(int argc, char **argv)
 {
     static char buf[2048];
     struct sockaddr_in address;
-    int waits = 0, datagrams = 0, opt, fd, input_open = 1;
+    int waits = 0, datagrams = 0, opt, fd, input_open = 1, count;
+    const char *port = NULL, *host;
     // with datagrams and -l, answers go to whoever sent the first one
     int peer_known = 1;
 
@@ -30,19 +31,22 @@ int main(int argc, char **argv)
             break;
         case 'p':
             // the port may also be given this way, as older versions of nc want it
-            argv[--optind] = optarg;
+            port = optarg;
             break;
         default:
             return usage();
         }
-        if (opt == 'p')
-            break;
     }
-    if (argc - optind != (waits ? 1 : 2))
+    count = argc - optind;
+    // other versions of nc take -p without -l as the port to connect from, which this one cannot choose
+    if ((port && !waits) || count + (port != NULL) != (waits ? 1 : 2))
         return usage();
+    host = waits ? NULL : argv[optind];
+    if (!port)
+        port = argv[argc - 1];
 
     if (datagrams) {
-        if (net_address("nc", waits ? NULL : argv[optind], argv[argc - 1], SOCK_DGRAM, &address) < 0)
+        if (net_address("nc", host, port, SOCK_DGRAM, &address) < 0)
             return 1;
         fd = socket(AF_INET, SOCK_DGRAM, 0);
         if (fd < 0 || (waits ? bind : connect)(fd, (struct sockaddr *)&address, sizeof address) < 0) {
@@ -51,7 +55,7 @@ int main(int argc, char **argv)
         }
         peer_known = !waits;
     } else if (waits) {
-        int listener = net_listen("nc", argv[optind]);
+        int listener = net_listen("nc", port);
 
         if (listener < 0)
             return 1;
@@ -62,7 +66,7 @@ int main(int argc, char **argv)
         }
         close(listener);
     } else {
-        fd = net_connect("nc", argv[optind], argv[optind + 1]);
+        fd = net_connect("nc", host, port);
         if (fd < 0)
             return 1;
     }

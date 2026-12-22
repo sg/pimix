@@ -3,6 +3,7 @@
 // It answers one request at a time, reads files and never writes them, and gives a list for a
 // directory that has no index.html.
 
+#include <ctype.h>
 #include <dirent.h>
 #include <fcntl.h>
 #include <grp.h>
@@ -55,7 +56,8 @@ static void refuse(FILE *out, int status, const char *meaning)
 }
 
 // Turns %41 and the like into the characters they stand for, in place, and cuts off whatever
-// follows a question mark; -1 if the path would leave the directory being served.
+// follows a question mark; -1 if the path would leave the directory being served, or has a
+// character in it that would cut it short.
 static int clean(char *path)
 {
     char *to = path;
@@ -64,7 +66,9 @@ static int clean(char *path)
         if (*from == '%' && from[1] && from[2]) {
             char hex[3] = { from[1], from[2], 0 };
 
-            *to++ = (char)strtol(hex, NULL, 16);
+            *to = (char)strtol(hex, NULL, 16);
+            if (!*to++)
+                return -1;
             from += 2;
         } else {
             *to++ = *from;
@@ -74,6 +78,40 @@ static int clean(char *path)
     if (path[0] != '/' || strstr(path, "/../") || (to - path >= 3 && !strcmp(to - 3, "/..")))
         return -1;
     return 0;
+}
+
+// Text in a page, with the characters that HTML gives a meaning to written as entities, so that
+// a file's name cannot add to the page.
+static void put_html(FILE *out, const char *s)
+{
+    for (; *s; s++) {
+        if (*s == '&')
+            fputs("&amp;", out);
+        else if (*s == '<')
+            fputs("&lt;", out);
+        else if (*s == '>')
+            fputs("&gt;", out);
+        else if (*s == '"')
+            fputs("&quot;", out);
+        else if (*s == '\'')
+            fputs("&#39;", out);
+        else
+            putc(*s, out);
+    }
+}
+
+// A file's name in a link, with all but the characters a URL may carry as they are written as
+// %XX, so that a name with a space, a # or a ? in it still leads to the file.
+static void put_url(FILE *out, const char *s)
+{
+    for (; *s; s++) {
+        unsigned char c = (unsigned char)*s;
+
+        if (isalnum(c) || strchr("-._~", c))
+            putc(c, out);
+        else
+            fprintf(out, "%%%02X", c);
+    }
 }
 
 static void list(FILE *out, const char *path, const char *shown, int head)
@@ -87,11 +125,22 @@ static void list(FILE *out, const char *path, const char *shown, int head)
     }
     answer(out, 200, "OK", "text/html", -1);
     if (!head) {
-        fprintf(out, "<html><head><title>%s</title></head><body><h1>%s</h1><ul>\n", shown, shown);
+        const char *slash;
+
+        fputs("<html><head><title>", out);
+        put_html(out, shown);
+        fputs("</title></head><body><h1>", out);
+        put_html(out, shown);
+        fputs("</h1><ul>\n", out);
         while ((entry = readdir(dir)) != NULL) {
-            if (strcmp(entry->d_name, "."))
-                fprintf(out, "<li><a href=\"%s%s\">%s%s</a></li>\n", entry->d_name, entry->d_type == DT_DIR ? "/" : "",
-                        entry->d_name, entry->d_type == DT_DIR ? "/" : "");
+            if (!strcmp(entry->d_name, "."))
+                continue;
+            slash = entry->d_type == DT_DIR ? "/" : "";
+            fputs("<li><a href=\"", out);
+            put_url(out, entry->d_name);
+            fprintf(out, "%s\">", slash);
+            put_html(out, entry->d_name);
+            fprintf(out, "%s</a></li>\n", slash);
         }
         fputs("</ul></body></html>\n", out);
     }
