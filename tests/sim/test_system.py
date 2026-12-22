@@ -169,13 +169,40 @@ class SystemTest(unittest.TestCase):
         self.sim.send(text)
         return self.sim.expect(shown, timeout=20)
 
+    def test_editing_the_line(self):
+        # The shell asks the terminal how wide it is at each prompt, and a long line goes on over
+        # the next row: Home goes up a row to the start of the line.
+        self.sim.columns = 20
+        self.typed("\r", "(?m)" + PROMPT)
+        self.typed("echo 1234567890abcdefghijk" + "\x1b[1~" + "\x1b[C" * 5 + "-\r", r"\x1b\[1A\x1b\[8C")
+        self.sim.expect(r"(?m)\n-1234567890abcdefghijk\n" + PROMPT)
+        self.sim.columns = 80
+
+        # Up brings a line back, Tab completes a program's name, and Ctrl-R finds a line
+        self.typed("\x1b[A\r", r"(?m)\n-1234567890abcdefghijk\n" + PROMPT)
+        self.typed("unam\t-s\r", r"(?m)uname -s\nPimix\n" + PROMPT)
+        self.typed("\x12-123\r", r"(?m)\n-1234567890abcdefghijk\n" + PROMPT)
+        self.assertEqual(
+            self.command("history"),
+            "    1  echo -1234567890abcdefghijk\n    2  uname -s\n    3  echo -1234567890abcdefghijk\n    4  history\n",
+        )
+        self.assertRegex(self.command("ls -l /root/.sh_history"), r"^-rw------- ")
+
+        # what is typed ahead of a command is read by it, though the editor had the terminal
+        # in raw mode when it came
+        self.typed("read x; echo got $x\rahead\r", r"(?m)\ngot ahead\n" + PROMPT)
+
     def test_interrupt_key(self):
         back = r"\^C\n/\S* # $"
-        # at the prompt it gives up the line being typed
-        self.typed("echo not this\x03", "echo not this" + back)
+        # At the prompt it gives up the line being typed. The line editor reads what is typed
+        # when it comes, and the key throws away what has not been read, so it waits for the text
+        # to be shown first, as someone typing it would.
+        self.typed("echo not this", "echo not this")
+        self.typed("\x03", r"\A" + back)
         self.assertEqual(self.command("echo $?"), "130\n")
         self.typed("echo 'unfinished\r", r"\n> $")
-        self.typed("more\x03", "^more" + back)
+        self.typed("more", "^more")
+        self.typed("\x03", r"\A" + back)
         self.assertEqual(self.command("echo ok"), "ok\n")
 
         # it ends the program in the foreground, and the shell goes on
@@ -206,8 +233,9 @@ class SystemTest(unittest.TestCase):
         # neither reaches what is in the background
         self.assertRegex(self.command(f"{IDLE} &"), r"^\[1\] \d+\n$")
         self.typed("\x03", back)
-        self.typed("\x1c", r"\^\\")
-        self.typed("\r", "(?m)" + PROMPT)
+        # at the prompt the quit key does nothing, and is not shown, as in bash
+        self.sim.send("\x1c")
+        self.typed("\r", r"\A\n/\S* # $")
         self.assertRegex(self.command("jobs"), rf"^\[1\]\+  Running +{IDLE}\n$")
         self.assertEqual(self.command("kill %1; wait %1; echo $?"), "143\n")
         self.assertEqual(self.command("jobs"), "")

@@ -7,6 +7,7 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "edit.h"
 #include "input.h"
 #include "sh.h"
 
@@ -42,6 +43,8 @@ void input_free(struct input *in)
 {
     if (in && in->owned)
         close(in->fd);
+    if (in)
+        buf_free(&in->edited);
     free(in);
 }
 
@@ -84,21 +87,71 @@ ssize_t read_typed(int fd, void *buf, size_t n)
     return got;
 }
 
-static void prompt(struct input *in)
+static char *prompt_text(struct input *in)
 {
     const char *text = var_get(in->continued ? "PS2" : "PS1");
     int fatal = sh.fatal;
 
     if (!text)
-        return;
+        return xstrdup("");
     // variables in a prompt are expanded each time, so that PS1='$PWD # ' follows cd
     char *expanded = expand_heredoc(text);
 
     sh.fatal = fatal;
-    if (expanded)
-        text = expanded;
-    write_all(2, text, strlen(text));
-    free(expanded);
+    return expanded ? expanded : xstrdup(text);
+}
+
+// Reads a line with the line editor; 0 if the terminal cannot be used for that.
+static int read_edited(struct input *in)
+{
+    traps_run();
+
+    char *prompt = prompt_text(in);
+    int got;
+
+    buf_reset(&in->edited);
+    got = edit_line(in->fd, prompt, &in->edited);
+    free(prompt);
+    if (got == -2)
+        return 0;
+    in->from_editor = 1;
+    in->at = 0;
+    in->count = got > 0 ? in->edited.len : 0;
+    if (got <= 0)
+        in->eof = 1;
+    return 1;
+}
+
+static void read_more(struct input *in)
+{
+    ssize_t got;
+
+    in->from_editor = 0;
+    if (in->prompts && in->line_start) {
+        if (edit_usable(in->fd) && read_edited(in))
+            return;
+        char *prompt = prompt_text(in);
+
+        write_all(2, prompt, strlen(prompt));
+        free(prompt);
+    }
+    for (;;) {
+        // what a signal asked for while the last command ran is done before waiting
+        if (in->prompts)
+            traps_run();
+        got = in->prompts ? read_typed(in->fd, in->data, in->chunk) : read(in->fd, in->data, in->chunk);
+        if (got >= 0 || errno != EINTR)
+            break;
+        // the interrupt key gives up what was being typed, as if the input had ended;
+        // any other signal has its trap run and the read goes on
+        if (sh.interrupted && in->prompts)
+            break;
+        traps_run();
+    }
+    in->at = 0;
+    in->count = got > 0 ? (size_t)got : 0;
+    if (got <= 0)
+        in->eof = 1;
 }
 
 int input_getc(struct input *in)
@@ -110,30 +163,12 @@ int input_getc(struct input *in)
     } else if (in->text) {
         c = in->text[in->pos] ? (unsigned char)in->text[in->pos++] : -1;
     } else {
-        if (in->at == in->count && !in->eof) {
-            ssize_t got;
+        if (in->at == in->count && !in->eof)
+            read_more(in);
 
-            if (in->prompts && in->line_start)
-                prompt(in);
-            for (;;) {
-                // what a signal asked for while the last command ran is done before waiting
-                if (in->prompts)
-                    traps_run();
-                got = in->prompts ? read_typed(in->fd, in->data, in->chunk) : read(in->fd, in->data, in->chunk);
-                if (got >= 0 || errno != EINTR)
-                    break;
-                // the interrupt key gives up what was being typed, as if the input had ended;
-                // any other signal has its trap run and the read goes on
-                if (sh.interrupted && in->prompts)
-                    break;
-                traps_run();
-            }
-            in->at = 0;
-            in->count = got > 0 ? (size_t)got : 0;
-            if (got <= 0)
-                in->eof = 1;
-        }
-        c = in->at < in->count ? (unsigned char)in->data[in->at++] : -1;
+        const char *from = in->from_editor ? in->edited.s : in->data;
+
+        c = in->at < in->count ? (unsigned char)from[in->at++] : -1;
         in->line_start = c == '\n';
     }
     if (c == '\n')

@@ -16,6 +16,9 @@ from screen import Screen
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SIM = os.environ.get("PICOCALC_SIM", os.path.join(REPO, "..", "picocalc_sim", "build", "picocalc-sim"))
 UF2 = os.environ.get("PIMIX_UF2", os.path.join(REPO, "build", "pimix.uf2"))
+# What the shell's line editor sends to a terminal on a serial port to find out its width: the
+# cursor is sent as far right as it goes and the terminal asked where it is, then put back.
+WIDTH_QUESTION = b"\x1b7\x1b[999C\x1b[6n\x1b8"
 
 
 def _free_port():
@@ -34,7 +37,12 @@ class Simulator:
     machine then runs no faster than a real one, so that a key is down for as long as a
     finger would hold it and is not taken for one held to repeat. With throttled set it is
     held to that speed too, for a test in which the machine waits a time for an answer that
-    the test has to give within it."""
+    the test has to give within it.
+
+    The shell's question about the terminal's width is answered as a terminal program would,
+    with the width in columns, and is left out of what the tests see as text."""
+
+    columns = 80
 
     def __init__(self, uf2=UF2, card=None, args=(), terminal=False, keyboard=False, throttled=False):
         for path, what in ((SIM, "picocalc-sim"), (uf2, "UF2")):
@@ -66,6 +74,7 @@ class Simulator:
         self._log = bytearray()
         self._seen = 0
         self._sock = None
+        self._send_lock = threading.Lock()
         self._readers = []
         for stream, sink in ((self._proc.stdout, self._uart), (self._proc.stderr, self._log)):
             reader = threading.Thread(target=self._drain, args=(stream, sink), daemon=True)
@@ -140,10 +149,24 @@ class Simulator:
         self._sock.settimeout(None)
 
     def _receive(self):
+        # the end of what has come, for a question split between two chunks
+        window = b""
         try:
             while chunk := self._sock.recv(4096):
+                # The answer goes before the prompt after the question can be seen, so that it
+                # comes before anything a test types at the prompt.
+                window += chunk
+                while (at := window.find(WIDTH_QUESTION)) >= 0:
+                    self.send_bytes(f"\x1b[24;{self.columns}R".encode())
+                    window = window[at + len(WIDTH_QUESTION):]
+                window = window[-(len(WIDTH_QUESTION) - 1):]
                 self._raw.extend(chunk)
                 self._terminal.extend(chunk.replace(b"\r", b""))
+                # the question is left out of the text, once all of it has come
+                start = max(0, len(self._terminal) - len(chunk) - len(WIDTH_QUESTION))
+                while (at := self._terminal.find(WIDTH_QUESTION, start)) >= 0:
+                    del self._terminal[at:at + len(WIDTH_QUESTION)]
+                    start = at
         except OSError:
             pass
 
@@ -209,15 +232,15 @@ class Simulator:
 
     def send(self, text):
         """Send text to UART0 as a terminal program on the USB-C port would."""
-        if not self._sock:
-            self._connect()
-        self._sock.sendall(text.encode())
+        self.send_bytes(text.encode())
 
     def send_bytes(self, data):
         """Send bytes to UART0 exactly as they are."""
         if not self._sock:
             self._connect()
-        self._sock.sendall(data)
+        # the answer to a width question is sent from another thread
+        with self._send_lock:
+            self._sock.sendall(data)
 
     def read_bytes(self, count, timeout=10):
         """The next count bytes that UART0 sent, exactly as they were, for a test of something
@@ -251,7 +274,7 @@ class Simulator:
 
         def to_port():
             while chunk := proc.stdout.read1(4096):
-                self._sock.sendall(chunk)
+                self.send_bytes(chunk)
 
         threads = [threading.Thread(target=to_port, daemon=True),
                    threading.Thread(target=self._drain, args=(proc.stderr, said), daemon=True)]

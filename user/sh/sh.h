@@ -186,6 +186,8 @@ struct shell {
     int tty_fd;
     pid_t pgid;
     int opt_errexit, opt_nounset, opt_xtrace, opt_noglob;
+    // whether what is typed at a terminal can be edited, and the history used
+    int opt_emacs;
     // what a break, continue, return or exit has asked for and nothing has yet acted on
     enum unwind unwind;
     int unwind_count;
@@ -210,6 +212,7 @@ char *command_output(const char *text);
 // The definitions of every function, as text.
 void functions_text(struct buf *out);
 int function_exists(const char *name);
+void functions_each(void (*fn)(const char *name, void *arg), void *arg);
 // Has the function that is running keep the variable as it is now and put it back when the
 // function returns. Returns -1 if no function is running.
 int local_save(const char *name);
@@ -222,6 +225,7 @@ int b_fg(int argc, char **argv);
 int b_bg(int argc, char **argv);
 int b_wait(int argc, char **argv);
 int b_kill(int argc, char **argv);
+int b_history(int argc, char **argv);
 
 // ---- signals
 
@@ -236,6 +240,8 @@ void trap_exit_run(void);
 // What is done about the jobs that are left when the shell ends.
 void jobs_exit(void);
 builtin_fn builtin_find(const char *name, int *special);
+// The builtins one at a time, from 0 until NULL.
+const char *builtin_name(unsigned i);
 // Finds a program as the PATH says; the caller frees the result. NULL with errno set if
 // there is none, EACCES if only files that may not be run were found.
 char *path_search(const char *name);

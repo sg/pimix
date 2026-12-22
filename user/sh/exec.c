@@ -215,6 +215,12 @@ int function_exists(const char *name)
     return function_find(name) != NULL;
 }
 
+void functions_each(void (*fn)(const char *name, void *arg), void *arg)
+{
+    for (struct function *f = functions; f; f = f->next)
+        fn(f->name, arg);
+}
+
 int function_unset(const char *name)
 {
     for (struct function **at = &functions; *at; at = &(*at)->next) {

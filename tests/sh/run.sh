@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds the shell for this machine with the sanitizers on and runs each script in cases/,
-# comparing what it prints with the .out file beside it.
+# comparing what it prints with the .out file beside it; then types at it with edit.py.
 #
 #   tests/sh/run.sh [CASE...]      run all the cases, or the ones given by name
 #   tests/sh/run.sh --keep ...     write what each case prints to its .out file instead
@@ -43,4 +43,15 @@ for script in ${*:-*.sh}; do
         failed=1
     fi
 done
+
+# the line editor, through a pseudo-terminal, when there is a Python to drive it
+if [ -z "$keep" ] && [ -z "$*" ] && command -v python3 > /dev/null; then
+    if python3 "$HERE/edit.py" "$WORK/bin/sh" > "$WORK/edit.log" 2>&1; then
+        echo "sh edit: ok"
+    else
+        echo "sh edit: FAILED"
+        cat "$WORK/edit.log"
+        failed=1
+    fi
+fi
 exit $failed

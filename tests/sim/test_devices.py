@@ -135,15 +135,19 @@ class FirstChipTest(DeviceCase):
         self.drive(28, 1)
         self.sim.script("pin 28 z")
         self.assertEqual(self.command("gpio 28"), "0\n")
-        # with the buffer off there are no edge interrupts, and a wait looks at the pin each tick
+        # With the buffer off there are no edge interrupts, and a wait looks at the pin each tick.
+        # The pin changes once the shell has taken the line and gpio has had time to start, which
+        # in the first second can take a quarter of one while the other terminals' shells start.
         self.sim.send("gpio 28 wait rise\r")
-        time.sleep(0.2)
+        self.sim.expect(r"gpio 28 wait rise\n")
+        time.sleep(0.5)
         self.sim.script("pin 28 1")
-        self.sim.expect("(?m)" + r"gpio 28 wait rise\n1\n" + PROMPT)
+        self.sim.expect(r"(?m)\A1\n" + PROMPT)
         self.sim.send("gpio 28 wait fall\r")
-        time.sleep(0.2)
+        self.sim.expect(r"gpio 28 wait fall\n")
+        time.sleep(0.5)
         self.sim.script("pin 28 z")
-        self.sim.expect("(?m)" + r"gpio 28 wait fall\n0\n" + PROMPT)
+        self.sim.expect(r"(?m)\A0\n" + PROMPT)
 
 class ChipTest(DeviceCase):
     def test_the_converter(self):

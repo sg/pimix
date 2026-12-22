@@ -101,6 +101,24 @@ class ConsoleTest(unittest.TestCase):
         self.sim.type("kill %1; wait %1; echo $?\n")
         self.sim.expect_screen(r"(?m)^143\n/root #$")
 
+    def test_editing_at_the_keyboard(self):
+        # Home, then Shift and Right to move a word
+        self.sim.type("echo one two")
+        self.sim.key("home")
+        self.sim.key("shift+right")
+        self.sim.type(" zero\n")
+        self.sim.expect_screen(r"(?m)^zero one two\n/root #$")
+        self.sim.key("up")
+        self.sim.type("\n")
+        self.sim.expect_screen(r"(?m)^/root # echo zero one two\nzero one two\n/root #$")
+        self.sim.type("unam")
+        self.sim.key("tab")
+        self.sim.type("-s\n")
+        self.sim.expect_screen(r"(?m)^/root # uname -s\nPimix\n/root #$")
+        # a line wider than the screen goes on to the next row
+        self.sim.type("echo " + "x" * 60 + "\n")
+        self.sim.expect_screen(r"(?m)^/root # echo x{40}\nx{20}\nx{53}\nx{7}\n/root #$")
+
     def test_four_terminals(self):
         first = self.sim.screen().text
         self.sim.key("alt+f2")
@@ -275,8 +293,12 @@ class ConsoleTest(unittest.TestCase):
         self.sim.key("f2")
         self.sim.expect_screen(r"^/root #$")
         self.assertEqual(self.command("cat /tmp/t.c"), "int Zmain(void) {\nX\treturn 42; // answerY\n\t}\n")
-        # the terminal is as it was before the editor, which takes its keys as they are typed
-        self.assertIn(" icanon iexten echo ", self.command("stty < /dev/tty0"))
+        # The terminal is as it was before the editor, which takes its keys as they are typed. It
+        # is looked at from the shell on it, since that shell's own line editor has it in raw
+        # mode while it waits at the prompt, and puts back what it found before it runs a command.
+        self.sim.type("stty > /tmp/modes\n")
+        self.sim.expect_screen(r"(?m)^/root # stty > /tmp/modes\n/root #$")
+        self.assertIn(" icanon iexten echo ", self.command("cat /tmp/modes"))
 
         # at the serial port, where Ctrl with S, F and Q do what the function keys do
         self.sim.send("kilo /tmp/t.c\r")

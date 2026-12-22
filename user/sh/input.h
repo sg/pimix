@@ -18,6 +18,9 @@ struct input {
     int owned;
     int prompts;
     char data[256];
+    // the last line from the line editor, which is read in place of data, and can be longer
+    struct buf edited;
+    int from_editor;
     size_t at, count, chunk;
     int eof;
     // the next read starts a line, and so is preceded by a prompt

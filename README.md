@@ -24,7 +24,7 @@ What exists so far:
   switching off.
 - Signals, process groups and sessions: Ctrl-C ends the program in the foreground, Ctrl-\\ does
   so less politely, and Ctrl-Z stops it until `fg` or `bg` continues it.
-- `init`, a shell with job control, the utilities of
+- `init`, a shell with job control, line editing, history and Tab completion, the utilities of
   [sbase](https://core.suckless.org/sbase/), and the kilo editor.
 - The SD card: the card and its partitions as devices, with a cache that writes behind; the
   ext2 and FAT file systems; `mount`, `umount` and `df`; `fdisk`, `mkfs.fat`, `mkfs.ext2` and
@@ -718,9 +718,51 @@ here-documents, variables and their `${...}` forms, `$(...)`, `$((...))`, `if`, 
 - `echo` prints backslashes as they are; use `printf` for `\n` and the like.
 - `local`, `$((i++))` and prompts that expand variables (`PS1='$PWD # '`) are there although
   POSIX does not ask for them.
-- Not there yet: history and line editing beyond backspace and Ctrl-U, `getopts`, aliases.
+- Not there yet: `getopts`, aliases, `!` to repeat a line from the history.
 
 It reads `/etc/profile` and `~/.profile` when started by `init`. `/etc/rc` is run once at start.
+
+### Typing at the prompt
+
+The line being typed can be changed before Enter is pressed, as in bash, and long lines go on
+to the next row of the screen:
+
+| Key | What it does |
+| --- | --- |
+| Left, Right | Moves the cursor a character (Ctrl-B, Ctrl-F) |
+| Shift-Left, Shift-Right | Moves it a word (Alt-Left, Alt-Right, Alt-B, Alt-F) |
+| Home, End | Moves it to the start or the end of the line (Ctrl-A, Ctrl-E) |
+| Backspace, Del | Deletes the character before the cursor, or the one under it (Ctrl-D, which on an empty line ends the shell) |
+| Ctrl-W, Alt-D | Cuts the word before the cursor, or the one after it |
+| Ctrl-U, Ctrl-K | Cuts everything before the cursor, or everything after it |
+| Ctrl-Y | Puts back what was cut last |
+| Up, Down | Goes back and forward through the lines typed before (Ctrl-P, Ctrl-N) |
+| Ctrl-R | Searches them: type part of a line, Ctrl-R again for an older one, Enter to run the line found, any other key to change it first, Ctrl-G to give up |
+| Tab | Completes the word before the cursor, as far as what it could be agrees; a second Tab lists what it could be |
+| Ctrl-L | Clears the screen |
+
+Tab completes the first word of a command from the shell's own commands, its functions and
+the programs on the `PATH`; a word that begins with `$` from the variables, one that begins
+with `~` from the users, and any other word from the names of files. A directory's name gets a
+`/` after it, and a name with spaces or other special characters gets the backslashes or the
+closing quote it needs.
+
+Each line is kept in the history as Enter is pressed, and added to the end of `~/.sh_history`
+at once, so that a shell ended by the power going off loses none of it. A line that begins with
+a space, or is the same as the one before, is not kept. `HISTSIZE` is how many lines are kept
+(100 unless set), and `HISTFILE` the file (none if set to nothing).
+
+| Command | What it does |
+| --- | --- |
+| `history`, `history 10` | Lists the lines kept, or the last 10, oldest first |
+| `history -c` | Forgets them, and removes the file |
+| `set +o emacs`, `set -o emacs` | Turns the line editing off, or on again; `set -o` lists the options |
+
+On the serial port the shell asks the terminal program how wide it is each time it prompts
+(Ctrl-L after making the window wider is enough for a line being typed). A terminal program
+that does not answer costs a quarter of a second at each of the first three prompts, and is
+then not asked again; `TERM=dumb` turns the line editing off for one that cannot move the
+cursor.
 
 `stty` shows and changes a terminal's settings (`stty sane` puts right a terminal that a
 program left in a state it should not have), and `clear` clears the screen.

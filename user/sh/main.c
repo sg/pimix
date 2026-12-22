@@ -126,6 +126,7 @@ int main(int argc, char **argv)
     if (state)
         take_state(state);
     sh.interactive = force_interactive || (!command && !script && isatty(0) && isatty(2));
+    sh.opt_emacs = sh.interactive;
     sh.tty_fd = -1;
     signals_init();
     if (login) {

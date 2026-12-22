@@ -336,11 +336,26 @@ static void replace_params(char **values, int count)
 
 static int b_set(int argc, char **argv)
 {
-    static const struct {
+    const struct {
         const char *name;
-        char letter;
-    } names[] = { { "errexit", 'e' }, { "nounset", 'u' }, { "xtrace", 'x' }, { "noglob", 'f' } };
+        int *flag;
+    } names[] = {
+        { "emacs", &sh.opt_emacs },     { "errexit", &sh.opt_errexit }, { "noglob", &sh.opt_noglob },
+        { "nounset", &sh.opt_nounset }, { "xtrace", &sh.opt_xtrace },
+    };
     int i = 1, params = 0;
+
+    if (argc == 2 && (strcmp(argv[1], "-o") == 0 || strcmp(argv[1], "+o") == 0)) {
+        struct buf b = { 0 };
+
+        for (unsigned k = 0; k < sizeof names / sizeof names[0]; k++) {
+            if (argv[1][0] == '-')
+                buf_printf(&b, "%-15s %s\n", names[k].name, *names[k].flag ? "on" : "off");
+            else
+                buf_printf(&b, "set %co %s\n", *names[k].flag ? '-' : '+', names[k].name);
+        }
+        return output(&b);
+    }
 
     if (argc == 1) {
         struct buf b = { 0 };
@@ -363,7 +378,7 @@ static int b_set(int argc, char **argv)
 
             for (unsigned k = 0; k < sizeof names / sizeof names[0]; k++) {
                 if (strcmp(argv[i + 1], names[k].name) == 0) {
-                    set_option(names[k].letter, argv[i][0] == '-');
+                    *names[k].flag = argv[i][0] == '-';
                     found = 1;
                 }
             }
@@ -713,6 +728,7 @@ static const struct {
     { "export", b_export, 1 },
     { "false", b_false, 0 },
     { "fg", b_fg, 0 },
+    { "history", b_history, 0 },
     { "jobs", b_jobs, 0 },
     { "kill", b_kill, 0 },
     { "local", b_local, 0 },
@@ -730,6 +746,11 @@ static const struct {
     { "unset", b_unset, 1 },
     { "wait", b_wait, 0 },
 };
+
+const char *builtin_name(unsigned i)
+{
+    return i < sizeof table / sizeof table[0] ? table[i].name : NULL;
+}
 
 builtin_fn builtin_find(const char *name, int *special)
 {
