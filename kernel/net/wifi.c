@@ -254,6 +254,27 @@ static int scan(struct pimix_wifi_scan *want)
     return 0;
 }
 
+static struct netif *wlan(void)
+{
+    return &cyw43_state.netif[CYW43_ITF_STA];
+}
+
+static uint8_t fixed_address;
+
+static const char *join_failure(int err)
+{
+    switch (err) {
+    case -ENOENT: return "it is not in range";
+    case -EACCES: return "it does not accept the key";
+    case -ECONNREFUSED: return "it refused";
+    case -ETIMEDOUT: return "it gave no address in time";
+    case -EINTR: return "the program that asked was interrupted";
+    default: return "the radio failed";
+    }
+}
+
+// Joins and waits for an address, and says on the console how that went, since at startup
+// /etc/rc.network does it in the background with nobody to tell.
 static int join(const struct pimix_wifi_join *want)
 {
     static const uint32_t security[] = {
@@ -276,6 +297,16 @@ static int join(const struct pimix_wifi_join *want)
     uint32_t how = key ? security[want->security] : CYW43_AUTH_OPEN;
     uint32_t end = sched_ticks() + MS_TO_TICKS(want->timeout_ms ? want->timeout_ms : 30000);
     int not_found = 0, err = 0, status = CYW43_LINK_DOWN, asked = 0;
+    char shown[PIMIX_WIFI_SSID_MAX + 1];
+
+    // a network's name can hold any bytes, and the console is not to be given control codes
+    for (size_t i = 0; i < name; i++) {
+        unsigned char c = (unsigned char)want->ssid[i];
+
+        shown[i] = c < ' ' || c == 0x7f ? '?' : (char)c;
+    }
+    shown[name] = 0;
+    kprintf("wlan0: joining \"%s\"\n", shown);
 
     while (!err) {
         if (!asked) {
@@ -312,9 +343,17 @@ static int join(const struct pimix_wifi_join *want)
         cyw43_wifi_leave(&cyw43_state, CYW43_ITF_STA);
         net_unlock();
         joined[0] = '\0';
+        kprintf("wlan0: \"%s\" was not joined: %s\n", shown, join_failure(err));
         return err;
     }
     memcpy(joined, want->ssid, name + 1);
+
+    char address[IP4ADDR_STRLEN_MAX];
+
+    net_lock();
+    ip4addr_ntoa_r(netif_ip4_addr(wlan()), address, sizeof address);
+    net_unlock();
+    kprintf("wlan0: joined \"%s\", address %s %s\n", shown, address, fixed_address ? "set by hand" : "from DHCP");
     return 0;
 }
 
@@ -342,13 +381,6 @@ static int status(struct pimix_wifi_status *st)
     net_unlock();
     return 0;
 }
-
-static struct netif *wlan(void)
-{
-    return &cyw43_state.netif[CYW43_ITF_STA];
-}
-
-static uint8_t fixed_address;
 
 static int get_addresses(struct pimix_net_if *a)
 {

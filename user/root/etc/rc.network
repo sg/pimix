@@ -1,7 +1,7 @@
 #!/bin/sh
 # Run in the background by /etc/rc when "wifi join" has left a network in /etc/wifi.conf.
-# It says nothing, since whatever it said would land in the middle of someone's typing;
-# "wifi" tells whether the network was joined.
+# The kernel says on the console that the network is being joined and how that went, so the
+# messages of "wifi up" would only say it again.
 
 wifi up 2> /dev/null || exit 1
 

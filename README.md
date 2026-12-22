@@ -137,8 +137,10 @@ full-screen editor does, turns this off for as long as it runs (`IXON` in `termi
 ## The screen and keyboard
 
 The screen is four terminals, `/dev/tty0` to `/dev/tty3`, each with a shell of its own. Alt with
-F1 to F4 puts one of them on the screen. The kernel's messages are shown on the first. The
-serial port is a fifth terminal, `/dev/ttyS0`; `/etc/ttys` lists the terminals that get a shell.
+F1 to F4 puts one of them on the screen. The kernel's messages are shown on the first, and on
+the serial port, which is a fifth terminal, `/dev/ttyS0`; `/etc/ttys` lists the terminals that
+get a shell. A message starts on a line of its own, below whatever a program left unfinished,
+such as a prompt; the shell still has what was typed after it.
 
 | Key | What it does |
 | --- | --- |
@@ -492,7 +494,18 @@ tries (30), and `-n` joins without remembering.
 A joined network is remembered in `/etc/wifi.conf`, **with its key as it was typed**, in a file
 only root can read. When the system starts and that file is there, `/etc/rc` runs
 `/etc/rc.network` in the background, which joins the network and then sets the clock with
-`ntpdate`. Like the rest of `/etc`, the file is in memory and gone at power-off unless the card
+`ntpdate`.
+
+The kernel says on the console when it starts to join a network, and how that went, whether
+at startup or for `wifi join` and `wifi up`:
+
+```
+wlan0: joining "Home"
+wlan0: joined "Home", address 192.168.1.50 from DHCP
+```
+
+or `wlan0: "Home" was not joined:` and the reason. At startup the join goes on while the system
+does, so these lines often come just after the first prompt; `dmesg` shows them again. Like the rest of `/etc`, the file is in memory and gone at power-off unless the card
 has an `etc` directory of its own (`cp -r /etc /mnt/sd/etc`, once; see
 [The SD card](#the-sd-card)).
 

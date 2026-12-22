@@ -31,6 +31,7 @@ NETWORK = "Home"
 KEY = "secret99"
 ROOT_PASSWORD = "open-sesame"
 IAC, DONT, DO, WONT, WILL, SB, SE = 255, 254, 253, 252, 251, 250, 240
+JOINED = f'wlan0: joining "{NETWORK}"\nwlan0: joined "{NETWORK}", address 10.0.2.15 from DHCP\n'
 
 
 def free_port():
@@ -69,7 +70,8 @@ class NetworkCase(unittest.TestCase):
         return match.group(1)
 
     def join(self):
-        self.assertEqual(self.command(f"wifi join -n {NETWORK} {KEY}"), "")
+        # the kernel says on the console how a join went
+        self.assertEqual(self.command(f"wifi join -n {NETWORK} {KEY}"), JOINED)
 
     def give_root_a_password(self):
         """Without one, root gets in at the machine's own terminals and nowhere else."""
@@ -92,13 +94,15 @@ class RadioTest(NetworkCase):
         self.assertRegex(self.command("wifi scan"), rf"^ *-\d+ dBm  channel \d+ +key +{NETWORK}\n$")
         self.assertEqual(self.command("ifconfig | head -n 2"), "lo     127.0.0.1  mask 255.0.0.0\nwlan0  no address yet (dhcp)\n")
         self.assertEqual(self.command(f"wifi join Nowhere {KEY}; echo $?"),
+                         'wlan0: joining "Nowhere"\nwlan0: "Nowhere" was not joined: it is not in range\n'
                          'wifi: no network called "Nowhere" is in range\n1\n')
         self.assertEqual(self.command(f"wifi join {NETWORK} not-the-key; echo $?"),
+                         f'wlan0: joining "{NETWORK}"\nwlan0: "{NETWORK}" was not joined: it does not accept the key\n'
                          f'wifi: "{NETWORK}" does not accept the key\n1\n')
         self.assertEqual(self.command("ls /etc/wifi.conf 2>&1 | wc -l; wifi up"),
                          '1\nwifi: no network is remembered; "wifi join NAME" remembers one\n')
 
-        self.assertEqual(self.command(f"wifi join {NETWORK} {KEY}; echo $?"), "0\n")
+        self.assertEqual(self.command(f"wifi join {NETWORK} {KEY}; echo $?"), JOINED + "0\n")
         self.assertRegex(self.command("wifi; echo $?"), rf'^joined: "{NETWORK}", signal -\d+ dBm\n0\n$')
         self.assertRegex(self.command("ifconfig"),
                          r"^lo     127.0.0.1  mask 255.0.0.0\n"
@@ -109,7 +113,7 @@ class RadioTest(NetworkCase):
                          rf"^ssid={NETWORK}\nkey={KEY}\nsecurity=wpa2\n-rw------- ")
 
         self.assertEqual(self.command("wifi leave; wifi"), "not joined to a network\n")
-        self.assertRegex(self.command("wifi up; wifi"), r"^joined: ")
+        self.assertRegex(self.command("wifi up; wifi"), "^" + re.escape(JOINED) + "joined: ")
         self.assertEqual(self.command("wifi forget; wifi; ls /etc/wifi.conf 2>&1 | wc -l"), "not joined to a network\n1\n")
 
     def test_addresses_given_by_hand(self):
@@ -607,6 +611,12 @@ class ClockTest(NetworkCase):
         _, second = partitioned(image)
         ext2(image, second, tree)
         self.start(card=image)
+        # what the kernel says of the join is on lines of its own, before the first prompt or
+        # after it
+        deadline = time.monotonic() + 30
+        while not re.search(rf"(?m)^{re.escape(JOINED)}", self.sim.output):
+            self.assertLess(time.monotonic(), deadline, "the kernel did not say the network was joined")
+            time.sleep(0.5)
         deadline = time.monotonic() + 30
         while self.command("cat /tmp/joined 2> /dev/null") != "joined\n":
             self.assertLess(time.monotonic(), deadline, "the remembered network was not joined")
