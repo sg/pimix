@@ -110,7 +110,15 @@ static uint64_t max_file_size;
 static unsigned long need_kb;
 static int gd_dirty, from_copy, recount, drop_indexes, large_files, rootless;
 
-static uint8_t *found, *shared, *shared_first, *istate;
+static uint8_t *found;
+// Bytes that are mostly 0, kept in pieces that take no memory until something else is put in
+// them, so that what checking takes goes by the files there are and not by the partition's size.
+#define PIECE 1024
+struct sparse {
+    uint8_t **piece;
+};
+// a bit for each block claimed twice, and for those of them met since; a byte for each inode
+static struct sparse shared, shared_first, istate;
 static uint32_t shared_count;
 static struct dir *dirs;
 static uint32_t dir_count, dir_room;
@@ -142,7 +150,7 @@ static void *get_memory(size_t n)
     void *p = calloc(1, n ? n : 1);
 
     if (!p)
-        failed("not enough memory: checking this file system takes about %lu KB", need_kb);
+        failed("not enough memory: checking this file system can take up to %lu KB", need_kb);
     return p;
 }
 
@@ -232,6 +240,47 @@ static void set_bit(uint8_t *map, uint32_t n)
     map[n / 8] |= (uint8_t)(1u << (n % 8));
 }
 
+static uint8_t sparse_get(const struct sparse *s, uint32_t at)
+{
+    const uint8_t *piece = s->piece ? s->piece[at / PIECE] : NULL;
+
+    return piece ? piece[at % PIECE] : 0;
+}
+
+static uint8_t *sparse_at(struct sparse *s, uint32_t at)
+{
+    uint8_t **piece = &s->piece[at / PIECE];
+
+    if (!*piece)
+        *piece = get_memory(PIECE);
+    return &(*piece)[at % PIECE];
+}
+
+static void sparse_new(struct sparse *s, uint32_t bytes)
+{
+    s->piece = get_memory((bytes / PIECE + 1) * sizeof *s->piece);
+}
+
+static uint8_t state_of(uint32_t ino)
+{
+    return sparse_get(&istate, ino);
+}
+
+static uint8_t *state_at(uint32_t ino)
+{
+    return sparse_at(&istate, ino);
+}
+
+static int test_sparse(const struct sparse *s, uint32_t n)
+{
+    return sparse_get(s, n / 8) >> (n % 8) & 1;
+}
+
+static void set_sparse(struct sparse *s, uint32_t n)
+{
+    *sparse_at(s, n / 8) |= (uint8_t)(1u << (n % 8));
+}
+
 static uint32_t group_start(uint32_t group)
 {
     return sb.first_data_block + group * sb.blocks_per_group;
@@ -317,7 +366,7 @@ static void clear_inode(uint32_t ino, struct ext2_inode *in)
     in->links_count = 0;
     in->dtime = deletion_time();
     put_inode(ino, in);
-    istate[ino] = 0;
+    *state_at(ino) = 0;
 }
 
 static uint8_t type_of(uint16_t mode)
@@ -336,7 +385,7 @@ static uint8_t type_of(uint16_t mode)
 
 static uint8_t kind(uint32_t ino)
 {
-    return istate[ino] & 7;
+    return state_of(ino) & 7;
 }
 
 // Whether an inode's block addresses are addresses: a symbolic link short enough has its text
@@ -408,8 +457,8 @@ static void count_link(uint32_t ino)
             d->links++;
         return;
     }
-    if ((istate[ino] >> 3) < LINKS_IN_BYTE - 1) {
-        istate[ino] += 8;
+    if ((state_of(ino) >> 3) < LINKS_IN_BYTE - 1) {
+        *state_at(ino) += 8;
         return;
     }
     e = extra_find(ino);
@@ -420,7 +469,7 @@ static void count_link(uint32_t ino)
         e = &extras[extra_count++];
         e->ino = ino;
         e->links = LINKS_IN_BYTE - 1;
-        istate[ino] |= (uint8_t)(LINKS_IN_BYTE << 3);
+        *state_at(ino) |= (uint8_t)(LINKS_IN_BYTE << 3);
     }
     e->links++;
 }
@@ -434,8 +483,8 @@ static void uncount_link(uint32_t ino)
         d->links -= d->links ? 1 : 0;
     else if (e)
         e->links--;
-    else if (istate[ino] >> 3)
-        istate[ino] -= 8;
+    else if (state_of(ino) >> 3)
+        *state_at(ino) -= 8;
 }
 
 static uint32_t links_of(uint32_t ino)
@@ -445,19 +494,19 @@ static uint32_t links_of(uint32_t ino)
 
     if (d)
         return d->links;
-    e = (istate[ino] >> 3) == LINKS_IN_BYTE ? extra_find(ino) : NULL;
-    return e ? e->links : (uint32_t)(istate[ino] >> 3);
+    e = (state_of(ino) >> 3) == LINKS_IN_BYTE ? extra_find(ino) : NULL;
+    return e ? e->links : (uint32_t)(state_of(ino) >> 3);
 }
 
 // Blocks.
 
 static void note_shared(uint32_t block)
 {
-    if (!shared)
-        shared = get_memory((sb.blocks_count + 7) / 8);
-    if (!test_bit(shared, block))
+    if (!shared.piece)
+        sparse_new(&shared, sb.blocks_count / 8);
+    if (!test_sparse(&shared, block))
         shared_count++;
-    set_bit(shared, block);
+    set_sparse(&shared, block);
 }
 
 // Gives a block nothing has claimed, as near to goal as there is one, or 0.
@@ -554,11 +603,11 @@ static int visit(struct walk *w, uint32_t *p, int64_t logical)
         return 0;
     }
     if (w->what == COPY) {
-        if (!legal(block) || !test_bit(shared, block))
+        if (!legal(block) || !test_sparse(&shared, block))
             return 0;
         // the first inode met with a shared block keeps it
-        if (!test_bit(shared_first, block) || w->quiet) {
-            set_bit(shared_first, block);
+        if (!test_sparse(&shared_first, block) || w->quiet) {
+            set_sparse(&shared_first, block);
             return 0;
         }
         return copy_block(w, p);
@@ -969,7 +1018,7 @@ static void check_inode(uint32_t ino)
     }
     if (changed)
         put_inode(ino, &in);
-    istate[ino] = type;
+    *state_at(ino) = type;
     if (type == EXT2_FT_DIR)
         dir_add(ino)->indexed = (in.flags & EXT2_INDEX_FL) != 0;
 }
@@ -977,10 +1026,10 @@ static void check_inode(uint32_t ino)
 // Gives every inode but the first met with it a copy of each block claimed more than once.
 static void copy_shared_blocks(void)
 {
-    shared_first = get_memory((sb.blocks_count + 7) / 8);
+    sparse_new(&shared_first, sb.blocks_count / 8);
     // a block of extended attributes stays with the inodes it is that for
     for (uint32_t i = 0; i < ea_count; i++)
-        set_bit(shared_first, eas[i].block);
+        set_sparse(&shared_first, eas[i].block);
     for (uint32_t ino = 1; ino <= sb.inodes_count; ino++) {
         struct walk w = { .ino = ino, .what = COPY };
         struct ext2_inode in;
@@ -988,14 +1037,16 @@ static void copy_shared_blocks(void)
         if (ino == EXT2_BAD_INO) {
             get_inode(ino, &in);
             bad_block_list(&in, COPY);
-        } else if (istate[ino]) {
+        } else if (state_of(ino)) {
             get_inode(ino, &in);
             if (has_block_list(&in) && walk_blocks(&w, &in))
                 put_inode(ino, &in);
         }
     }
-    free(shared_first);
-    shared_first = NULL;
+    for (uint32_t i = 0; i <= sb.blocks_count / 8 / PIECE; i++)
+        free(shared_first.piece[i]);
+    free(shared_first.piece);
+    shared_first.piece = NULL;
 }
 
 static void pass1(void)
@@ -1127,7 +1178,7 @@ static int check_entry(struct dir *d, const uint8_t *buf, struct ext2_dirent *de
         wrong = "has no name";
     else if (ino == d->ino)
         wrong = "leads to the directory it is in";
-    else if (!istate[ino])
+    else if (!state_of(ino))
         wrong = "leads to an inode that is not in use";
     else if (name_repeats(buf, de))
         wrong = "has the name of an entry before it";
@@ -1370,7 +1421,7 @@ static uint32_t make_dir(uint32_t ino, uint32_t parent, uint16_t permissions)
     struct dir *d;
 
     for (uint32_t i = first_ino; !ino && i <= sb.inodes_count; i++) {
-        if (!istate[i])
+        if (!state_of(i))
             ino = i;
     }
     if (!ino)
@@ -1378,7 +1429,7 @@ static uint32_t make_dir(uint32_t ino, uint32_t parent, uint16_t permissions)
     block = alloc_block(gd[(ino - 1) / sb.inodes_per_group].inode_table);
     if (!block)
         return 0;
-    istate[ino] = EXT2_FT_DIR;
+    *state_at(ino) = EXT2_FT_DIR;
 
     memset(dbuf, 0, block_size);
     de->rec_len = 12;
@@ -1448,7 +1499,7 @@ static void find_lost_found(void)
         left++;
         // the directory that got no entry is taken back, with the block it was given
         if (ino) {
-            istate[ino] = 0;
+            *state_at(ino) = 0;
             recount = 1;
         }
         return;
@@ -1488,12 +1539,12 @@ static void pass3(void)
     uint32_t stamp = 0;
 
     if (kind(EXT2_ROOT_INO) != EXT2_FT_DIR) {
-        if (istate[EXT2_ROOT_INO] && fix("the root inode is not a directory and is cleared")) {
+        if (state_of(EXT2_ROOT_INO) && fix("the root inode is not a directory and is cleared")) {
             get_inode(EXT2_ROOT_INO, &in);
             clear_inode(EXT2_ROOT_INO, &in);
         }
         // with no root there is nothing to tell which directories and files can be reached
-        if (istate[EXT2_ROOT_INO] || !fix("there is no root directory, and an empty one is made")) {
+        if (state_of(EXT2_ROOT_INO) || !fix("there is no root directory, and an empty one is made")) {
             rootless = 1;
             return;
         }
@@ -1559,7 +1610,7 @@ static void pass4(void)
         struct ext2_inode in;
         uint32_t links;
 
-        if (!istate[ino])
+        if (!state_of(ino))
             continue;
         links = links_of(ino);
         get_inode(ino, &in);
@@ -1598,7 +1649,7 @@ static void recount_blocks(void)
         if (ino == EXT2_BAD_INO) {
             get_inode(ino, &in);
             bad_block_list(&in, RECOUNT);
-        } else if (istate[ino]) {
+        } else if (state_of(ino)) {
             get_inode(ino, &in);
             e = in.file_acl ? ea_find(in.file_acl) : NULL;
             if (e) {
@@ -1674,7 +1725,7 @@ static void pass5(void)
         for (uint32_t i = 0; i < bits; i++) {
             uint32_t ino = g * sb.inodes_per_group + i + 1;
 
-            if (i >= sb.inodes_per_group || ino < first_ino || istate[ino])
+            if (i >= sb.inodes_per_group || ino < first_ino || state_of(ino))
                 set_bit(spare, i);
             else
                 inodes_free++;
@@ -1926,7 +1977,7 @@ int main(int argc, char **argv)
 
     need_kb = (sb.blocks_count / 8 + sb.inodes_count + 9 * block_size + gdt_blocks * block_size) / 1024 + 16;
     found = get_memory((sb.blocks_count + 7) / 8);
-    istate = get_memory((size_t)sb.inodes_count + 1);
+    sparse_new(&istate, sb.inodes_count);
     itable = get_memory(block_size);
     // a damaged entry at the very end of a directory block is looked at a little past the end
     dbuf = get_memory(block_size + 8);
