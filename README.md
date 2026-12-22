@@ -248,12 +248,14 @@ lists:
 | What | Where | Unless |
 | --- | --- | --- |
 | the second partition | `/mnt/sd` | there is no card, or no such partition |
-| its `home`, `usr`, `var` and `etc` directories | `/home`, `/usr`, `/var` and `/etc` | the card has no such directory |
+| its `home`, `root`, `usr`, `var` and `etc` directories | `/home`, `/root`, `/usr`, `/var` and `/etc` | the card has no such directory |
 | the first partition | `/mnt/fat` | there is no card |
 
 So a card with a `home` directory makes `/home` last, and one without is still there at
-`/mnt/sd`. The firmware has nothing in `/usr` of its own: programs put in the card's `usr/bin`
-are found like those in `/bin`. A card's `etc` takes the place of the firmware's `/etc` in a way
+`/mnt/sd`. The same goes for `root`, which is root's home directory and keeps the shell's
+history; make it with `mkdir -m 700 /mnt/sd/root`, so that only root can read it. The
+firmware has nothing in `/usr` of its own: programs put in the card's `usr/bin` are found like
+those in `/bin`. A card's `etc` takes the place of the firmware's `/etc` in a way
 of its own: see [A card's own `/etc`](#a-cards-own-etc).
 
 | Command | What it does |
@@ -327,6 +329,7 @@ On the PicoCalc itself, with a card that has nothing on it that is wanted:
     mkfs.ext2 /dev/sd0p2
     mount -a
     mkdir /mnt/sd/home /mnt/sd/usr /mnt/sd/var
+    mkdir -m 700 /mnt/sd/root
     mount -a
 
 On a PC, give the card a partition table (`fdisk`, `gparted`) with a FAT32 partition first
@@ -750,7 +753,9 @@ closing quote it needs.
 Each line is kept in the history as Enter is pressed, and added to the end of `~/.sh_history`
 at once, so that a shell ended by the power going off loses none of it. A line that begins with
 a space, or is the same as the one before, is not kept. `HISTSIZE` is how many lines are kept
-(100 unless set), and `HISTFILE` the file (none if set to nothing).
+(100 unless set), and `HISTFILE` the file (none if set to nothing). `/root` is in memory unless
+the card has a `root` directory, so root's history lasts only if it does: see
+[The SD card](#the-sd-card).
 
 | Command | What it does |
 | --- | --- |

@@ -179,6 +179,23 @@ class Ext2Test(CardCase):
         self.assertEqual(self.command("mount /etc; ls /etc/motd 2>&1; cat /etc/hostname"),
                          "ls: lstat /etc/motd: No such file or directory\npocket\n")
 
+    def test_root_on_the_card(self):
+        tree = os.path.join(self.dir, "tree")
+        os.makedirs(os.path.join(tree, "root"))
+        os.chmod(os.path.join(tree, "root"), 0o700)
+        with open(os.path.join(tree, "root", ".sh_history"), "w") as f:
+            f.write("echo from an earlier start\n")
+        ext2(self.image, self.second, tree)
+        self.start(self.image)
+        self.assertIn("/mnt/sd/root on /root type ext2 (bind)\n", self.command("mount"))
+        self.assertRegex(self.command("ls -ld /root"), r"^drwx------ ")
+        # root's history from before is there, and what is typed now goes on the card
+        self.sim.send("\x1b[A" * 3 + "\r")
+        self.sim.expect(r"(?m)\nfrom an earlier start\n" + PROMPT)
+        self.assertEqual(self.command("cat /mnt/sd/root/.sh_history"),
+                         "echo from an earlier start\nmount\nls -ld /root\necho from an earlier start\n"
+                         "cat /mnt/sd/root/.sh_history\n")
+
     def test_usr_on_the_card(self):
         tree = os.path.join(self.dir, "tree")
         os.makedirs(os.path.join(tree, "usr", "bin"))

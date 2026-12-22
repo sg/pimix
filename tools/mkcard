@@ -6,10 +6,10 @@
 The image has a partition table with two partitions: a FAT32 one of -f megabytes (half the
 card unless given), which is where the PicoCalc's boot loader looks for programs and which a
 PC reads, and an ext2 one that takes the rest, which Pimix mounts at /mnt/sd. The files of
-DIRECTORY go into the ext2 partition; without one it gets empty home, usr/bin and var
-directories, which Pimix then uses as /home, /usr and /var. As in the archive mkbootfs makes, everything is
+DIRECTORY go into the ext2 partition; without one it gets empty home, root, usr/bin and var
+directories, which Pimix then uses as /home, /root, /usr and /var. As in the archive mkbootfs makes, everything is
 owned by root, and a file that anyone may execute gets mode 755 and any other 644, whatever
-else its mode says here.
+else its mode says here; the directory root gets 700, as root's own home.
 
 Needs mkfs.fat (dosfstools 4.2 or later) and mke2fs and debugfs (e2fsprogs), which are looked
 for in /usr/sbin and /sbin as well as on PATH. An image is written to a card with, for example,
@@ -88,6 +88,7 @@ def main():
         if not tree:
             tree = empty
             os.mkdir(os.path.join(tree, "home"))
+            os.mkdir(os.path.join(tree, "root"))
             os.makedirs(os.path.join(tree, "usr", "bin"))
             os.mkdir(os.path.join(tree, "var"))
         run([tool("mke2fs"), "-q", "-F", "-t", "ext2", "-L", args.label.lower()[:16], "-E",
@@ -103,7 +104,7 @@ def main():
                     fail(f"{path}: a name with a quote or a new line in it cannot be put on the card")
                 commands += [f'sif "{inside}" uid 0', f'sif "{inside}" gid 0']
                 if stat.S_ISDIR(mode):
-                    commands.append(f'sif "{inside}" mode 040755')
+                    commands.append(f'sif "{inside}" mode {"040700" if inside == "/root" else "040755"}')
                 elif stat.S_ISREG(mode):
                     commands.append(f'sif "{inside}" mode {"0100755" if mode & 0o111 else "0100644"}')
         if commands:
