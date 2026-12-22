@@ -1,4 +1,4 @@
-// Trial A of PLAN.md: load programs built as position-independent code with r9 as the data
+// Loads programs built as position-independent code with r9 as the data
 // base, and run their text both where it lies in flash and from a copy in PSRAM.
 
 #include <string.h>

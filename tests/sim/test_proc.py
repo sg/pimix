@@ -1,4 +1,4 @@
-"""Phase 2 of PLAN.md: programs run as processes, make system calls, and die alone when they
+"""Programs run as processes, make system calls, and die alone when they
 fault.
 
 PIMIX_PROC_PASSES sets how many times the firmware's whole set of programs is run.

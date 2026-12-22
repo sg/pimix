@@ -1,4 +1,4 @@
-# Trial C of PLAN.md: a measurement firmware to run on the board.
+# A measurement firmware to run on the board.
 
 add_executable(trial_bench main.c)
 pimix_kernel_image(trial_bench)

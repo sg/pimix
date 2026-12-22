@@ -3,8 +3,6 @@
 A small Unix-like operating system for the [PicoCalc](https://www.clockworkpi.com/picocalc) fitted
 with a Pimoroni Pico Plus 2 W (RP2350B, 16 MB flash, 8 MB PSRAM).
 
-The design, the reasons for it, and the order of work are in [PLAN.md](PLAN.md).
-
 ## Status
 
 Under construction. `build/pimix.uf2` boots to a shell on the PicoCalc's own screen and keyboard
@@ -872,7 +870,7 @@ kept there after the last has ended, until its file changes or the memory is wan
 | `user` | `init`, the shell, the editor, Pimix's own small programs (`bin`), how sbase's utilities and the compiler for the card are built (`sbase`, `cc`), the manual pages (`man`), and the files the system starts with |
 | `tools` | tools for the build machine: `pimix-cc`, `mkbootfs`, `mkcard`, `chmem` |
 | `tests` | tests for the build machine (`host`, `tools`, `sh`), the simulator (`sim`) and the firmware they run |
-| `trials` | experiments that settled design questions in PLAN.md |
+| `trials` | experiments that settled design questions |
 | `third_party` | `fetch.sh`, which clones what Pimix builds from but does not contain |
 
 ## Licence

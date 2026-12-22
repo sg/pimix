@@ -1,4 +1,4 @@
-// Trial C of PLAN.md: timings, meaningful only on the board, that decide where kernel code and
+// Timings, meaningful only on the board, that decide where kernel code and
 // data should live and what the LCD and keyboard drivers have to allow for.
 
 #include <string.h>

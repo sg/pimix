@@ -1,5 +1,6 @@
-# Trial A of PLAN.md. The test program is built outside the SDK's build rules, because it
-# is a Pimix program and not part of the firmware that carries it.
+# Running position-independent programs from flash and from PSRAM. The test program is built
+# outside the SDK's build rules, because it is a Pimix program and not part of the firmware that
+# carries it.
 
 set(USER_FLAGS
     -mcpu=cortex-m33 -mthumb -mfloat-abi=softfp -mfpu=fpv5-sp-d16

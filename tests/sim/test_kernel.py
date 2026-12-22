@@ -1,4 +1,4 @@
-"""Phase 1 of PLAN.md: the kernel core under load, and its reports of faults.
+"""The kernel core under load, and its reports of faults.
 
 PIMIX_SOAK_SECONDS sets how long the load runs, in seconds of the simulated machine's time.
 The phase asks for an hour: PIMIX_SOAK_SECONDS=3600, which takes a few minutes.
