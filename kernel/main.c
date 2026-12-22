@@ -147,7 +147,7 @@ int main(void)
 
     ktime_init();
     kmem_init();
-    pmem_init(PSRAM_BASE, psram_size);
+    pmem_init(pool_base, pool_size);
     kprintf("sram: %u KB for the kernel heap\n", (unsigned)(kmem_total() / 1024));
 
     sched_init();

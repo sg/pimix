@@ -3,6 +3,8 @@
 # with the address and undefined-behaviour sanitizers on, and runs their tests.
 #
 #   tests/host/run.sh
+#
+# PIMIX_BOARD is the board whose settings the kernel's parts are built with, plus2w if not set.
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
@@ -11,6 +13,7 @@ trap 'rm -rf "$work"' EXIT
 
 flags="-std=c11 -Wall -Wextra -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=undefined"
 flags="$flags -D_DEFAULT_SOURCE -DPIMIX_HOST_TEST -I$repo/kernel -I$repo/include -I$here"
+flags="$flags -I$repo/boards/${PIMIX_BOARD:-plus2w}"
 status=0
 
 # a small tree for the boot archive that the file layer's test unpacks

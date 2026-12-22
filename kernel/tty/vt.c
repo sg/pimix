@@ -8,6 +8,7 @@
 #include <errno.h>
 #include <string.h>
 
+#include "board.h"
 #include "core/arch.h"
 #include "core/kmem.h"
 #include "core/kprintf.h"
@@ -47,7 +48,7 @@ struct vt {
     // MAX_ROWS rows of MAX_COLS, of which the font in use fills the first rows of the first
     // columns; NULL until the terminal is first used
     struct cell *cells;
-    // The rows that have left the top, KEPT_ROWS of MAX_COLS in PSRAM, used in turn; NULL until
+    // The rows that have left the top, KEPT_ROWS of MAX_COLS from the pool, used in turn; NULL until
     // the first one does.
     struct cell *kept;
     uint16_t kept_next;
@@ -292,7 +293,7 @@ static int keep_rows(struct vt *vt, unsigned n)
     const size_t size = KEPT_ROWS * MAX_COLS * sizeof(struct cell);
 
     // when the machine is stopping this may not be the task, which alone may allocate
-    if (stopping)
+    if (!BOARD_SCROLLS_BACK || stopping)
         return 0;
     // asked first so that the disk cache is not given up for this
     if (!vt->kept && (pmem_largest_free() < size / PMEM_PAGE_SIZE || !(vt->kept = pmem_alloc(size))))

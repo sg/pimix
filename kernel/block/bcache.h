@@ -4,14 +4,15 @@
 #include <stdint.h>
 
 #include "block/block.h"
+#include "board.h"
 
 // What has been read from block devices and what is waiting to be written to them, kept in
-// PSRAM in pieces of 4 KB (eight sectors), each of which knows which of its sectors it holds
+// the pool in pieces of 4 KB (eight sectors), each of which knows which of its sectors it holds
 // and which have changed. A file system's blocks of 1, 2 or 4 KB and a raw device's single
 // sectors are all parts of such a piece.
 
 #define BCACHE_PIECE_SECTORS 8u
-#define BCACHE_PIECES        128u
+#define BCACHE_PIECES        BOARD_CACHE_PIECES
 
 // Asks for the device's own contents to be read; without it the caller must fill every byte.
 #define BUF_READ 1

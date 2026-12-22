@@ -5,7 +5,7 @@
 
 // No memory is touched by the allocator, so the region need not exist.
 #define BASE  ((uintptr_t)0x11000000)
-#define PAGES 2048u
+#define PAGES PMEM_MAX_PAGES
 
 int main(void)
 {

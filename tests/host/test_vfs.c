@@ -879,7 +879,7 @@ static void test_mounting(void)
     CHECK(vfs_stat("/mnt/a/under", 1, &st) == -ENOENT);
     CHECK(put("/mnt/a/f", "on the new one") == 0 && vfs_mkdir("/mnt/a/d", 0755) == 0);
     CHECK(vfs_stat("/", 1, &root_st) == 0 && vfs_stat("/mnt/a/f", 1, &st) == 0 && st.dev != root_st.dev);
-    CHECK(vfs_statfs("/mnt/a/d", &fs) == 0 && same(fs.type, "tmpfs") && fs.bsize == 4096 && fs.blocks == PAGES);
+    CHECK(vfs_statfs("/mnt/a/d", &fs) == 0 && same(fs.type, "tmpfs") && fs.bsize == 4096 && fs.blocks == pmem_total_pages());
     CHECK(fs.bfree == pmem_free_pages() && fs.flags == 0);
     vfs_each_mount(list_mount, &list);
     CHECK(same(list.text, "none / tmpfs;none /dev tmpfs;none /mnt/a tmpfs;"));

@@ -2,16 +2,13 @@
 
 #include <stdio.h>
 
+#include "board.h"
 #include "core/sched.h"
 #include "fs/dev.h"
 #include "hardware/adc.h"
 
-// The header's pin 28 is wired to GPIO42 as well, which is the converter's channel 2; the
-// board has a third of its supply voltage on channel 3.
 #define HEADER_CHANNEL 2
-#define HEADER_GPIO    42
 #define VSYS_CHANNEL   3
-#define VSYS_GPIO      43
 #define VSYS_DIVIDER   3
 // the converter's full scale, which is the 3.3 V supply
 #define FULL_SCALE_MV  3300u
@@ -64,12 +61,14 @@ int adc_dev_init(void)
     int err;
 
     adc_init();
-    adc_gpio_init(HEADER_GPIO);
-    adc_gpio_init(VSYS_GPIO);
+    adc_gpio_init(BOARD_ADC_PIN);
     adc_set_temp_sensor_enabled(true);
     err = dev_register("adc/2", &adc_ops, 0444, (void *)DEV_PIN);
+#ifdef BOARD_VSYS_PIN
+    adc_gpio_init(BOARD_VSYS_PIN);
     if (!err)
         err = dev_register("adc/vsys", &adc_ops, 0444, (void *)DEV_VSYS);
+#endif
     if (!err)
         err = dev_register("adc/temp", &adc_ops, 0444, (void *)DEV_TEMP);
     return err;

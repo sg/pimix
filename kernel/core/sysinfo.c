@@ -14,7 +14,7 @@ static void show_meminfo(struct proc_text *t)
 {
     unsigned page_kb = PMEM_PAGE_SIZE / 1024;
 
-    // PSRAM, which programs and files in memory are given in pages
+    // the pool, which programs and files in memory are given in pages
     proc_printf(t, "MemTotal: %u kB\n", (unsigned)pmem_total_pages() * page_kb);
     proc_printf(t, "MemFree: %u kB\n", (unsigned)pmem_free_pages() * page_kb);
     proc_printf(t, "MemLargest: %u kB\n", (unsigned)pmem_largest_free() * page_kb);

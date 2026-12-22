@@ -1,9 +1,9 @@
 #include "core/banner.h"
 
+#include "board.h"
 #include "core/kprintf.h"
 #include "core/memmap.h"
 #include "hardware/clocks.h"
-#include "hardware/psram.h"
 #include "hardware/structs/qmi.h"
 #include "pico/platform.h"
 
@@ -18,7 +18,7 @@ void banner_print(const char *name)
 
     // Code runs straight from flash, so how flash is read sets the cost of every instruction
     // that is not in the cache.
-    for (unsigned chip = 0; chip < 2; chip++) {
+    for (unsigned chip = 0; chip < (BOARD_PSRAM ? 2 : 1); chip++) {
         uint32_t format = qmi_hw->m[chip].rfmt, timing = qmi_hw->m[chip].timing;
         uint32_t divisor = (timing & QMI_M0_TIMING_CLKDIV_BITS) >> QMI_M0_TIMING_CLKDIV_LSB;
 
@@ -28,7 +28,7 @@ void banner_print(const char *name)
                 (unsigned long)(mhz / (divisor ? divisor : 256)));
     }
 
-    if (!psram_is_available())
-        kpanic("no PSRAM found; Pimix needs the Pimoroni Pico Plus 2 W");
-    kprintf("psram: %u KB\n", (unsigned)(psram_size / 1024));
+    if (!pool_size)
+        kpanic("no PSRAM found; this image is for the Pimoroni Pico Plus 2 W");
+    kprintf(BOARD_PSRAM ? "psram: %u KB\n" : "sram: %u KB for programs\n", (unsigned)(pool_size / 1024));
 }

@@ -3,7 +3,12 @@ cmake_minimum_required(VERSION 3.13)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-set(PICO_BOARD pimoroni_pico_plus2_w_rp2350 CACHE STRING "Board type")
+set(PIMIX_BOARD plus2w CACHE STRING "what Pimix is built for: a directory under boards/")
+set(PIMIX_BOARD_DIR ${CMAKE_CURRENT_LIST_DIR}/boards/${PIMIX_BOARD})
+if(NOT EXISTS ${PIMIX_BOARD_DIR}/board.cmake)
+    message(FATAL_ERROR "PIMIX_BOARD is \"${PIMIX_BOARD}\", which is not a directory under boards/")
+endif()
+include(${PIMIX_BOARD_DIR}/board.cmake)
 
 include(pico_sdk_import.cmake)
 
@@ -102,14 +107,13 @@ set(PIMIX_NET_SOURCES
 
 function(pimix_kernel_image target)
     target_sources(${target} PRIVATE ${PIMIX_KERNEL_SOURCES})
-    target_include_directories(${target} PRIVATE ${CMAKE_SOURCE_DIR}/kernel ${CMAKE_SOURCE_DIR}/include)
+    target_include_directories(${target} PRIVATE ${CMAKE_SOURCE_DIR}/kernel ${CMAKE_SOURCE_DIR}/include
+        ${PIMIX_BOARD_DIR})
     target_compile_options(${target} PRIVATE -Wall -Wextra)
     target_compile_definitions(${target} PRIVATE
         PIMIX_VERSION="${PIMIX_VERSION}"
         PICO_PANIC_FUNCTION=kpanic
-        # reading the chip's ID avoids the SDK's fixed-size start-up path, which can hard fault
-        # after a warm reset (pico-sdk issue 3335)
-        PICO_AUTO_DETECT_PSRAM_SIZE=1
+        ${PIMIX_BOARD_DEFINITIONS}
         # the stack the SDK sets up becomes the stack of every interrupt handler
         PICO_STACK_SIZE=0x1000
         # kernel messages have no use for floating point, and without it nothing in the kernel
@@ -171,6 +175,7 @@ add_executable(pimix kernel/main.c kernel/bootfs_image.S)
 pimix_kernel_image(pimix)
 pimix_kernel_processes(pimix)
 pimix_kernel_network(pimix)
+set_target_properties(pimix PROPERTIES OUTPUT_NAME ${PIMIX_IMAGE})
 add_custom_command(TARGET pimix POST_BUILD
     COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/memreport.py $<TARGET_FILE:pimix>
     VERBATIM)
@@ -250,7 +255,7 @@ add_subdirectory(tests/proc)
 add_subdirectory(tests/system)
 
 option(PIMIX_TRIALS "Build the phase 0 trial firmware under trials/" ON)
-if(PIMIX_TRIALS)
+if(PIMIX_TRIALS AND PIMIX_BOARD_HAS_PSRAM)
     add_subdirectory(trials/pic)
     add_subdirectory(trials/bench)
 endif()

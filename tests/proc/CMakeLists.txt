@@ -2,6 +2,10 @@
 # under user/, which are carried in the image, and checks how each one ends.
 
 set(TEST_PROGRAMS hello args regs heap crash files spawn show signals)
+# these allocate as much as this, whatever the board gives a program that does not ask
+set(PIMIX_MEMORY_heap 64K)
+set(PIMIX_MEMORY_files 64K)
+set(PIMIX_MEMORY_spawn 64K)
 set(TEST_PROGRAM_FILES)
 set(TEST_ARCHIVE_ADDS)
 foreach(name ${TEST_PROGRAMS})
@@ -10,6 +14,7 @@ foreach(name ${TEST_PROGRAMS})
         list(APPEND sources ${CMAKE_CURRENT_LIST_DIR}/user/${name}_asm.S)
     endif()
     pimix_program(file ${name} ${sources})
+    pimix_sized(file ${name} ${file})
     list(APPEND TEST_PROGRAM_FILES ${file})
     list(APPEND TEST_ARCHIVE_ADDS --add bin/${name}=${file})
 endforeach()
@@ -27,7 +32,7 @@ add_custom_command(OUTPUT ${TEST_ARCHIVE}
 add_executable(proc_test main.c blobs.S)
 set_source_files_properties(blobs.S PROPERTIES
     OBJECT_DEPENDS "${TEST_PROGRAM_FILES};${TEST_ARCHIVE}"
-    COMPILE_OPTIONS "-Wa,-I${CMAKE_CURRENT_BINARY_DIR}/programs")
+    COMPILE_OPTIONS "-Wa,-I${CMAKE_CURRENT_BINARY_DIR}/sized,-I${CMAKE_CURRENT_BINARY_DIR}/programs")
 pimix_kernel_image(proc_test)
 pimix_kernel_processes(proc_test)
 target_compile_definitions(proc_test PRIVATE PIMIX_SELFTEST_SYSCALL=1)

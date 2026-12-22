@@ -5,6 +5,7 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 
+#include "board.h"
 #include "core/arch.h"
 #include "core/elf.h"
 #include "core/fault.h"
@@ -284,7 +285,7 @@ static int image_build(const uint8_t *file, size_t size, const char *const argv[
     if (args > PROC_ARGS_MAX)
         return -E2BIG;
 
-    uint32_t allowance = l.allowance ? l.allowance : PROC_ALLOWANCE;
+    uint32_t allowance = l.allowance ? l.allowance : BOARD_ALLOWANCE;
     uint32_t data_end = (l.data_memsz + 15) & ~15u;
     if (allowance > 0x1000000 || l.data_memsz > 0x1000000)
         return -ENOMEM;
@@ -577,7 +578,7 @@ static int image_load(const char *path, const char *const argv[], const char *co
     }
     uint32_t file_mode = v->mode, file_uid = v->uid, file_gid = v->gid;
 
-    // a file whose bytes are in flash is used where it lies; any other is read into PSRAM,
+    // a file whose bytes are in flash is used where it lies; any other is read into the pool,
     // once for all the processes that run it
     const uint8_t *file = v->ops->map ? v->ops->map(v, &size) : NULL;
     struct program *program = NULL;

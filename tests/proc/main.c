@@ -211,7 +211,7 @@ static void tester(void *arg)
             pages = pmem_free_pages();
             heap = kmem_free();
         }
-        CHECK(pmem_free_pages() == pages, "PSRAM is leaking: %u pages free, %u after the first pass",
+        CHECK(pmem_free_pages() == pages, "the pool is leaking: %u pages free, %u after the first pass",
               (unsigned)pmem_free_pages(), (unsigned)pages);
         CHECK(kmem_free() + 2 * KSTACK_SIZE >= heap, "the kernel heap is leaking: %u bytes free, %u after the first pass",
               (unsigned)kmem_free(), (unsigned)heap);
@@ -230,7 +230,7 @@ int main(void)
     banner_print("process test ");
 
     kmem_init();
-    pmem_init(PSRAM_BASE, psram_size);
+    pmem_init(pool_base, pool_size);
     sched_init();
     process_init();
     signal_init();

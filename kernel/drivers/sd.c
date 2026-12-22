@@ -73,8 +73,8 @@ static int dma_tx, dma_rx;
 // what DMA sends while it only receives, and where what it receives goes while it only
 // sends; both in SRAM, where reading and writing them does not wait on the flash
 static uint8_t ones = 0xff, sink;
-// Blocks are received here rather than straight into PSRAM, where a write can wait on the flash
-// long enough for the SPI's eight-byte receive FIFO to overflow.
+// Blocks are received here rather than straight into the pool, which can be PSRAM, where a write
+// can wait on the flash long enough for the SPI's eight-byte receive FIFO to overflow.
 static uint8_t bounce[SECTOR_SIZE];
 // a card of more than 2 GB numbers its blocks; a smaller one of the first kind counts bytes
 static uint8_t block_addressed;

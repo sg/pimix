@@ -9,7 +9,7 @@
 #define RBAR_NO_RUN 0x1u
 #define RLAR_ENABLE 0x1u
 
-// Region 0 is flash; these two are whatever the running task's program may touch of PSRAM.
+// Region 0 is flash; these two are whatever the running task's program may touch of the pool.
 #define REGION_DATA 1
 #define REGION_TEXT 2
 

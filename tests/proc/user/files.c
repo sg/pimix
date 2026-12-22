@@ -341,10 +341,13 @@ static void test_addresses(void)
     static const uintptr_t bad[] = {
         0,          // nothing there
         0x20000000, // the kernel's memory
-        0x20040000,
+        0x20010000,
         0x40070000, // a peripheral
         0xe000ed00, // the processor's own registers
-        0x117ffffc, // the last word of the program memory, with the rest of the buffer beyond it
+        // the last word of the memory for programs, with the rest of the buffer beyond it: in PSRAM,
+        // and in SRAM on a board without any
+        0x117ffffc,
+        0x2007fffc,
     };
     void *flash = (void *)0x10001000;
     int fds[2];
@@ -369,7 +372,7 @@ static void test_addresses(void)
         CHECK(__sys_clock_gettime(CLOCK_REALTIME, p) == -EFAULT);
         CHECK(__sys_getdents(fd, p, 16) == -EFAULT);
         CHECK(__sys_nanosleep(p, NULL) == -EFAULT);
-        // the last address is left out of the checks on strings, because what is there may
+        // the last addresses are left out of the checks on strings, because what is there may
         // well end in a zero byte and so be a string
         if (i < 5) {
             CHECK(__sys_openat(AT_FDCWD, p, O_RDONLY, 0) == -EFAULT);

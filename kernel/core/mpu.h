@@ -13,7 +13,7 @@ struct mem_span {
 // its access to all of memory.
 void mpu_init(void);
 
-// Opens two pieces of PSRAM to programs and closes the rest of it: the first to read and
+// Opens two pieces of the pool to programs and closes the rest of it: the first to read and
 // write, the second to read and run. Called with interrupts off, for the task about to run.
 void mpu_user(const struct mem_span span[2]);
 

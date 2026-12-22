@@ -6,57 +6,38 @@ file(GLOB SH_HEADERS CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/sh/*.h)
 pimix_program(SH_FILE sh ${SH_SOURCES} HEADERS ${SH_HEADERS})
 pimix_program(INIT_FILE init ${CMAKE_CURRENT_LIST_DIR}/init/init.c)
 
-# The editor holds the whole of the file being edited in its heap.
-pimix_program(KILO_FILE kilo ${CMAKE_CURRENT_LIST_DIR}/kilo/kilo.c)
-set(KILO_SIZED ${CMAKE_CURRENT_BINARY_DIR}/sized/kilo)
-add_custom_command(OUTPUT ${KILO_SIZED}
-    COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/sized
-    COMMAND ${CMAKE_COMMAND} -E copy ${KILO_FILE} ${KILO_SIZED}
-    COMMAND ${CMAKE_SOURCE_DIR}/tools/chmem 1M ${KILO_SIZED}
-    DEPENDS ${KILO_FILE} ${CMAKE_SOURCE_DIR}/tools/chmem
-    VERBATIM)
+# Puts in <variable> the path of a program that asks for the memory the board's board.cmake gives
+# it, or of the program as it was built if that gives it none. tools/chmem changes a file in
+# place, so it works on a copy.
+function(pimix_sized variable name file)
+    if(DEFINED PIMIX_MEMORY_${name})
+        set(sized ${CMAKE_CURRENT_BINARY_DIR}/sized/${name})
+        add_custom_command(OUTPUT ${sized}
+            COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/sized
+            COMMAND ${CMAKE_COMMAND} -E copy ${file} ${sized}
+            COMMAND ${CMAKE_SOURCE_DIR}/tools/chmem ${PIMIX_MEMORY_${name}} ${sized}
+            DEPENDS ${file} ${CMAKE_SOURCE_DIR}/tools/chmem ${PIMIX_BOARD_DIR}/board.cmake
+            VERBATIM)
+        set(file ${sized})
+    endif()
+    set(${variable} ${file} PARENT_SCOPE)
+endfunction()
 
-# Pimix's own small programs, each of one source file. Some are given more memory than most:
-# fsck.ext2 keeps a bit for every block and a byte for every inode, which comes to 2 MB for a
-# file system of 40 GB; mkfs.ext2 keeps 32 bytes for every group of blocks; ld keeps every
-# object file it links and the index of every library, ar the whole of an archive, more the
-# whole of the text it shows, so that it can go back through it, and man a page's tables and
-# macros, and the files and macros it is reading within each other.
+pimix_sized(SH_FILE sh ${SH_FILE})
+pimix_program(KILO_FILE kilo ${CMAKE_CURRENT_LIST_DIR}/kilo/kilo.c)
+pimix_sized(KILO_FILE kilo ${KILO_FILE})
+
+# Pimix's own small programs, each of one source file.
 file(GLOB BIN_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/bin/*.c)
 file(GLOB BIN_HEADERS CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/bin/*.h)
-set(BIN_MEMORY_fsck.ext2 2M)
-set(BIN_MEMORY_mkfs.ext2 128K)
-set(BIN_MEMORY_ld 1M)
-set(BIN_MEMORY_ar 1M)
-set(BIN_MEMORY_more 512K)
-set(BIN_MEMORY_man 256K)
 set(BIN_FILES)
 foreach(source ${BIN_SOURCES})
     # a program's name may have a dot of its own, as mkfs.ext2 has
     get_filename_component(name ${source} NAME_WLE)
     pimix_program(file ${name} ${source} HEADERS ${BIN_HEADERS})
-    if(DEFINED BIN_MEMORY_${name})
-        set(sized ${CMAKE_CURRENT_BINARY_DIR}/sized/${name})
-        add_custom_command(OUTPUT ${sized}
-            COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/sized
-            COMMAND ${CMAKE_COMMAND} -E copy ${file} ${sized}
-            COMMAND ${CMAKE_SOURCE_DIR}/tools/chmem ${BIN_MEMORY_${name}} ${sized}
-            DEPENDS ${file} ${CMAKE_SOURCE_DIR}/tools/chmem
-            VERBATIM)
-        set(file ${sized})
-    endif()
+    pimix_sized(file ${name} ${file})
     list(APPEND BIN_FILES ${file})
 endforeach()
-
-# The shell needs more room than most programs for the commands it has read and the depth to
-# which they nest. tools/chmem changes the file in place, so it works on a copy of its own.
-set(SH_SIZED ${CMAKE_CURRENT_BINARY_DIR}/sized/sh)
-add_custom_command(OUTPUT ${SH_SIZED}
-    COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/sized
-    COMMAND ${CMAKE_COMMAND} -E copy ${SH_FILE} ${SH_SIZED}
-    COMMAND ${CMAKE_SOURCE_DIR}/tools/chmem 128K ${SH_SIZED}
-    DEPENDS ${SH_FILE} ${CMAKE_SOURCE_DIR}/tools/chmem
-    VERBATIM)
 
 if(NOT EXISTS ${CMAKE_SOURCE_DIR}/third_party/sbase/libutil/eprintf.c)
     message(FATAL_ERROR "third_party/sbase is missing; run third_party/fetch.sh")
@@ -78,7 +59,9 @@ add_custom_command(OUTPUT ${SBASE_STAMP}
 # One directory with everything that goes under /bin, so that the archive tool takes whatever
 # utilities were built without a list of them here.
 set(STAGE ${CMAKE_CURRENT_BINARY_DIR}/stage)
-file(GLOB_RECURSE ROOT_FILES CONFIGURE_DEPENDS LIST_DIRECTORIES true ${CMAKE_CURRENT_LIST_DIR}/root/*)
+# files under a board's own root/ take the place of those under root/ here
+file(GLOB_RECURSE ROOT_FILES CONFIGURE_DEPENDS LIST_DIRECTORIES true ${CMAKE_CURRENT_LIST_DIR}/root/*
+    ${PIMIX_BOARD_DIR}/root/*)
 set(PIMIX_BOOTFS ${CMAKE_CURRENT_BINARY_DIR}/bootfs.img)
 # git keeps no empty directories, so these are made when the archive is
 set(EMPTY_DIRECTORIES --dir dev --dir home --dir mnt/fat --dir mnt/ram --dir mnt/sd --dir proc=555 --dir root=700 --dir tmp=1777
@@ -86,10 +69,10 @@ set(EMPTY_DIRECTORIES --dir dev --dir home --dir mnt/fat --dir mnt/ram --dir mnt
     # only root reads the passwords, and these two programs act as root for whoever runs them
     --mode etc/shadow=600 --mode bin/su=4755 --mode bin/passwd=4755)
 add_custom_command(OUTPUT ${PIMIX_BOOTFS}
-    COMMAND ${CMAKE_CURRENT_LIST_DIR}/stage.sh ${STAGE} ${CMAKE_CURRENT_LIST_DIR}/root
-            ${SBASE_DIR}/bin ${SH_SIZED} ${KILO_SIZED} ${INIT_FILE} ${BIN_FILES}
+    COMMAND ${CMAKE_CURRENT_LIST_DIR}/stage.sh ${STAGE} ${CMAKE_CURRENT_LIST_DIR}/root ${PIMIX_BOARD_DIR}/root
+            ${SBASE_DIR}/bin ${SH_FILE} ${KILO_FILE} ${INIT_FILE} ${BIN_FILES}
     COMMAND ${CMAKE_SOURCE_DIR}/tools/mkbootfs -o ${PIMIX_BOOTFS} ${EMPTY_DIRECTORIES} ${STAGE}
-    DEPENDS ${SH_SIZED} ${KILO_SIZED} ${INIT_FILE} ${BIN_FILES} ${SBASE_STAMP} ${ROOT_FILES} ${CMAKE_CURRENT_LIST_DIR}/stage.sh
+    DEPENDS ${SH_FILE} ${KILO_FILE} ${INIT_FILE} ${BIN_FILES} ${SBASE_STAMP} ${ROOT_FILES} ${CMAKE_CURRENT_LIST_DIR}/stage.sh
             ${CMAKE_SOURCE_DIR}/tools/mkbootfs
     VERBATIM)
 add_custom_target(pimix_bootfs DEPENDS ${PIMIX_BOOTFS})

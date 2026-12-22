@@ -12,8 +12,6 @@
 #include "pimix/abi.h"
 
 #define PROC_NAME_MAX  16
-// what a program gets for its heap and stack when its file does not say
-#define PROC_ALLOWANCE (64 * 1024)
 // the most its argument and environment strings, and the pointers to them, may come to
 #define PROC_ARGS_MAX  32768
 // brk() leaves at least this much between the heap and the stack pointer
@@ -49,13 +47,13 @@ struct process {
     int pid;
     int exit_status;
     uint8_t state;
-    // one block of PSRAM: data, bss, heap growing up, stack growing down
+    // one block of the pool: data, bss, heap growing up, stack growing down
     uint8_t *block;
     size_t block_size;
-    // the text in PSRAM, for a file that could not be run from where it lay
+    // the text in the pool, for a file that could not be run from where it lay
     void *text_copy;
     size_t text_size;
-    // the whole executable file in PSRAM, for one whose bytes are not in flash
+    // the whole executable file in the pool, for one whose bytes are not in flash
     struct program *program;
     // for a process made by vfork() that has not yet run a program of its own: the parent,
     // whose memory it is running in and who sleeps until it has stopped doing so

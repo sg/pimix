@@ -7,8 +7,8 @@
 import subprocess
 import sys
 
-# the stock uf2loader installs an image of up to 4 MB
-FLASH_LIMIT = 4 * 1024 * 1024
+# the stock uf2loader installs an image in the 4 MB of a Pico 2 less 8 KB for itself
+FLASH_LIMIT = (4 * 1024 - 8) * 1024
 
 
 def symbols(elf):
@@ -34,7 +34,8 @@ def main():
 
     print(f"memory: flash {flash:,} of {FLASH_LIMIT:,} bytes ({100 * flash / FLASH_LIMIT:.1f}%)")
     print(f"memory: sram  {static:,} bytes of kernel data (initialised {data:,}, zeroed {bss:,}), "
-          f"{stack:,} interrupt stack, {heap:,} left for the kernel heap")
+          f"{stack:,} interrupt stack, {heap:,} left for the kernel heap "
+          "and, on a board without PSRAM, programs")
     if flash > FLASH_LIMIT:
         sys.exit("memory: the image is too large for the uf2loader")
 

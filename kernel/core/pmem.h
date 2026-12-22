@@ -4,10 +4,12 @@
 #include <stddef.h>
 #include <stdint.h>
 
-// PSRAM is handed out in whole pages, and the records of what is free are kept in SRAM so that
-// allocating and freeing touch nothing in PSRAM.
+#include "board.h"
+
+// The pool is handed out in whole pages, and the records of what is free are kept outside it so
+// that allocating and freeing touch nothing in it, since it can be slow memory.
 #define PMEM_PAGE_SIZE 4096u
-#define PMEM_MAX_PAGES 2048u
+#define PMEM_MAX_PAGES BOARD_POOL_PAGES
 
 void pmem_init(uintptr_t base, size_t size);
 

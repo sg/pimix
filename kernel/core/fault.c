@@ -61,7 +61,7 @@ static int in_range(uint32_t addr, uint32_t len, uint32_t start, uint32_t end)
 static int readable(uint32_t addr, uint32_t len)
 {
     return in_range(addr, len, XIP_BASE, XIP_BASE + PICO_FLASH_SIZE_BYTES) ||
-           in_range(addr, len, PSRAM_BASE, PSRAM_BASE + psram_size) ||
+           in_range(addr, len, pool_base, pool_base + pool_size) ||
            in_range(addr, len, SRAM_BASE, SRAM_END);
 }
 

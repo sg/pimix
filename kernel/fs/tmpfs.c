@@ -558,7 +558,7 @@ static void tmpfs_unmount(struct mount *m)
     kfree(fs);
 }
 
-// All of them share the PSRAM that is free, which is what any one of them could still take.
+// All of them share what is free of the pool, which is what any one of them could still take.
 static int tmpfs_statfs(struct mount *m, struct pimix_statfs *st)
 {
     struct tmpfs *fs = (struct tmpfs *)m;

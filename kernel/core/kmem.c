@@ -6,16 +6,16 @@
 #include "core/heap.h"
 #include "core/kprintf.h"
 #include "core/lock.h"
+#include "core/memmap.h"
 
-// The SDK's linker script leaves everything between the end of the kernel's data and the
-// interrupt stack to the heap.
-extern char __end__, __HeapLimit;
+// The heap begins where the kernel's data ends.
+extern char __end__;
 
 static struct heap kheap;
 
 void kmem_init(void)
 {
-    heap_init(&kheap, &__end__, (size_t)(&__HeapLimit - &__end__));
+    heap_init(&kheap, &__end__, kernel_heap_end - (uintptr_t)&__end__);
 }
 
 void *kmalloc(size_t size)

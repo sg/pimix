@@ -196,7 +196,7 @@ static void holder(void *arg)
     }
 }
 
-// Tasks made and ended over and over, and PSRAM pages taken, written, read back and returned.
+// Tasks made and ended over and over, and pages of the pool taken, written, read back and returned.
 static struct waitq child_wq = WAITQ_INIT(child_wq);
 static volatile uint32_t child_ran, churn_count;
 
@@ -234,10 +234,10 @@ static void churn(void *arg)
             ksleep_ticks(2);
             for (size_t i = 0; i < words; i++)
                 wrong += block[i] != n * 2654435761u + i;
-            CHECK(wrong == 0, "%u words of PSRAM changed", wrong);
+            CHECK(wrong == 0, "%u words of the pool changed", wrong);
             pmem_free(block);
         }
-        CHECK(pmem_free_pages() == pages, "PSRAM pages were lost");
+        CHECK(pmem_free_pages() == pages, "pages of the pool were lost");
         churn_count++;
     }
 }
@@ -495,7 +495,7 @@ static void first_checks(void)
 
     size_t pages = pmem_free_pages();
     void *p = pmem_alloc(10 * PMEM_PAGE_SIZE), *q = pmem_alloc(1);
-    CHECK(p && q && (uintptr_t)p >= PSRAM_BASE && ((uintptr_t)p & (PMEM_PAGE_SIZE - 1)) == 0, "pmem_alloc failed");
+    CHECK(p && q && (uintptr_t)p >= pool_base && ((uintptr_t)p & (PMEM_PAGE_SIZE - 1)) == 0, "pmem_alloc failed");
     CHECK(pmem_free_pages() == pages - 11, "pmem_alloc took the wrong number of pages");
     pmem_free(p);
     pmem_free(q);
@@ -511,7 +511,7 @@ int main(void)
     fault_init();
     banner_print("kernel test ");
     kmem_init();
-    pmem_init(PSRAM_BASE, psram_size);
+    pmem_init(pool_base, pool_size);
     sched_init();
     first_checks();
 

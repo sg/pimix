@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "board.h"
 #include "core/kprintf.h"
 #include "core/ktime.h"
 #include "fs/dev.h"
@@ -100,16 +101,17 @@ static void wdt_close(struct file *f)
     }
 }
 
-// The button on the processor's board, marked BOOT, which is an ordinary switch to ground
-// once the system has started: 1 while it is held down.
-#define BUTTON_PIN 45
-
+#ifdef BOARD_BUTTON_PIN
+// The button on the processor's board, which is an ordinary switch to ground once the system
+// has started: 1 while it is held down.
 static long button_read(struct file *f, void *buf, size_t n)
 {
-    return dev_read_text(f, buf, n, f->offset ? "?\n" : gpio_get(BUTTON_PIN) ? "0\n" : "1\n");
+    return dev_read_text(f, buf, n, f->offset ? "?\n" : gpio_get(BOARD_BUTTON_PIN) ? "0\n" : "1\n");
 }
 
 static const struct file_ops button_ops = { .read = button_read };
+#endif
+
 static const struct file_ops random_ops = { .read = random_read, .write = random_write };
 static const struct file_ops rtc_ops = { .read = rtc_read, .write = rtc_write };
 static const struct file_ops wdt_ops = { .write = wdt_write, .close = wdt_close };
@@ -124,9 +126,11 @@ int chipdev_init(void)
         err = dev_register("rtc", &rtc_ops, 0644, NULL);
     if (!err)
         err = dev_register("watchdog", &wdt_ops, 0600, NULL);
-    gpio_init(BUTTON_PIN);
-    gpio_pull_up(BUTTON_PIN);
+#ifdef BOARD_BUTTON_PIN
+    gpio_init(BOARD_BUTTON_PIN);
+    gpio_pull_up(BOARD_BUTTON_PIN);
     if (!err)
         err = dev_register("button", &button_ops, 0444, NULL);
+#endif
     return err;
 }

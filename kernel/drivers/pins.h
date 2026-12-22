@@ -1,10 +1,12 @@
 #ifndef PIMIX_DRIVERS_PINS_H
 #define PIMIX_DRIVERS_PINS_H
 
+#include "board.h"
+
 // Which driver has each of the chip's pins. Most are wired to something on the PicoCalc and
 // belong to that for good; those on the header go to whichever driver asks first.
 
-#define PIN_COUNT 48
+#define PIN_COUNT BOARD_PINS
 
 // Sets down what the PicoCalc's own wiring gives away, and adds /proc/pins.
 void pins_init(void);

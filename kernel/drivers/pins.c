@@ -15,8 +15,7 @@ static const struct {
 } wired[] = {
     { 0, 1, "uart0" },      { 6, 7, "keyboard" },  { 8, 9, "uart1" },   { 10, 15, "lcd" },
     { 16, 19, "sd" },       { 20, 20, "ram0" },    { 22, 22, "sd" },    { 23, 25, "radio" },
-    { 26, 27, "audio" },    { 29, 29, "radio" },   { 42, 42, "adc" },   { 43, 43, "adc" },
-    { 45, 45, "boot key" }, { 47, 47, "psram" },
+    { 26, 27, "audio" },    { 29, 29, "radio" },   BOARD_WIRED
 };
 
 int pin_claim(unsigned pin, const char *owner)

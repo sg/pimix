@@ -6,7 +6,7 @@
 
 static uintptr_t region_base;
 static size_t page_count, free_count;
-static uint8_t used[PMEM_MAX_PAGES / 8];
+static uint8_t used[(PMEM_MAX_PAGES + 7) / 8];
 // the length in pages of the allocation that starts at each page, or 0
 static uint16_t run_length[PMEM_MAX_PAGES];
 
