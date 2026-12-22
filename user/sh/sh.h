@@ -208,7 +208,8 @@ int execute(struct node *n);
 // Parses and runs everything an input holds; returns the last status.
 int run_input(struct input *in);
 // Runs text as a subshell would and returns what it wrote, without the newlines at its end.
-char *command_output(const char *text);
+// Aliases are put in place in the text only if it was not parsed as it was read.
+char *command_output(const char *text, int unparsed);
 // The definitions of every function, as text.
 void functions_text(struct buf *out);
 int function_exists(const char *name);
@@ -226,6 +227,16 @@ int b_bg(int argc, char **argv);
 int b_wait(int argc, char **argv);
 int b_kill(int argc, char **argv);
 int b_history(int argc, char **argv);
+int b_alias(int argc, char **argv);
+int b_unalias(int argc, char **argv);
+
+// ---- aliases
+
+// The text an alias stands for, or NULL if there is no alias by that name.
+const char *alias_get(const char *name);
+void aliases_each(void (*fn)(const char *name, void *arg), void *arg);
+// alias commands that define every alias again.
+void aliases_text(struct buf *out);
 
 // ---- signals
 

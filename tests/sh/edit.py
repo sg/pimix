@@ -364,6 +364,18 @@ class EditTest(unittest.TestCase):
     def line(self, sh):
         return sh.screen.lines()[sh.screen.row]
 
+    def test_aliases(self):
+        sh = self.start()
+        sh.run("alias qqsay='echo said' qqpipe='echo piped |'")
+        sh.type("qqs\t")
+        self.assertEqual(self.line(sh), "$ qqsay")
+        # which also shows that the name was followed by a space
+        self.assertEqual(sh.run("one"), "said one\n")
+        # what an alias leaves unfinished is asked for on a line of its own
+        self.assertEqual(sh.run("qqpipe"), "> ")
+        self.assertEqual(sh.run("cat"), "piped\n")
+        self.assertEqual(self.history_file(), "alias qqsay='echo said' qqpipe='echo piped |'\nqqsay one\nqqpipe\ncat\n")
+
     def test_completing_names(self):
         self.make_files()
         sh = self.start(env={"ZEBRA_ONE": "1", "ZEBRA_TWO": "2", "PATH": f"{self.home}/bin"})

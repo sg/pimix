@@ -249,6 +249,8 @@ static int function_define(const struct node *n)
     // the definition is in memory that goes when the command that made it has run, so the
     // function keeps a parse of its own
     struct input *in = input_string(f->text);
+
+    in->no_aliases = 1;
     int parsed = parse_command(in, f->arena, &f->body);
 
     input_free(in);
@@ -407,7 +409,8 @@ static void add_variable(const char *name, const char *value, int flags, void *a
 
 // Starts a shell that runs text as this one would have, had it been able to split in two:
 // with the same variables, functions, parameters and options. Returns its process id or -1.
-static pid_t spawn_subshell(const char *text)
+// Aliases are put in place in the text only if it is unparsed.
+static pid_t spawn_subshell(const char *text, int unparsed)
 {
     struct preamble pre = { { 0 } };
     int state[2] = { -1, -1 };
@@ -417,6 +420,8 @@ static pid_t spawn_subshell(const char *text)
     buf_reset(&pre.text);
     vars_each(add_variable, &pre);
     functions_text(&pre.text);
+    // last, so that the definitions before them are read as they were written
+    aliases_text(&pre.text);
     // what cannot go in the environment is read by the new shell from a pipe before it
     // does anything else
     if (pre.text.len) {
@@ -427,7 +432,7 @@ static pid_t spawn_subshell(const char *text)
         }
         close_on_exec(state[1]);
     }
-    snprintf(info, sizeof info, "%d,%d,%d,%d", state[0], sh.status, (int)sh.pid, (int)sh.last_bg);
+    snprintf(info, sizeof info, "%d,%d,%d,%d,%d", state[0], sh.status, (int)sh.pid, (int)sh.last_bg, unparsed);
     snprintf(options, sizeof options, "-%s%s%s%s", sh.opt_errexit ? "e" : "", sh.opt_nounset ? "u" : "",
              sh.opt_xtrace ? "x" : "", sh.opt_noglob ? "f" : "");
 
@@ -470,7 +475,7 @@ static pid_t spawn_subshell(const char *text)
     return pid;
 }
 
-char *command_output(const char *text)
+char *command_output(const char *text, int unparsed)
 {
     struct saved_fds saved = { .count = 0 };
     struct buf out = { 0 };
@@ -493,7 +498,7 @@ char *command_output(const char *text)
     // not part of whatever job the command this is in the middle of is being started as
     struct job *outer = job_launching();
     job_set_launching(NULL);
-    pid_t pid = spawn_subshell(text);
+    pid_t pid = spawn_subshell(text, unparsed);
     job_set_launching(outer);
     fds_restore(&saved);
 
@@ -837,7 +842,7 @@ static pid_t start_process(struct prepared *p, int *status)
     } else {
         unparse(p->n, &text);
     }
-    pid = spawn_subshell(text.s);
+    pid = spawn_subshell(text.s, 0);
     if (pid < 0)
         *status = 127;
     fds_restore(&saved);

@@ -5,6 +5,7 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "input.h"
 #include "sh.h"
 
 extern char **environ;
@@ -46,12 +47,13 @@ static void read_file(const char *path)
 }
 
 // What a shell started in place of a copy of another is told: the pipe to read the other's
-// variables and functions from, and its $?, $$ and $!.
-static void take_state(const char *info)
+// variables, functions and aliases from, its $?, $$ and $!, and whether the aliases are still
+// to be put in place in the commands it is given. Returns the last.
+static int take_state(const char *info)
 {
-    int fd = -1, status = 0, pid = 0, last_bg = 0;
+    int fd = -1, status = 0, pid = 0, last_bg = 0, unparsed = 0;
 
-    if (sscanf(info, "%d,%d,%d,%d", &fd, &status, &pid, &last_bg) != 4)
+    if (sscanf(info, "%d,%d,%d,%d,%d", &fd, &status, &pid, &last_bg, &unparsed) != 5)
         fatal("--sub is for the shell's own use");
     if (fd >= 0) {
         struct input *in = input_fd(fd, 1, 0);
@@ -63,11 +65,13 @@ static void take_state(const char *info)
     sh.status = status;
     sh.pid = (pid_t)pid;
     sh.last_bg = (pid_t)last_bg;
+    return unparsed;
 }
 
 int main(int argc, char **argv)
 {
     const char *command = NULL, *state = NULL;
+    int unparsed = 1;
     int from_stdin = 0, force_interactive = 0, login = argv[0] && argv[0][0] == '-';
     int i = 1, status;
 
@@ -124,7 +128,7 @@ int main(int argc, char **argv)
     free(cwd);
 
     if (state)
-        take_state(state);
+        unparsed = take_state(state);
     sh.interactive = force_interactive || (!command && !script && isatty(0) && isatty(2));
     sh.opt_emacs = sh.interactive;
     sh.tty_fd = -1;
@@ -156,6 +160,7 @@ int main(int argc, char **argv)
     struct input *in;
     if (command) {
         in = input_string(command);
+        in->no_aliases = !unparsed;
     } else if (script) {
         int fd = open(script, O_RDONLY);
 

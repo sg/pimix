@@ -43,6 +43,9 @@ struct parser {
     struct redir *pending[HEREDOCS_MAX];
     int npending;
     int error;
+    // the next word is to be looked at as an alias even if it does not begin a command: it
+    // begins the text an alias was replaced by
+    int alias_next;
 };
 
 static struct node *parse_list(struct parser *p, int toplevel);
@@ -367,6 +370,9 @@ static int lex(struct parser *p)
         }
         break;
     }
+    // An alias whose text was all read before this character cannot have given the token, and
+    // may be put in again by it.
+    input_alias_settle(in);
     if (c >= 0 && c != '\n')
         in->continued = 1;
 
@@ -464,6 +470,34 @@ static void linebreak(struct parser *p)
 {
     while (peek(p) == T_NEWLINE)
         advance(p);
+}
+
+// ---- aliases
+
+static int is_reserved(const char *word)
+{
+    static const char *const words[] = { "!",    "{",  "}",   "case", "do", "done",  "elif", "else",
+                                         "esac", "fi", "for", "if",   "in", "then", "until", "while" };
+
+    for (unsigned i = 0; i < sizeof words / sizeof words[0]; i++)
+        if (strcmp(word, words[i]) == 0)
+            return 1;
+    return 0;
+}
+
+// Puts the text of an alias in place of the word that comes next, if that is an alias's name
+// and the word did not come from that alias's own text; returns whether it did.
+static int expand_alias(struct parser *p)
+{
+    const char *value;
+
+    if (p->in->no_aliases || peek(p) != T_WORD || is_reserved(p->text) || !(value = alias_get(p->text)) ||
+        input_alias_active(p->in, p->text))
+        return 0;
+    input_push_alias(p->in, p->text, value);
+    p->have = 0;
+    p->alias_next = 1;
+    return 1;
 }
 
 // ---- grammar
@@ -750,6 +784,11 @@ static struct node *parse_simple(struct parser *p)
         }
         if (t != T_WORD)
             break;
+        // The name of the command can come after assignments and redirections. A word after an
+        // alias whose text ended with a blank is looked at too, so that alias sudo='sudo ' works.
+        if ((!n->words || p->alias_next || p->in->after_blank) && expand_alias(p))
+            continue;
+        p->alias_next = 0;
         if (!n->words && is_assignment(p->text)) {
             append_word(p, &n->assigns, p->text);
             advance(p);
@@ -788,6 +827,10 @@ static struct node *parse_simple(struct parser *p)
 static struct node *parse_cmd(struct parser *p)
 {
     struct node *n;
+
+    // before the reserved words are looked for, since an alias can stand for an if or a loop
+    while (expand_alias(p))
+        ;
     int t = peek(p);
 
     if (t == T_LPAREN) {
@@ -942,6 +985,8 @@ long command_extent(const char *text)
 {
     struct input *in = input_string(text);
     struct parser p = { .in = in, .a = arena_new() };
+
+    in->no_aliases = 1;
     long length = -1;
     int line = sh.line;
 

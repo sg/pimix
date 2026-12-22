@@ -10,6 +10,22 @@ struct recorder {
     struct buf text;
 };
 
+// The text of an alias, read in place of the word that named it.
+struct alias_text {
+    struct alias_text *next;
+    char *name;
+    char *text;
+    size_t pos;
+    // all of it has been read; it is let go once a token is begun after it, so that the word
+    // it ended with is still known to have come from it
+    int done;
+    // it ends with a blank, so the word after it is looked at as an alias too
+    int blank;
+    // what had been put back with input_ungetc when it was put in, to be read after it
+    int pushed[4];
+    int npushed;
+};
+
 struct input {
     // a string, or else a descriptor
     const char *text;
@@ -31,6 +47,13 @@ struct input {
     int pushed[4];
     int npushed;
     struct recorder *recorders;
+    // the aliases being read, the one put in last first
+    struct alias_text *aliases;
+    // the text was written by the shell itself, which put its aliases in place when it first
+    // read it, so it has none to put in now
+    int no_aliases;
+    // the token begun last follows an alias that ended with a blank
+    int after_blank;
 };
 
 // The next character, or -1 at the end.
@@ -48,5 +71,13 @@ void input_signal(void);
 void input_restart(struct input *in);
 // Throws away the rest of the line, or of a string, after a syntax error.
 void input_skip_line(struct input *in);
+// Has the text of an alias read next, in place of the word that named it, which has just been read.
+void input_push_alias(struct input *in, const char *name, const char *text);
+// Whether the word just read came from the text of the alias, or the alias's text is still being
+// read, either of which keeps the alias from being put in again.
+int input_alias_active(const struct input *in, const char *name);
+// Lets go of the aliases that have all been read; called once the first character of each
+// token has been read.
+void input_alias_settle(struct input *in);
 
 #endif

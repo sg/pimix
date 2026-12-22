@@ -651,8 +651,17 @@ static int b_umask(int argc, char **argv)
 static int describe(const char *name, int brief, struct buf *b)
 {
     int special = 0;
+    const char *alias = alias_get(name);
 
-    if (function_exists(name)) {
+    if (alias) {
+        if (brief) {
+            buf_printf(b, "alias %s=", name);
+            quote(b, alias);
+            buf_putc(b, '\n');
+        } else {
+            buf_printf(b, "%s is an alias for %s\n", name, alias);
+        }
+    } else if (function_exists(name)) {
         if (brief)
             buf_printf(b, "%s\n", name);
         else
@@ -716,6 +725,7 @@ static const struct {
     { ":", b_true, 1 },
     { ".", b_dot, 1 },
     { "[", builtin_test, 0 },
+    { "alias", b_alias, 0 },
     { "bg", b_bg, 0 },
     { "break", b_break, 1 },
     { "cd", b_cd, 0 },
@@ -743,6 +753,7 @@ static const struct {
     { "true", b_true, 0 },
     { "type", b_type, 0 },
     { "umask", b_umask, 0 },
+    { "unalias", b_unalias, 0 },
     { "unset", b_unset, 1 },
     { "wait", b_wait, 0 },
 };

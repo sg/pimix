@@ -131,6 +131,7 @@ static void add_programs(struct found *f)
         if (starts_with(builtin_name(i), f))
             add(f, builtin_name(i), 0);
     functions_each(add_function, f);
+    aliases_each(add_function, f);
     for (size_t i = 0; i < sizeof reserved / sizeof reserved[0]; i++)
         if (starts_with(reserved[i], f))
             add(f, reserved[i], 0);

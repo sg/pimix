@@ -387,9 +387,9 @@ static int expand_braces(struct expansion *e, const char *inside, int in_double)
     return err;
 }
 
-static int add_command_output(struct expansion *e, const char *text, int in_double)
+static int add_command_output(struct expansion *e, const char *text, int in_double, int unparsed)
 {
-    char *output = command_output(text);
+    char *output = command_output(text, unparsed);
 
     if (!output)
         return -1;
@@ -432,7 +432,7 @@ static int expand_dollar(struct expansion *e, const char *text, size_t *at, int 
     } else if (c == '(') {
         char *command = xstrndup(text + i + 2, end > i + 3 ? end - i - 3 : 0);
 
-        err = add_command_output(e, command, in_double);
+        err = add_command_output(e, command, in_double, 0);
         free(command);
     } else if (isalpha(c) || c == '_') {
         size_t n = 1;
@@ -488,7 +488,8 @@ static int expand_backtick(struct expansion *e, const char *text, size_t *at, in
             i++;
         buf_putc(&command, text[i]);
     }
-    int err = add_command_output(e, command.s, in_double);
+    // what is between backquotes is only parsed now
+    int err = add_command_output(e, command.s, in_double, 1);
 
     buf_free(&command);
     *at = end;

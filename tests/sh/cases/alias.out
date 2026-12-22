@@ -1,0 +1,42 @@
+said hello
+said hi
+alias.sh: line 5: there: not found
+one
+two
+alias greet='say hi;'
+alias say='echo said'
+alias two='echo one; echo two'
+alias say='echo said'
+alias two='echo one; echo two'
+alias.sh: line 8: alias: nosuch: not found
+status 1
+alias.sh: line 9: alias: bad name: not a name an alias can have
+status 1
+[e] plain
+[e] listing more
+from-x arg
+status 127
+status 127
+status 127
+1
+said a
+said b
+said c
+said d
+said e
+said f said g said h
+status 127
+late
+i1
+i2
+reserved
+said in-subshell
+said in-eval
+said in-function
+say is an alias for echo changed
+alias say='echo changed'
+alias.sh: line 55: unalias: nosuch: not found
+status 1
+status 127
+alias.sh: line 59: usage: unalias -a | name...
+status 2

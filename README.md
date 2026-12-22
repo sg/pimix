@@ -721,9 +721,29 @@ here-documents, variables and their `${...}` forms, `$(...)`, `$((...))`, `if`, 
 - `echo` prints backslashes as they are; use `printf` for `\n` and the like.
 - `local`, `$((i++))` and prompts that expand variables (`PS1='$PWD # '`) are there although
   POSIX does not ask for them.
-- Not there yet: `getopts`, aliases, `!` to repeat a line from the history.
+- Aliases are used in scripts as well as at the prompt, as POSIX says and dash does (bash uses
+  them only at the prompt).
+- Not there yet: `getopts`, `!` to repeat a line from the history.
 
 It reads `/etc/profile` and `~/.profile` when started by `init`. `/etc/rc` is run once at start.
+
+### Aliases
+
+`alias ll='ls -l'` makes `ll` stand for `ls -l` wherever a command begins; `~/.profile` is the
+place for those that should always be there.
+
+| Command | What it does |
+| --- | --- |
+| `alias` | Lists the aliases, as commands that would define them again |
+| `alias NAME=TEXT ...` | Defines each |
+| `alias NAME ...` | Lists those |
+| `unalias NAME ...`, `unalias -a` | Removes each, or all of them |
+| `type NAME`, `command -v NAME` | Say what an alias stands for, among the rest |
+
+An alias is used from the line after the one that defines it. Its text is not used again for
+its own name, so `alias ls='ls -F'` works, but another alias at the start of its text is. If
+the text ends with a space, the word after it is looked up as an alias too (`alias sudo='sudo '`).
+Quoting any part of the word, as in `\ls`, runs the command without the alias.
 
 ### Typing at the prompt
 
@@ -744,8 +764,8 @@ to the next row of the screen:
 | Tab | Completes the word before the cursor, as far as what it could be agrees; a second Tab lists what it could be |
 | Ctrl-L | Clears the screen |
 
-Tab completes the first word of a command from the shell's own commands, its functions and
-the programs on the `PATH`; a word that begins with `$` from the variables, one that begins
+Tab completes the first word of a command from the shell's own commands, its functions, the
+aliases and the programs on the `PATH`; a word that begins with `$` from the variables, one that begins
 with `~` from the users, and any other word from the names of files. A directory's name gets a
 `/` after it, and a name with spaces or other special characters gets the backslashes or the
 closing quote it needs.

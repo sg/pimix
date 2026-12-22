@@ -39,12 +39,26 @@ struct input *input_fd(int fd, int owned, int prompts)
     return in;
 }
 
+static void drop_aliases(struct input *in)
+{
+    while (in->aliases) {
+        struct alias_text *t = in->aliases;
+
+        in->aliases = t->next;
+        free(t->name);
+        free(t->text);
+        free(t);
+    }
+}
+
 void input_free(struct input *in)
 {
     if (in && in->owned)
         close(in->fd);
-    if (in)
+    if (in) {
         buf_free(&in->edited);
+        drop_aliases(in);
+    }
     free(in);
 }
 
@@ -154,12 +168,34 @@ static void read_more(struct input *in)
         in->eof = 1;
 }
 
+// The next character of the aliases being read, or -1 when they have all been read.
+static int alias_getc(struct input *in)
+{
+    for (struct alias_text *t = in->aliases; t; t = t->next) {
+        if (t->done)
+            continue;
+        if (t->text[t->pos])
+            return (unsigned char)t->text[t->pos++];
+        t->done = 1;
+        // what was put back after the alias's name comes after its text
+        if (t->npushed) {
+            memcpy(in->pushed, t->pushed, sizeof t->pushed);
+            in->npushed = t->npushed;
+            t->npushed = 0;
+            return in->pushed[--in->npushed];
+        }
+    }
+    return -1;
+}
+
 int input_getc(struct input *in)
 {
     int c;
 
     if (in->npushed) {
         c = in->pushed[--in->npushed];
+    } else if ((c = alias_getc(in)) >= 0) {
+        ;
     } else if (in->text) {
         c = in->text[in->pos] ? (unsigned char)in->text[in->pos++] : -1;
     } else {
@@ -203,8 +239,53 @@ void input_record_end(struct input *in, struct recorder *r)
     in->recorders = r->next;
 }
 
+void input_push_alias(struct input *in, const char *name, const char *text)
+{
+    struct alias_text *t = xmalloc(sizeof *t);
+    size_t n = strlen(name), len = strlen(text);
+
+    t->name = xstrdup(name);
+    t->text = xstrdup(text);
+    t->pos = 0;
+    t->done = 0;
+    t->blank = len && (text[len - 1] == ' ' || text[len - 1] == '\t');
+    memcpy(t->pushed, in->pushed, sizeof t->pushed);
+    t->npushed = in->npushed;
+    in->npushed = 0;
+    t->next = in->aliases;
+    in->aliases = t;
+    // what is recorded, the text of a $(...), has the alias's text in place of its name, so
+    // that what reads that again need not know the alias
+    for (struct recorder *r = in->recorders; r; r = r->next)
+        if (r->text.len >= n && memcmp(r->text.s + r->text.len - n, name, n) == 0)
+            r->text.s[r->text.len -= n] = 0;
+}
+
+int input_alias_active(const struct input *in, const char *name)
+{
+    for (const struct alias_text *t = in->aliases; t; t = t->next)
+        if (strcmp(t->name, name) == 0)
+            return 1;
+    return 0;
+}
+
+void input_alias_settle(struct input *in)
+{
+    in->after_blank = 0;
+    while (in->aliases && in->aliases->done) {
+        struct alias_text *t = in->aliases;
+
+        in->after_blank |= t->blank;
+        in->aliases = t->next;
+        free(t->name);
+        free(t->text);
+        free(t);
+    }
+}
+
 void input_restart(struct input *in)
 {
+    drop_aliases(in);
     if (in->text || !in->prompts)
         return;
     in->eof = 0;
@@ -221,6 +302,7 @@ void input_skip_line(struct input *in)
     if (in->text) {
         in->pos = strlen(in->text);
         in->npushed = 0;
+        drop_aliases(in);
         return;
     }
     do
