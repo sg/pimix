@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 import cards
-from board import BUILD, needs
+from board import BUILD
 from simulator import REPO, UF2, Simulator
 
 TREE = os.path.join(BUILD, "card")
@@ -18,7 +18,6 @@ SERIAL_PROMPT = r"(?m)^/\S* # $"
 SCREEN_PROMPT = r"(?m)^/\S* #$"
 
 
-@needs("room_for_man")
 @unittest.skipUnless(os.path.isdir(PAGES), "build/card has no manual pages; run ./build.sh card")
 class ManualTest(unittest.TestCase):
     @classmethod
@@ -81,6 +80,34 @@ class ManualTest(unittest.TestCase):
         # more takes its prompt off the line, and the shell's prompt is written there
         sim.expect(r"\x1b\[K/\S* # $")
         self.assertEqual(self.command(sim, "echo $?"), "0\n")
+
+    def read_to_the_end(self, sim, line):
+        sim.send(line + "\r")
+        sim.expect(r"--More--", timeout=30)
+        sim.send("G")
+        sim.expect(r"\(END\)")
+        sim.send("q")
+        sim.expect(r"\x1b\[K/\S* # $")
+
+    def test_with_other_programs_running(self):
+        sim = self.start()
+        self.command(sim, "telnetd & httpd & sleep 1")
+        sim.send("sh -l\r")
+        sim.expect(r"(?m)sh -l\n(?s:.*?)^/\S* # $")
+        # the servers, and as many shells as there are with one more logged in
+        self.assertEqual(self.command(sim, "ps | grep -c -E ' (telnetd|httpd)$'"), "2\n")
+        self.read_to_the_end(sim, "man sh")
+        self.read_to_the_end(sim, "cat /usr/share/man/man1/*.1 | more")
+        # the file that the page was in is gone, with what it took
+        self.assertEqual(self.command(sim, "ls /tmp"), "")
+
+    def test_with_files_in_memory(self):
+        # where /tmp is on /dev/ram0 it can be given up, and is then in the memory for programs
+        sim = self.start()
+        self.command(sim, "umount /tmp 2> /dev/null")
+        free = self.command(sim, "grep MemFree /proc/meminfo; grep MemFree /proc/meminfo")
+        self.read_to_the_end(sim, "man sh")
+        self.assertEqual(self.command(sim, "ls /tmp; grep MemFree /proc/meminfo; grep MemFree /proc/meminfo"), free)
 
     def test_paging_on_the_screen(self):
         sim = self.start(keyboard=True)

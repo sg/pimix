@@ -72,9 +72,9 @@ third_party/fetch.sh    # once: clones picolibc, sbase and the C compiler at fix
 in picocalc-sim and not on a board. The board has no PSRAM, so programs, files in memory and the
 card's cache share 304 KB of SRAM, while `/tmp`, the lines to scroll back to and the picture on
 `/dev/fb0` are in the mainboard's PSRAM (see [below](#the-mainboards-psram)). The 304 KB holds the
-shell, the utilities and the network's programs, with a pipeline of six commands beside `telnetd`,
-`httpd` and someone logged in. `man` does not work yet, the C compiler is left out, and a shell on
-any terminal but the screen's first is started
+shell, the utilities, `man` and the network's programs, with a pipeline of six commands beside
+`telnetd`, `httpd` and someone logged in. The C compiler is left out, and a shell on any
+terminal but the screen's first is started
 only when the terminal is used. What differs between the two boards is in `boards/`: `board.h` for the
 kernel, and `memory` for how much heap and stack each program is given. To see what programs really
 use, build with `-DPIMIX_MEASURE=ON` in a directory of its own, and run the tests with `PIMIX_BUILD`

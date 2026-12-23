@@ -1,7 +1,8 @@
 # What each program is given for heap and stack, which user/stage.sh sets in it as it goes into
 # the system's files. A build with PIMIX_MEASURE says what each really uses. All of them share
-# 304 KB, so many have a limit here that they do not have on a board with PSRAM. man does not
-# fit. A second size is the least that will do when there is not so much free. With its data and arguments, each takes a whole number of pages of 4 KB.
+# 304 KB, so many have a limit here that they do not have on a board with PSRAM. A second
+# size is the least that will do when there is not so much free. With its data and arguments, each
+# takes a whole number of pages of 4 KB.
 
 # Any that is not below. Most use less than 3 KB, and none of these more than 4; this makes
 # 8 KB in all for the smallest, such as cat, and 12 KB for most.
@@ -34,7 +35,9 @@ make       24K
 xargs      16K
 dd         16K
 kilo       64K-16K
-more       48K-16K
+more       12K
+# which has it read and make lines of up to 1 KB, not 4
+man        60K
 
 # a little more than most
 adduser    8K
