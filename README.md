@@ -69,10 +69,12 @@ third_party/fetch.sh    # once: clones picolibc, sbase and the C compiler at fix
 
 `PIMIX_BOARD=pico2w` before any of these builds for the Raspberry Pi Pico 2 W instead, in
 `build-pico2w`, where the image is `pimix-pico2w.uf2`. That build is still being worked on, and has run
-in picocalc-sim and not on a board. The board has no PSRAM, so programs, `/tmp` and the card's cache
-share 304 KB of SRAM. The shell, the utilities and the network's programs run in that, with a
-pipeline of six commands beside `telnetd`, `httpd` and someone logged in; `man` and scrolling back do not
-work yet, the C compiler is left out, and a shell on any terminal but the screen's first is started
+in picocalc-sim and not on a board. The board has no PSRAM, so programs, files in memory and the
+card's cache share 304 KB of SRAM, while `/tmp`, the lines to scroll back to and the picture on
+`/dev/fb0` are in the mainboard's PSRAM (see [below](#the-mainboards-psram)). The 304 KB holds the
+shell, the utilities and the network's programs, with a pipeline of six commands beside `telnetd`,
+`httpd` and someone logged in. `man` does not work yet, the C compiler is left out, and a shell on
+any terminal but the screen's first is started
 only when the terminal is used. What differs between the two boards is in `boards/`: `board.h` for the
 kernel, and `memory` for how much heap and stack each program is given. To see what programs really
 use, build with `-DPIMIX_MEASURE=ON` in a directory of its own, and run the tests with `PIMIX_BUILD`
@@ -188,7 +190,8 @@ What programs write in the meantime does not move the lines being read, and ther
 until the screen is at the bottom again. A full-screen program that draws over what it drew
 before leaves nothing to scroll back to, and neither do lines that `clear` or Ctrl-L wipes off
 the screen. `printf '\033[3J'` clears the screen and drops what was kept. The lines take 128 KB
-of PSRAM for each terminal that has scrolled. A terminal program at the serial port keeps lines
+of PSRAM for each terminal that has scrolled; on a Pico 2 W that is the mainboard's, and lines are
+kept only while `/dev/ram0` is mounted, as it is from the start. A terminal program at the serial port keeps lines
 of its own.
 
 The keys are with Ctrl and not Alt because clockworkpi's keyboard firmware turns on Caps Lock or
@@ -416,7 +419,7 @@ finds its pin taken fails with "Device or resource busy".
 | a square wave | `/dev/pwm/N` | any, but see below |
 | I2C | `/dev/i2c0` | 4 (SDA) and 5 (SCL), while a program has it open |
 | a serial port | `/dev/ttyS1` | 4 (transmit) and 5 (receive), while a program has it open |
-| the mainboard's PSRAM | `/dev/ram0` | 2, 3 and 21, while it is open or mounted |
+| the mainboard's PSRAM | `/dev/ram0` | 2, 3 and 21, while it is open or mounted; on a Pico 2 W it is mounted from the start |
 | a voltage | `/dev/adc/2` | 28, which can be anything else at the same time |
 
 **Inputs and outputs.** Reading `/dev/gpio/N` gives `0` or `1`. Writing `in`, `up` or `down`
@@ -535,6 +538,15 @@ It has pins 2, 3 and 21 of the header while it is open or mounted, and gives the
 is not. A line in `/etc/fstab` that mounts it at start is there with a `#` in front; taking the
 `#` away lasts only if the card has an `/etc` of its own (see
 [A card's own `/etc`](#a-cards-own-etc)).
+
+On a Pico 2 W the chip is in use from the start, since the board has little memory of its own.
+`/etc/rc` makes an empty file system of about 7 MB there each time the system starts and mounts it as
+`/tmp`, and the kernel keeps the last 712 KB, which `/dev/ram0` does not show, for the lines that the
+terminals scroll back to and for what `/dev/fb0` shows. So pins 2, 3 and 21 are taken. To have them,
+`umount /tmp`, or for good put a `#` in front of the line for `/dev/ram0` in the card's own
+`/etc/fstab`: `/tmp` is then in the memory that programs share, and there is no scrolling back. The same
+happens if the chip does not answer. `/dev/fb0` takes the chip by itself while it is open.
+On either board a line in `/etc/fstab` that mounts `/dev/ram0` at `/tmp` has this done to it.
 
 ## The network
 
