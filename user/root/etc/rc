@@ -22,6 +22,16 @@ esac
 # whatever did not mount here.
 grep -q " /mnt/sd " /proc/mounts || mount /mnt/sd 2> /dev/null
 mount /etc 2> /dev/null
+
+# A /tmp in the mainboard's PSRAM is made afresh, as that holds nothing of use after a power-on.
+if grep -q '^/dev/ram0[[:space:]]*/tmp[[:space:]]' /etc/fstab; then
+    if mkfs.ext2 -q /dev/ram0 && mount /dev/ram0 /tmp; then
+        rmdir /tmp/lost+found
+        chmod 1777 /tmp
+    else
+        echo "/dev/ram0 cannot be used: /tmp is in the memory that programs share"
+    fi
+fi
 mount -a
 
 if [ -f /etc/hostname ] && read name < /etc/hostname; then

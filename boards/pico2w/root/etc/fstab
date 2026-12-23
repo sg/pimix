@@ -1,0 +1,17 @@
+# What "mount -a" mounts when the system starts: device, directory, type, options.
+# The SD card's second partition holds /usr, /home, /var and, if it has them, /root and /etc; its first
+# is the FAT partition that a PC and the boot loader read. /etc/rc mounts the lines for
+# /mnt/sd and /etc first, from the firmware's copy of this file, and when the card has an etc
+# of its own, "mount -a" then follows the card's copy.
+/dev/sd0p2    /mnt/sd   auto  nofail
+/dev/sd0p1    /mnt/fat  auto  nofail
+/mnt/sd/usr   /usr      none  bind,nofail
+/mnt/sd/home  /home     none  bind,nofail
+/mnt/sd/var   /var      none  bind,nofail
+/mnt/sd/root  /root     none  bind,nofail
+/mnt/sd/etc   /etc      none  bind,nofail
+# The mainboard's PSRAM, of which this board's kernel keeps 712 KB for scrolling back and for what
+# /dev/fb0 shows. /etc/rc makes an empty file system there at each start if it is to be /tmp, as
+# here. All three uses take pins 2, 3 and 21 of the header, and only while it is mounted: to have
+# the pins, put a # in front of this line in a copy of /etc on the card, or "umount /tmp".
+/dev/ram0     /tmp      ext2  nofail
