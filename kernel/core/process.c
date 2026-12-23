@@ -356,12 +356,18 @@ static int image_build(const uint8_t *file, size_t size, const char *const argv[
     }
 
     im->block = pmem_alloc(im->block_size);
-    if (!im->block && l.least && l.least < allowance) {
+    if (l.least && l.least < allowance &&
+        (!im->block || pmem_largest_free() * PMEM_PAGE_SIZE < LEFT_FOR_OTHERS)) {
         // a program whose need depends on what it is given to do gets what there is in one
         // piece, less some for whatever is to run beside it
+        pmem_free(im->block);
+        im->block = NULL;
+        size_t wanted = im->block_size;
         size_t least = whole_pages(data_end + l.least + args), most = pmem_largest_free() * PMEM_PAGE_SIZE;
 
         im->block_size = most > least + LEFT_FOR_OTHERS ? most - LEFT_FOR_OTHERS : least;
+        if (im->block_size > wanted)
+            im->block_size = wanted;
         if (most >= least)
             im->block = pmem_alloc(im->block_size);
     }

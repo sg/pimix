@@ -55,6 +55,18 @@ class MemoryTest(unittest.TestCase):
         self.assertEqual(self.largest(), before)
         self.assertEqual(self.command("ps | grep -c -e sleep -e cat"), "0\n")
 
+    @unittest.skipUnless(BOARD.memory < 1024, "every program has all it asks for")
+    def test_room_is_left_beside_a_large_program(self):
+        # over a range of what is free, some of which kilo would take to the last page
+        self.command("umount /tmp")
+        for kb in range(56, 112, 8):
+            with self.subTest(kb=kb):
+                self.command(f"dd if=/dev/zero of=/tmp/fill bs=1024 count={self.largest() - kb} 2> /dev/null")
+                said = self.command("kilo /etc/motd & sleep 1; tail -n 1 /etc/hostname; kill -9 $!; wait")
+                self.assertIn("pimix\n", said)
+                self.assertNotIn("Not enough memory", said)
+                self.command("rm /tmp/fill")
+
     def test_too_little_memory(self):
         before = self.largest()
         # cat is as small as programs are, so it leaves the least for others when it ends
