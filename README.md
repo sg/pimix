@@ -197,7 +197,7 @@ The terminals take the escape sequences that programs written for a VT100, xterm
 console commonly send: moving the cursor, erasing, inserting and deleting lines and characters,
 a part of the screen that scrolls, sixteen colours (256-colour and RGB sequences become the
 nearest of the sixteen), white on black unless a program asks for others, bold as the brighter
-shade of a colour, which white has not, underline, reverse, the VT100's
+shade of a colour, or as cyan where no colour is asked for, underline, reverse, the VT100's
 line-drawing characters, and UTF-8 for the line-drawing characters the font has. There is no
 second screen for full-screen programs to change to; asking for one clears the screen.
 

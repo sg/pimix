@@ -131,6 +131,10 @@ static const uint16_t palette[16] = {
 // the brightest white, since the usual grey is hard to read on the PicoCalc's panel
 #define DEFAULT_FG 15
 #define DEFAULT_BG 0
+// white has no brighter shade to show bold with, so bold text without a colour is bright cyan
+#define BOLD_FG    14
+// apart from the sixteen, so that white a program asks for stays white in bold
+#define NO_FG      16
 
 static struct cell *cell_at(struct vt *vt, unsigned y, unsigned x)
 {
@@ -141,6 +145,9 @@ static struct cell *cell_at(struct vt *vt, unsigned y, unsigned x)
 static uint8_t attr_now(const struct vt *vt)
 {
     unsigned fg = vt->fg | (vt->bold ? 8 : 0), bg = vt->bg;
+
+    if (vt->fg == NO_FG)
+        fg = vt->bold ? BOLD_FG : DEFAULT_FG;
 
     if (vt->reverse) {
         unsigned t = fg;
@@ -458,7 +465,7 @@ static void reset(struct vt *vt)
     vt->x = vt->y = 0;
     vt->top = 0;
     vt->bottom = (uint8_t)(rows - 1);
-    vt->fg = DEFAULT_FG;
+    vt->fg = NO_FG;
     vt->bg = DEFAULT_BG;
     vt->bold = vt->underline = vt->reverse = 0;
     vt->wrap_next = vt->origin = vt->insert = vt->application_keys = 0;
@@ -583,7 +590,7 @@ static void set_attributes(struct vt *vt)
         unsigned p = vt->param[i];
 
         if (p == 0) {
-            vt->fg = DEFAULT_FG;
+            vt->fg = NO_FG;
             vt->bg = DEFAULT_BG;
             vt->bold = vt->underline = vt->reverse = 0;
         } else if (p == 1) {
@@ -601,7 +608,7 @@ static void set_attributes(struct vt *vt)
         } else if (p >= 30 && p <= 37) {
             vt->fg = (uint8_t)(p - 30);
         } else if (p == 39) {
-            vt->fg = DEFAULT_FG;
+            vt->fg = NO_FG;
         } else if (p >= 40 && p <= 47) {
             vt->bg = (uint8_t)(p - 40);
         } else if (p == 49) {

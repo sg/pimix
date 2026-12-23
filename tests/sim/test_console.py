@@ -156,6 +156,17 @@ class ConsoleTest(unittest.TestCase):
         self.assertEqual(screen.colours(16, 4), (shown(0, 0, 170), shown(255, 85, 85)))
         self.assertEqual(screen.colours(17, 4)[1], shown(0, 170, 170))
 
+    def test_bold_without_a_colour(self):
+        self.need_colours()
+        cyan = shown(85, 255, 255)
+        screen = self.draw(r"a\033[1mb\033[22mc\033[1md\033[37me\033[97mf\033[39mg\0337\033[m\0338h\033[7mi\033[mj",
+                           "abcdefghij")
+        self.assertEqual([screen.colours(x, 0) for x in range(8)],
+                         [(BLACK, c) for c in (WHITE, cyan, WHITE, cyan, WHITE, WHITE, cyan, cyan)])
+        # the darker shade, as backgrounds have only the first eight colours
+        self.assertEqual(screen.colours(8, 0), (shown(0, 170, 170), BLACK))
+        self.assertEqual(screen.colours(9, 0), (BLACK, WHITE))
+
     def test_moving_and_erasing(self):
         def lines(text, expect):
             return self.draw(text, expect).lines
