@@ -5,8 +5,9 @@ umask 022
 # The prompt ends in # for root, who alone can write to /, and in $ for everyone else. Asking id
 # would start two processes for every login, which a board with little memory may not have room for.
 if [ -w / ]; then
-    PS1='$PWD # '
+    PS1='\e[1;32m$PWD\e[m # '
 else
-    PS1='$PWD $ '
+    PS1='\e[1;32m$PWD\e[m $ '
 fi
+alias ls='ls --color=auto'
 [ -f /etc/motd ] && cat /etc/motd

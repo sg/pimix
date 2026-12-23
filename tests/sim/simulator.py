@@ -20,6 +20,9 @@ UF2 = os.environ.get("PIMIX_UF2", os.path.join(BUILD, BOARD.image))
 # What the shell's line editor sends to a terminal on a serial port to find out its width: the
 # cursor is sent as far right as it goes and the terminal asked where it is, then put back.
 WIDTH_QUESTION = b"\x1b7\x1b[999C\x1b[6n\x1b8"
+# The colours that /etc/profile has the prompt and ls written in, which are left out of the text too
+# unless a test asks for them.
+COLOURS = re.compile(rb"\x1b\[(?:1;3[1-6])?m")
 # what init writes on a terminal that has no shell until someone asks for one
 ENTER_HINT = b"Press Enter for a shell."
 
@@ -68,6 +71,8 @@ class Simulator:
 
     # whether a shell on the serial port is asked for as soon as init offers one
     presses_enter = True
+    # whether the colours of the prompt and of ls are kept in the text
+    keeps_colours = False
 
     def __init__(self, uf2=UF2, card=None, args=(), terminal=False, keyboard=False, throttled=False):
         for path, what in ((SIM, "picocalc-sim"), (uf2, "UF2")):
@@ -192,12 +197,12 @@ class Simulator:
                     asked = b""
                 asked = asked[-len(ENTER_HINT):]
                 self._raw.extend(chunk)
-                self._terminal.extend(chunk.replace(b"\r", b""))
-                # the question is left out of the text, once all of it has come
-                start = max(0, len(self._terminal) - len(chunk) - len(WIDTH_QUESTION))
-                while (at := self._terminal.find(WIDTH_QUESTION, start)) >= 0:
-                    del self._terminal[at:at + len(WIDTH_QUESTION)]
-                    start = at
+                # What is left out goes once all of it has come. The text is changed in one step, as a
+                # test may be reading it.
+                start = max(0, len(self._terminal) - len(WIDTH_QUESTION))
+                tail = bytes(self._terminal[start:]) + chunk.replace(b"\r", b"")
+                tail = tail.replace(WIDTH_QUESTION, b"")
+                self._terminal[start:] = tail if self.keeps_colours else COLOURS.sub(b"", tail)
         except OSError:
             pass
 

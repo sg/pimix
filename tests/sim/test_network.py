@@ -22,7 +22,7 @@ import urllib.request
 
 from cards import ext2, ext2_file, partitioned
 from board import BUILD
-from simulator import UF2, Simulator
+from simulator import COLOURS, UF2, Simulator
 
 SYSTEM_UF2 = os.path.join(BUILD, "tests", "system", "system_test.uf2")
 STAGE = os.path.join(BUILD, "user", "stage")
@@ -283,7 +283,7 @@ class TelnetTest(NetworkCase):
                 continue
             if not part:
                 break
-            text += part
+            text = COLOURS.sub(b"", text + part)
         self.fail(f"{pattern!r} did not come; this did: {text!r}")
 
     def test_a_shell_from_outside(self):

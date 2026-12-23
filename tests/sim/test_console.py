@@ -446,6 +446,21 @@ class ConsoleTest(unittest.TestCase):
         self.assertEqual(screen.lines[0], "one twoX three")
         self.assertEqual(screen.lines[39], "F1 Save F2 Quit F3 Find F4 Mark")
 
+    def test_the_colours_of_the_prompt_and_of_ls(self):
+        self.need_colours()
+        green, blue, red = shown(85, 255, 85), shown(85, 85, 255), shown(255, 85, 85)
+        self.sim.type("clear\n")
+        self.sim.expect_screen(r"\A/root #\Z")
+        self.sim.type("ls -d /bin /bin/ls /etc/motd\n")
+        screen = self.sim.expect_screen(r"(?m)^/etc/motd\n/root #$")
+        self.assertEqual([screen.colours(x, 0)[1] for x in (0, 4, 6, 8)], [green, green, WHITE, WHITE])
+        self.assertEqual([screen.colours(1, y)[1] for y in (1, 2, 3)], [blue, green, WHITE])
+        self.sim.type("ls -d /bin | cat; grep --color=auto oo /etc/passwd\n")
+        screen = self.sim.expect_screen(r"(?m)^/bin\nroot:.*(\n.*)*\n/root #$")
+        row = screen.lines.index("/bin", 4)
+        self.assertEqual(screen.colours(1, row)[1], WHITE)
+        self.assertEqual([screen.colours(x, row + 1)[1] for x in (0, 1, 2, 3)], [WHITE, red, red, WHITE])
+
     def test_a_panic_is_shown(self):
         # the image the tests of the whole system use, which has a device that stops the kernel
         sim = Simulator(os.path.join(BUILD, "tests", "system", "system_test.uf2"), terminal=True,
