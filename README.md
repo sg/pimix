@@ -1,7 +1,8 @@
 # Pimix
 
 A small Unix-like operating system for the [PicoCalc](https://www.clockworkpi.com/picocalc) fitted
-with a Pimoroni Pico Plus 2 W (RP2350B, 16 MB flash, 8 MB PSRAM).
+with a Pimoroni Pico Plus 2 W (RP2350B, 16 MB flash, 8 MB PSRAM). There is also a build for the
+Raspberry Pi Pico 2 W, with [less room](#the-two-boards).
 
 ## Status
 
@@ -44,8 +45,9 @@ What exists so far:
 
 What is written anywhere but the SD card is in memory, and is lost at power-off.
 
-Everything above has been run in [picocalc-sim](#building). Of it, only the kernel core and
-the first trials of running programs have so far been run on a PicoCalc.
+All of it is tested in [picocalc-sim](#building). On a PicoCalc with a Pico Plus 2 W the system is
+in use, though not every part of it has been tried there. The build for the Pico 2 W has not yet
+been run on a board.
 
 ## Building
 
@@ -62,24 +64,20 @@ Needed on the build machine:
 ```sh
 third_party/fetch.sh    # once: clones picolibc, sbase and the C compiler at fixed versions
 ./build.sh              # builds build/pimix-pim2w.uf2 and the test firmware
+./build.sh all          # builds for both boards, the Pico 2 W too
 ./build.sh card         # also builds the compiler, and makes build/card.img with it
 ./build.sh test         # builds all of it, then runs every test
 ./build.sh clean
 ```
 
-`PIMIX_BOARD=pico2w` before any of these builds for the Raspberry Pi Pico 2 W instead, in
-`build-pico2w`, where the image is `pimix-pico2w.uf2`. That build is still being worked on, and has run
-in picocalc-sim and not on a board. The board has no PSRAM, so programs, files in memory and the
-card's cache share 304 KB of SRAM, while `/tmp`, the lines to scroll back to and the picture on
-`/dev/fb0` are in the mainboard's PSRAM (see [below](#the-mainboards-psram)). The 304 KB holds the
-shell, the utilities, `man` and the network's programs, with a pipeline of six commands beside
-`telnetd`, `httpd` and someone logged in. The C compiler is left out, and a shell on any
-terminal but the screen's first is started
-only when the terminal is used. What differs between the two boards is in `boards/`: `board.h` for the
-kernel, and `memory` for how much heap and stack each program is given. To see what programs really
-use, build with `-DPIMIX_MEASURE=ON` in a directory of its own, and run the tests with `PIMIX_BUILD`
-set to that directory and `PIMIX_MEASURED` to a file, which gets a line for each program that ends:
-its data, heap, stack and kernel stack in bytes.
+`PIMIX_BOARD=pico2w` before any of these but `all` builds or tests for the Raspberry Pi Pico 2 W, in
+`build-pico2w`, where the image is `pimix-pico2w.uf2`: see [The two boards](#the-two-boards).
+
+What differs between the boards is in `boards/`: `board.h` for the kernel, and `memory` for how much
+heap and stack each program is given. To see what programs really use, build with
+`-DPIMIX_MEASURE=ON` in a directory of its own, and run the tests with `PIMIX_BUILD` set to that
+directory and `PIMIX_MEASURED` to a file, which gets a line for each program that ends: its data,
+heap, stack and kernel stack in bytes.
 
 A program of your own is built with `tools/pimix-cc`, which takes the options of `gcc`:
 
@@ -94,17 +92,41 @@ built there, and add it to the files given to `stage.sh`. Files other than progr
 ## Running on the PicoCalc
 
 Install a UF2 the way any PicoCalc firmware is installed: from the SD card with the uf2loader, or
-by holding BOOTSEL while connecting the Pico Plus 2 W's own USB port and copying the file to the
+by holding BOOTSEL while connecting the board's own USB port and copying the file to the
 drive that appears.
 
 | File | What it is |
 |---|---|
 | `build/pimix-pim2w.uf2` | the system: it boots to a shell on the screen and one on the serial port |
+| `build-pico2w/pimix-pico2w.uf2` | the system for a Raspberry Pi Pico 2 W |
 | `build/tests/system/system_test.uf2` | the same with test programs and scripts added, under `/bin` and `/test` |
 | `build/tests/kernel/kernel_test.uf2` | scheduler, timers and allocators under load, reporting once a second |
 | `build/tests/proc/proc_test.uf2` | programs, system calls, files and memory protection |
 | `build/trials/pic/trial_pic.uf2` | position-independent programs run from flash and from PSRAM |
 | `build/trials/bench/trial_bench.uf2` | memory and flash timing measurements |
+
+Each image is for its own board only.
+
+### The two boards
+
+The Pico 2 W has 4 MB of flash and no PSRAM. Its programs, its files in memory and the SD card's cache
+share 304 KB of SRAM, of which about 160 KB is free when nothing is running. That holds the shell, the
+utilities, `man` and the network's programs, with a pipeline of six commands beside `telnetd`, `httpd`
+and someone logged in.
+
+| | Pico Plus 2 W | Pico 2 W |
+| --- | --- | --- |
+| Memory for programs | 8 MB | 304 KB |
+| `cc`, `ld` and `ar` | on the card | left out |
+| `/tmp` and lines to scroll back to | in the board's memory | in the mainboard's PSRAM, which takes pins 2, 3 and 21 of the header (see [The mainboard's PSRAM](#the-mainboards-psram)) |
+| Shells on the serial port and the screen's other terminals | there from the start | started when Enter is pressed there |
+| Shells at once, those in `$(...)` and `(...) &` included | no limit that matters | about four besides the two in use |
+| The largest file for `kilo` | about 600 KB | about 40 KB |
+| The largest ext2 partition checked at start | about 40 GB | 512 MB; a larger one may be mounted so that it can only be read |
+| `/dev/button`, and the supply's voltage in `/dev/adc/vsys` | yes | no |
+
+A program from the card runs on the Pico 2 W if the whole of it, with its data, fits in what `free`
+says is the largest piece. A command that there is no memory for says so and does nothing.
 
 ## Serial terminal
 
@@ -787,7 +809,7 @@ serial port alike.
 
 C and Lua files are coloured. A file is written beside the old one and then takes its place, so
 a save that fails leaves the old file whole. The editor holds the whole file in memory and has
-1 MB for it.
+1 MB for it, which is enough for a file of about 600 KB (40 KB on a Pico 2 W).
 
 ## The shell
 
@@ -825,6 +847,26 @@ An alias is used from the line after the one that defines it. Its text is not us
 its own name, so `alias ls='ls -F'` works, but another alias at the start of its text is. If
 the text ends with a space, the word after it is looked up as an alias too (`alias sudo='sudo '`).
 Quoting any part of the word, as in `\ls`, runs the command without the alias.
+
+### Colours
+
+`PS1` is the prompt. The one that `/etc/profile` sets shows the current directory in green; to have
+another, set it in `~/.profile`:
+
+```sh
+PS1='\e[1;33m\w \e[36m$\e[m '      # the directory in yellow, then a cyan $
+```
+
+`\e` (or `\033`) is the escape character that a colour's sequence begins with, and `\w` the current
+directory, with `~` for the home directory. A number from 30 to 37 is black, red, green, yellow, blue,
+magenta, cyan or white, 40 to 47 the same behind the text, `1;` before one of the first the brighter
+shade, `4` underline, `7` reverse, and `\e[m` goes back to white on black. In scripts, `printf` takes
+`\033` for the escape character.
+
+`ls` and `grep` take `--color=auto`, which colours what goes to a terminal and nothing that goes to a
+file or another program, `--color=always` and `--color=never`. `/etc/profile` has an alias that turns
+it on for `ls`; `unalias ls` in `~/.profile` turns it off, and `alias grep='grep --color=auto'` there
+turns it on for `grep`.
 
 ### Typing at the prompt
 
@@ -901,7 +943,7 @@ the names.
 | Command | What it shows |
 | --- | --- |
 | `ps` | every process: its number, its parent's, its state, its terminal, its memory and the time it has run |
-| `free` | memory in KB: the 8 MB of PSRAM that programs get, and the kernel's own SRAM |
+| `free` | memory in KB: what programs share, and the kernel's own SRAM |
 | `dmesg` | what the kernel has said since it started |
 | `cat /proc/mounts`, `/proc/programs`, `/proc/uptime`, `/proc/version` | what `mount` lists; the programs read from the card that are held in memory; seconds since the start; the kernel's version |
 | `cat /proc/pins`, `/proc/gpio` | which use has each of the processor's pins; how the header's pins are set |
