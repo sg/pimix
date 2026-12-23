@@ -7,7 +7,7 @@ import re
 import time
 import unittest
 
-from board import BOARD, BUILD, needs
+from board import BOARD, BUILD
 from screen import read_fnt
 from simulator import REPO, UF2, Simulator
 
@@ -219,7 +219,6 @@ class ConsoleTest(unittest.TestCase):
         self.expect_lines(lines[-40:])
         return lambda back: lines[len(lines) - 40 - back:len(lines) - back]
 
-    @needs("scrollback")
     def test_scrolling_back(self):
         at = self.numbered(100)
         # one line at a time, first with Ctrl and then, once scrolled back, without
@@ -265,7 +264,6 @@ class ConsoleTest(unittest.TestCase):
         self.sim.key("up")
         self.sim.expect_screen(r"(?m)^/root # echo again$\Z")
 
-    @needs("scrollback")
     def test_writing_to_a_screen_scrolled_back(self):
         at = self.numbered(100)
         self.sim.key("ctrl+shift+up")
@@ -287,7 +285,6 @@ class ConsoleTest(unittest.TestCase):
         self.sim.key("esc")
         self.sim.expect_screen(r"(?m)^BELOW$")
 
-    @needs("scrollback")
     def test_what_is_kept(self):
         # as many lines as there is room for, the oldest going first
         self.numbered(2000)
@@ -308,7 +305,6 @@ class ConsoleTest(unittest.TestCase):
         time.sleep(0.5)
         self.assertEqual(self.sim.screen().lines[:4], ["B", "C", "D", ""])
 
-    @needs("scrollback")
     def test_colours_scrolled_back(self):
         self.need_colours()
         self.draw(r"\033[1;31mRED\033[m", "RED")
@@ -367,7 +363,7 @@ class ConsoleTest(unittest.TestCase):
                 self.assertEqual(self.command(f"seq 1 {rows + 20} > /dev/tty0"), "")
                 screen = self.sim.expect_screen(rf"(?m)^{rows + 20}$", font=font)
                 self.assertEqual(screen.lines, [str(n) for n in range(22, rows + 21)] + [""])
-                for back, key in enumerate(("ctrl+up", "up", "up") if BOARD.scrollback else (), 1):
+                for back, key in enumerate(("ctrl+up", "up", "up"), 1):
                     self.sim.key(key)
                     screen = self.sim.expect_screen(rf"(?sm)\A{22 - back}$.*^{rows + 21 - back}$", font=font)
                     self.assertEqual(screen.lines, [str(n) for n in range(22 - back, rows + 22 - back)])

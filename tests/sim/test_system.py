@@ -95,8 +95,9 @@ class SystemTest(unittest.TestCase):
 
     def test_mounting(self):
         at_start = "none on / type tmpfs (rw)\nnone on /dev type tmpfs (rw)\nnone on /proc type proc (rw)\n"
-        self.assertEqual(self.command("mount"), at_start)
-        self.assertEqual(self.command("cat /proc/mounts"), "none / tmpfs rw 0 0\nnone /dev tmpfs rw 0 0\nnone /proc proc rw 0 0\n")
+        # /tmp, which is mounted too on a board that has it on /dev/ram0, is for test_devices
+        self.assertEqual(self.command("mount | grep -v ram0"), at_start)
+        self.assertEqual(self.command("grep -v ram0 /proc/mounts"), "none / tmpfs rw 0 0\nnone /dev tmpfs rw 0 0\nnone /proc proc rw 0 0\n")
         # with no card in, the file systems /etc/fstab lists for it are passed over
         self.assertEqual(self.command("mount -a; echo $?"), "0\n")
         self.assertEqual(self.command("mount /dev/sd0p2 /mnt/sd"),
@@ -127,7 +128,7 @@ class SystemTest(unittest.TestCase):
         self.assertEqual(self.command("cd /mnt/sd; umount /mnt/sd; cd"), "umount: /mnt/sd: Device or resource busy\n")
         self.assertEqual(self.command("umount /mnt/sd; ls /mnt/sd; umount /mnt/sd"),
                          "umount: /mnt/sd: nothing is mounted there\n")
-        self.assertEqual(self.command("mount"), at_start)
+        self.assertEqual(self.command("mount | grep -v ram0"), at_start)
 
     def test_library_calls_that_start_a_shell(self):
         self.assertEqual(self.command("calls"),

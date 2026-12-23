@@ -12,7 +12,8 @@ import time
 import unittest
 import wave
 
-from board import BOARD, needs
+import cards
+from board import BOARD, NAME as BOARD_NAME, REPO, needs
 from simulator import UF2, Simulator
 
 # to be searched for with (?m)
@@ -25,9 +26,17 @@ class DeviceCase(unittest.TestCase):
 
     def setUp(self):
         # --fast for the reason given in test_system.py; the keyboard for its script commands
-        self.sim = Simulator(UF2, terminal=True, keyboard=True, args=("--fast",) + tuple(self.ARGS))
+        self.start()
+
+    def start(self, card=None):
+        self.sim = Simulator(UF2, terminal=True, keyboard=True, card=card, args=("--fast",) + tuple(self.ARGS))
         self.addCleanup(self.sim.close)
         self.sim.expect("(?m)" + PROMPT, timeout=20)
+
+    def free_pins(self):
+        """Has /tmp leave the mainboard's PSRAM, if it is there, which gives up its pins."""
+        if BOARD.tmp_on_ram0:
+            self.assertEqual(self.command("umount /tmp"), "")
 
     def command(self, text, timeout=30):
         self.sim.send(text + "\r")
@@ -46,6 +55,7 @@ class DeviceCase(unittest.TestCase):
 
 class PinTest(DeviceCase):
     def test_setting_and_reading(self):
+        self.free_pins()
         self.assertEqual(self.command("ls /dev/gpio"), "2\n21\n28\n3\n4\n5\n")
         self.assertEqual(self.command("gpio | tail -n 1; grep -c gpio /proc/pins"), " 28  -\n0\n")
         # a pin with nothing on it follows its pull
@@ -91,6 +101,7 @@ class PinTest(DeviceCase):
         self.assertEqual(self.command("echo $?"), "130\n")
 
     def test_square_waves(self):
+        self.free_pins()
         self.assertEqual(self.command("ls /dev/pwm"), "2\n21\n28\n3\n4\n5\n")
         self.assertEqual(self.command("cat /dev/pwm/2; echo 1000 25 > /dev/pwm/2; cat /dev/pwm/2"), "off\n1000 25\n")
         # the pin is this driver's until it is told to stop
@@ -229,7 +240,6 @@ class ChipTest(DeviceCase):
 
 
 class ScreenTest(DeviceCase):
-    @needs("room_for_pictures")
     def test_pixels(self):
         # two rows of red, low byte first, and one of green
         self.command("i=0; while [ $i -lt 320 ]; do printf '\\000\\370'; i=$((i+1)); done > /tmp/red")
@@ -285,16 +295,70 @@ class ScreenTest(DeviceCase):
         self.sim.expect_screen(r"(?m)^typed$")
 
 
+@unittest.skipUnless(BOARD.tmp_on_ram0, "/tmp is in the memory that programs share")
+class TmpOnRamDiskTest(DeviceCase):
+    def test_tmp(self):
+        self.assertRegex(self.command("ls -la /tmp; df /tmp | tail -n 1"),
+                         r"\Adrwxrwxrwt .* \.\ndrwx.* \.\.\n/dev/ram0 +7\d{3} +\d +7\d{3} +1% /tmp\n\Z")
+        self.assertEqual(self.command("grep ram0 /proc/pins; echo a > /tmp/a; dd if=/dev/zero of=/dev/ram0 2>&1"),
+                         "2 ram0\n3 ram0\n20 ram0\n21 ram0\ndd: open /dev/ram0: Device or resource busy\n")
+        # it starts empty each time, though the chip keeps what it holds through a restart
+        self.sim.send("reboot\r")
+        self.sim.expect(r"Restarting\.\n")
+        self.sim.expect(r"(?m)Pimix \S+\n(?s:.*?)" + PROMPT, timeout=20)
+        self.assertEqual(self.command("ls /tmp; grep -c ram0 /proc/pins"), "4\n")
+
+    def test_giving_up_the_pins(self):
+        self.command("seq 1 100 > /dev/tty0")
+        self.sim.key("ctrl+up")
+        self.sim.expect_screen(r"\A61\n")
+        # what had scrolled off the screen goes with the chip, and is not to be scrolled back to
+        self.assertEqual(self.command("umount /tmp; grep ram0 /proc/pins; seq 101 102 > /dev/tty0"), "20 ram0\n")
+        self.sim.expect_screen(r"\A64\n(?s:.*)\n102\n?\Z")
+        self.sim.key("ctrl+up")
+        time.sleep(0.3)
+        self.assertEqual(self.sim.screen().lines[0], "64")
+        # there is neither while something else has one of the pins, and the start says so
+        self.assertEqual(self.command("gpio 2 up; dd if=/dev/zero of=/dev/fb0 bs=640 count=1 2>&1"),
+                         "dd: open /dev/fb0: Device or resource busy\n")
+        self.assertIn("/dev/ram0 cannot be used: /tmp is in the memory that programs share\n", self.command("sh /etc/rc"))
+        self.assertEqual(self.command("echo kept > /tmp/a; cat /tmp/a; rm /tmp/a; gpio 2 in; sh /etc/rc; grep -c ram0 /proc/pins"),
+                         "kept\n4\n")
+        self.command("seq 1 100 > /dev/tty0")
+        self.sim.key("ctrl+up")
+        self.sim.expect_screen(r"\A61\n")
+        self.sim.close()
+        self.assertNotIn("PSRAM:", self.sim.log)
+
+
 class RamDiskTest(DeviceCase):
+    def setUp(self):
+        card = None
+        if BOARD.tmp_on_ram0:
+            # a card with an /etc of its own can leave the chip, and its pins, to other uses
+            work = tempfile.mkdtemp(prefix="pimix-ram0-")
+            self.addCleanup(shutil.rmtree, work)
+            card, etc = os.path.join(work, "card.img"), os.path.join(work, "tree", "etc")
+            for root in ("user", os.path.join("boards", BOARD_NAME)):
+                shutil.copytree(os.path.join(REPO, root, "root", "etc"), etc, dirs_exist_ok=True)
+            with open(os.path.join(etc, "fstab")) as f:
+                lines = f.read()
+            with open(os.path.join(etc, "fstab"), "w") as f:
+                f.write(lines.replace("\n/dev/ram0 ", "\n#/dev/ram0 "))
+            cards.ext2(card, cards.partitioned(card)[1], os.path.dirname(etc))
+        self.start(card)
+        # the disk is all of the chip but what the kernel has kept
+        self.last = BOARD.ram0_sectors - 1
+
     def test_the_psram_on_the_mainboard(self):
         # the chip's select line is the driver's always, and the rest only while it is in use
         self.assertEqual(self.command("grep ram0 /proc/pins"), "20 ram0\n")
         self.command("dd if=/dev/urandom of=/tmp/r bs=512 count=64 2>/dev/null")
         self.assertEqual(self.command("dd if=/tmp/r of=/dev/ram0 bs=512 seek=8 2>/dev/null; "
                                       "dd if=/dev/ram0 bs=512 skip=8 count=64 2>/dev/null | cmp - /tmp/r; echo $?"), "0\n")
-        # all 8 MB of it, the last sector included
-        self.assertEqual(self.command("dd if=/tmp/r of=/dev/ram0 bs=512 seek=16383 count=1 2>/dev/null; "
-                                      "dd if=/dev/ram0 bs=512 skip=16383 2>/dev/null | cmp - /tmp/r"),
+        # all of it, the last sector included
+        self.assertEqual(self.command(f"dd if=/tmp/r of=/dev/ram0 bs=512 seek={self.last} count=1 2>/dev/null; "
+                                      f"dd if=/dev/ram0 bs=512 skip={self.last} 2>/dev/null | cmp - /tmp/r"),
                          "cmp: EOF on <stdin>\n")
         self.assertEqual(self.command("grep ram0 /proc/pins"), "20 ram0\n")
 
@@ -313,7 +377,7 @@ class RamDiskTest(DeviceCase):
         self.assertEqual(self.command("umount /mnt/ram; grep ram0 /proc/pins; gpio 2 up"), "20 ram0\n")
         self.assertEqual(self.command("mount /dev/ram0 /mnt/ram; gpio 2 in"),
                          "mount: /dev/ram0 on /mnt/ram: Device or resource busy\n")
-        self.assertRegex(self.command("fsck.ext2 -f -n /dev/ram0 | tail -n 1"), r"^/dev/ram0: 13/\d+ files, \d+/8192 blocks\n$")
+        self.assertRegex(self.command("fsck.ext2 -f -n /dev/ram0 | tail -n 1"), rf"^/dev/ram0: 13/\d+ files, \d+/{BOARD.ram0_sectors // 2} blocks\n$")
 
         # what it holds is still there after a restart
         self.command("cksum < /bin/sh > /tmp/sum; cat /tmp/sum")

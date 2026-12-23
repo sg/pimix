@@ -78,11 +78,11 @@ static int files(void)
 static int file(void)
 {
     static char block[4096];
-    int fd = open("/tmp/hog", O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    int fd = open("/hog", O_WRONLY | O_CREAT | O_TRUNC, 0600);
     unsigned kb = 0;
 
     if (fd < 0) {
-        perror("/tmp/hog");
+        perror("/hog");
         return 1;
     }
     memset(block, 0xaa, sizeof block);
@@ -90,7 +90,7 @@ static int file(void)
         kb += 4;
     printf("file: %s after %u KB\n", strerror(errno), kb);
     close(fd);
-    unlink("/tmp/hog");
+    unlink("/hog");
     return 0;
 }
 

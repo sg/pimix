@@ -58,15 +58,15 @@ class MemoryTest(unittest.TestCase):
     def test_too_little_memory(self):
         before = self.largest()
         # cat is as small as programs are, so it leaves the least for others when it ends
-        self.assertEqual(self.command("cat /dev/zero > /tmp/full"), "cat: write <stdout>: No space left on device\n")
+        self.assertEqual(self.command("cat /dev/zero > /full"), "cat: write <stdout>: No space left on device\n")
         refused = self.command("man sh")
         said = re.match(r"-sh: man: Not enough memory: it takes (\d+) KB, and (\d+) KB is free in one piece\n$", refused)
         self.assertTrue(said, refused)
         self.assertGreater(int(said[1]), int(said[2]))
-        # ls would like more than is free now, and makes do with that
-        if not BOARD.large_tmp:
-            self.assertEqual(self.command("ls /tmp | cat"), "full\n")
-        self.command("rm /tmp/full")
+        # where memory is small ls would like more than is free now, and makes do with that
+        if BOARD.memory < 1024:
+            self.assertEqual(self.command("ls -d /full | cat"), "/full\n")
+        self.command("rm /full")
         self.assertEqual(self.largest(), before)
 
     @unittest.skipUnless(BOARD.serial_waits, "every terminal has a shell from the start")

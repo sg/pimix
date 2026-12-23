@@ -21,7 +21,7 @@ import urllib.error
 import urllib.request
 
 from cards import ext2, ext2_file, partitioned
-from board import BUILD, needs
+from board import BUILD
 from simulator import UF2, Simulator
 
 SYSTEM_UF2 = os.path.join(BUILD, "tests", "system", "system_test.uf2")
@@ -536,7 +536,6 @@ class WebTest(NetworkCase):
 class FtpTest(NetworkCase):
     FORWARD = (21,)
 
-    @needs("large_tmp")
     def test_ftp_to_itself(self):
         self.give_root_a_password()
         self.serve("ftpd")
@@ -554,7 +553,6 @@ class FtpTest(NetworkCase):
         self.assertEqual(self.command("echo | ftp -u anonymous 127.0.0.1; echo $?", timeout=60),
                          "ftp: 127.0.0.1 does not let anonymous in (530)\n1\n")
 
-    @needs("large_tmp")
     def test_ftpd_from_outside(self):
         self.join()
         self.serve("ftpd")

@@ -13,21 +13,24 @@ class Plus2W:
     # what is given out to programs in KB, how its addresses begin, how the kernel says how much
     # there is, and the block cache in KB
     memory, memory_at, memory_line, cache = 8192, "11", "psram: 8192 KB", 512
+    # whether /tmp is on /dev/ram0 from the start, and how large that is
+    tmp_on_ram0, ram0_sectors = False, 16384
     # whether the serial port has a shell only once Enter is pressed there
     serial_waits = False
     adc_pin = 42
-    button = supply_voltage = scrollback = room_for_pictures = trials = True
-    large_shell = large_tmp = room_for_man = True
+    button = supply_voltage = trials = True
+    large_shell = room_for_man = True
     greeting = "Welcome to Pimix.\n"
 
 
 class Pico2W:
     build, image = "build-pico2w", "pimix-pico2w.uf2"
     memory, memory_at, memory_line, cache = 304, "20", "sram: 304 KB for programs", 48
+    tmp_on_ram0, ram0_sectors = True, 16384 - 712 * 2
     serial_waits = True
     adc_pin = 28
-    button = supply_voltage = scrollback = room_for_pictures = trials = False
-    large_shell = large_tmp = room_for_man = False
+    button = supply_voltage = trials = False
+    large_shell = room_for_man = False
     greeting = "\nPress Enter for a shell.\n\nWelcome to Pimix.\n"
 
 

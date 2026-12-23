@@ -10,7 +10,7 @@ import time
 import unittest
 
 from cards import SECTOR, check_ext2, check_fat, ext2, ext2_file, ext2_state, fat, have_dosfstools, partitioned
-from board import BUILD, needs
+from board import BUILD
 from simulator import REPO, UF2, Simulator
 
 # to be searched for with (?m)
@@ -52,7 +52,6 @@ class CardTest(CardCase):
         self.assertEqual(self.command("dd if=/dev/zero of=/dev/sd0p1 bs=1024 seek=40960 count=1 conv=notrunc 2>&1 | head -n 1"),
                          "dd: write: No space left on device\n")
 
-    @needs("large_tmp")
     def test_reading_and_writing(self):
         self.start(self.image)
         programs = ("sh", "kilo", "sed", "ed")
@@ -132,7 +131,7 @@ class Ext2Test(CardCase):
         boot = self.start(self.image)
         self.assertNotIn("not unmounted cleanly", boot)
         # /etc/fstab has the partition mounted, and its home directory put at /home
-        self.assertEqual(self.command("mount | tail -n 2"),
+        self.assertEqual(self.command("mount | grep -v ram0 | tail -n 2"),
                          "/dev/sd0p2 on /mnt/sd type ext2 (rw)\n/mnt/sd/home on /home type ext2 (bind)\n")
         self.assertEqual(self.command("cat /mnt/sd/docs/note.txt; ls /home"), "kept on the card\nguest\n")
         self.assertRegex(self.command("df /mnt/sd/docs"), r"\n/dev/sd0p2 +\d+ +\d+ +\d+ +\d+% /mnt/sd\n$")
@@ -255,7 +254,7 @@ class Ext2Test(CardCase):
                        check=True, capture_output=True)
         boot = self.start(image)
         self.assertIn("sd0: SDHC card, 80 MB\nsd0p1: 40 MB, FAT32\nsd0p2: 39 MB, Linux\n", boot)
-        self.assertEqual(self.command("mount | tail -n 3"), "/dev/sd0p2 on /mnt/sd type ext2 (rw)\n"
+        self.assertEqual(self.command("mount | grep -v ram0 | tail -n 3"), "/dev/sd0p2 on /mnt/sd type ext2 (rw)\n"
                          "/dev/sd0p1 on /mnt/fat type vfat (rw)\n/mnt/sd/home on /home type ext2 (bind)\n")
         self.assertRegex(self.command("cat /home/note; ls -l /home/note"),
                          r"^made on another machine\n-rw-r--r-- +1 root +root +24 .* /home/note\n$")
