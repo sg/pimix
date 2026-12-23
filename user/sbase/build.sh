@@ -53,7 +53,7 @@ run() {
         fi' "$1"
 }
 
-ls "$SRC"/libutil/*.c "$SRC"/libutf/*.c | run '
+ls "$SRC"/libutil/*.c "$SRC"/libutf/*.c "$ROOT/user/sbase/colour.c" | run '
     name=$(basename "$(dirname "$0")")_$(basename "$0" .c)
     $CC $CFLAGS -c -o "$OUT/obj/$name.o" "$0"'
 rm -f "$OUT/libsbase.a"

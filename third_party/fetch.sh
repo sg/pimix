@@ -48,8 +48,8 @@ fetch_commit() {
 # for Pimix, and faults put right: od's -t refused a type with a size, as in x1; ls printed
 # device numbers wrongly; grep -c left out the files' names when given several; make passed over
 # a makefile given with -f that it could not open, and its -t touched the prerequisites as well
-# as the target. One that is already applied no
-# longer applies, and is left alone.
+# as the target. It also gives ls and grep --color. One that is already applied no longer applies,
+# and is left alone.
 fetch_commit sbase https://git.suckless.org/sbase c546c3a5724c81cee9a11d816a38ccdf17472129
 if git -C sbase apply --check ../patches/sbase.patch 2>/dev/null; then
     git -C sbase apply ../patches/sbase.patch

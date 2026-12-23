@@ -32,7 +32,7 @@ add_custom_command(OUTPUT ${SBASE_STAMP}
     COMMAND ${CMAKE_COMMAND} -E env PIMIX_SYSROOT=${PIMIX_SYSROOT}
             ${CMAKE_CURRENT_LIST_DIR}/sbase/build.sh ${SBASE_DIR}
     COMMAND ${CMAKE_COMMAND} -E touch ${SBASE_STAMP}
-    DEPENDS ${SBASE_SOURCES} ${CMAKE_CURRENT_LIST_DIR}/sbase/build.sh
+    DEPENDS ${SBASE_SOURCES} ${CMAKE_CURRENT_LIST_DIR}/sbase/build.sh ${CMAKE_CURRENT_LIST_DIR}/sbase/colour.c
             pimix_lib pimix_libc ${PIMIX_SYSROOT}/lib/libpimix.a ${PIMIX_SYSROOT}/lib/libc.a
             ${CMAKE_SOURCE_DIR}/tools/pimix-cc
     COMMENT "Building the sbase utilities for Pimix"
