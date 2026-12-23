@@ -13,13 +13,11 @@
 // the parts of roff those use: strings, number registers, macros, conditions and included files.
 // This formats what such pages use, not the whole of roff. On a terminal a page is formatted to
 // the terminal's width, with bold and underlined words, and goes through the pager MANPAGER or
-// PAGER, "more" if neither is set.
+// PAGER, "more" if neither is set. It is formatted whole first, into a file in TMPDIR, or /tmp.
 
 #include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
-#include <signal.h>
-#include <spawn.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -27,15 +25,18 @@
 #include <strings.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
-#include <sys/wait.h>
 #include <unistd.h>
-
-extern char **environ;
 
 #define BODY 5     // where the text under a heading begins
 #define SUBHEAD 3  // where the heading of a subsection begins
 #define INDENT 6   // what -offset indent and .Dl indent by
-#define TEXT_MAX 4096
+// The longest line that is made or read, which is less when there is less memory.
+#ifndef TEXT_MOST
+#define TEXT_MOST 4096
+#endif
+#define TEXT_LEAST 1024
+// what is to be left for everything else on the heap
+#define TEXT_SPARE (20 * 1024)
 #define MAX_ARGS 64
 #define MAX_NEST 8
 #define MAX_COLUMNS 8
@@ -59,10 +60,22 @@ static int failed_output;
 
 // ---- the line being made
 
-// The buffers of more than a few bytes are static: the functions that format macros call each
-// other in turn, and a program's stack here is small.
+// The buffers for lines are one piece of memory from the start, a part of it for each: the
+// functions that format macros call each other in turn, and a program's stack here is small.
+enum {
+    T_OUT, T_REFERENCE, T_MOVE_UNIT_SAVED, T_RAW_BUFFER, T_TEXT_BUFFER, T_TEXT_BUFFER_REST,
+    T_FONT_WORDS_FLAG, T_TEXT_WORDS_W, T_USUAL_SENTENCE_SENTENCE_TEXT, T_REFERENCE_PART_TEXT,
+    T_CALL_REF, T_CALL_TEXT, T_CALL_CALL_TEXT, T_CALL_INCLUDE, T_CALL_TEXT2, T_TEXT_LINE_D,
+    T_TEXT_LINE_LINE, T_TEXT_LINE_W, T_MARKED_WORDS_W, T_MAN_MACRO_LINE_TEXT, T_TABLE_CELLS_D,
+    T_TABLE_CELLS_RAW, T_TABLE_RULE_RULE, T_TABLE_FLUSH_LINE, T_TABLE_FLUSH_PART,
+    T_TABLE_LINE_D, T_SUMMARY_LINE, T_SUMMARY_TEXT, T_SUMMARY_PART,
+    TEXTS
+};
+static size_t text_max;
+static char *texts;
+#define TEXT(n) (texts + (n) * text_max)
 
-static char out[TEXT_MAX];
+static char *out;
 static size_t out_len;
 static int col;            // columns the line takes so far
 static int words;          // words on it
@@ -122,7 +135,7 @@ static int tag_open;
 static int function_args = -1;
 // .Rs: parts of a reference, until .Re
 static int in_reference;
-static char reference[TEXT_MAX];
+static char *reference;
 static int reference_authors;
 static int continue_line;  // \c
 
@@ -149,8 +162,8 @@ static void warn_page(const char *what, const char *name)
 
 static void put(const char *s, size_t n)
 {
-    if (out_len + n >= sizeof out - 8)
-        n = out_len < sizeof out - 8 ? sizeof out - 8 - out_len : 0;
+    if (out_len + n >= text_max - 8)
+        n = out_len < text_max - 8 ? text_max - 8 - out_len : 0;
     memcpy(out + out_len, s, n);
     out_len += n;
 }
@@ -212,7 +225,7 @@ static void start_line(int at)
     if (want_blank && written)
         emit("\n");
     want_blank = 0;
-    while (col < at && out_len < sizeof out - 8) {
+    while (col < at && out_len < text_max - 8) {
         out[out_len++] = ' ';
         col++;
     }
@@ -237,7 +250,7 @@ static int columns(const char *s)
 // Moves the last run of words with no spaces between them to a line of its own.
 static void move_unit(void)
 {
-    static char saved[TEXT_MAX];
+    char *saved = TEXT(T_MOVE_UNIT_SAVED);
     size_t n = out_len - unit_byte;
     int cols = col - unit_col, font = line_font;
 
@@ -344,7 +357,7 @@ static void end_of_input_line(void)
 static void pad_to(int at)
 {
     use_font('R');
-    while (col < at && out_len < sizeof out - 8) {
+    while (col < at && out_len < text_max - 8) {
         out[out_len++] = ' ';
         col++;
     }
@@ -818,7 +831,8 @@ struct arg {
     int quoted;
 };
 
-static char raw_buffer[TEXT_MAX], text_buffer[TEXT_MAX * 2];
+static char *raw_buffer;
+static char *text_buffer;
 
 // Splits what follows a macro into its arguments. In a column list a tab separates cells.
 static int split_args(const char *s, struct arg *a, int columns_list)
@@ -850,7 +864,7 @@ static int split_args(const char *s, struct arg *a, int columns_list)
                         break;
                     s++;
                 }
-                if (r < sizeof raw_buffer - 1)
+                if (r < text_max - 1)
                     raw_buffer[r++] = *s;
             }
             if (*s)
@@ -858,7 +872,7 @@ static int split_args(const char *s, struct arg *a, int columns_list)
         } else {
             while (*s && *s != ' ' && !(*s == '\t')) {
                 if (*s == '\\' && s[1]) {
-                    if (r < sizeof raw_buffer - 2) {
+                    if (r < text_max - 2) {
                         raw_buffer[r++] = *s++;
                         raw_buffer[r++] = *s++;
                     } else {
@@ -866,19 +880,19 @@ static int split_args(const char *s, struct arg *a, int columns_list)
                     }
                     continue;
                 }
-                if (r < sizeof raw_buffer - 1)
+                if (r < text_max - 1)
                     raw_buffer[r++] = *s;
                 s++;
             }
         }
         raw_buffer[r++] = 0;
-        decode(start, text_buffer + t, sizeof text_buffer - t);
+        decode(start, text_buffer + t, 2 * text_max - t);
         a[n].raw = start;
         a[n].text = text_buffer + t;
         a[n].quoted = quoted;
         t += strlen(text_buffer + t) + 1;
         n++;
-        if (r >= sizeof raw_buffer - 2 || t >= sizeof text_buffer - 2)
+        if (r >= text_max - 2 || t >= 2 * text_max - 2)
             break;
     }
     return n;
@@ -1025,7 +1039,7 @@ static void parsed(struct arg *a, int n, int font)
 static void font_words(const struct macro *m, struct arg *a, int n, const char *fallback)
 {
     int i = 0, any = 0;
-    static char flag[TEXT_MAX];
+    char *flag = TEXT(T_FONT_WORDS_FLAG);
 
     while (i < n && delimiter(&a[i]) == OPEN)
         put_arg(&a[i++], 'R');
@@ -1039,7 +1053,7 @@ static void font_words(const struct macro *m, struct arg *a, int n, const char *
         }
         any = 1;
         if (strcmp(m->name, "Fl") == 0) {
-            snprintf(flag, sizeof flag, "-%s", a[i].text);
+            snprintf(flag, text_max, "-%s", a[i].text);
             word(flag, m->font);
         } else {
             word(a[i].text, m->font);
@@ -1073,7 +1087,7 @@ static void words_of(struct arg *a, int n, char *d, size_t size)
 
 static void text_words(const char *s, int font)
 {
-    static char w[TEXT_MAX];
+    char *w = TEXT(T_TEXT_WORDS_W);
 
     while (*s) {
         while (*s == ' ')
@@ -1082,7 +1096,7 @@ static void text_words(const char *s, int font)
 
         if (!n)
             break;
-        snprintf(w, sizeof w, "%.*s", (int)n, s);
+        snprintf(w, text_max, "%.*s", (int)n, s);
         word(w, font);
         s += n;
     }
@@ -1126,7 +1140,8 @@ static void standard(struct arg *a, int n)
 // .Ex -std and .Rv -std: the usual sentences about what a program exits with or a function returns.
 static void usual_sentence(int exit_status, struct arg *a, int n)
 {
-    static char names[1024], sentence_text[TEXT_MAX];
+    char *sentence_text = TEXT(T_USUAL_SENTENCE_SENTENCE_TEXT);
+    static char names[1024];
     int count = 0;
 
     names[0] = 0;
@@ -1140,10 +1155,10 @@ static void usual_sentence(int exit_status, struct arg *a, int n)
     if (!count)
         snprintf(names, sizeof names, "%s%s", page_name, exit_status ? "" : "()");
     if (exit_status)
-        snprintf(sentence_text, sizeof sentence_text, "The %s %s 0 on success, and >0 if an error occurs.", names,
+        snprintf(sentence_text, text_max, "The %s %s 0 on success, and >0 if an error occurs.", names,
                  count > 1 ? "utilities exit" : "utility exits");
     else
-        snprintf(sentence_text, sizeof sentence_text,
+        snprintf(sentence_text, text_max,
                  "The %s %s the value 0 if successful; otherwise the value -1 is returned and the global "
                  "variable errno is set to indicate the error.",
                  names, count > 1 ? "functions return" : "function returns");
@@ -1359,17 +1374,17 @@ static void heading_line(struct arg *a, int n, int at, int section_heading)
 
 static void reference_part(const char *name, struct arg *a, int n)
 {
-    static char text[TEXT_MAX];
+    char *text = TEXT(T_REFERENCE_PART_TEXT);
     const char *comma = reference[0] ? ", " : "";
 
-    words_of(a, n, text, sizeof text);
+    words_of(a, n, text, text_max);
     if (strcmp(name, "%A") == 0) {
-        append(reference, sizeof reference, "%s%s", reference_authors ? " and " : "", text);
+        append(reference, text_max, "%s%s", reference_authors ? " and " : "", text);
         reference_authors++;
     } else if (strcmp(name, "%T") == 0) {
-        append(reference, sizeof reference, "%s\"%s\"", comma, text);
+        append(reference, text_max, "%s\"%s\"", comma, text);
     } else {
-        append(reference, sizeof reference, "%s%s", comma, text);
+        append(reference, text_max, "%s%s", comma, text);
     }
 }
 
@@ -1436,16 +1451,16 @@ static void call(const struct macro *m, struct arg *a, int n, int first)
             synopsis_name(a, n);
         font_words(m, a, n, page_name);
     } else if (strcmp(name, "Xr") == 0) {
-        static char ref[TEXT_MAX];
+        char *ref = TEXT(T_CALL_REF);
         int used = 0;
 
         if (n && !callable(&a[0]) && !delimiter(&a[0])) {
             used = 1;
             if (n > 1 && !callable(&a[1]) && !delimiter(&a[1])) {
-                snprintf(ref, sizeof ref, "%s(%s)", a[0].text, a[1].text);
+                snprintf(ref, text_max, "%s(%s)", a[0].text, a[1].text);
                 used = 2;
             } else {
-                snprintf(ref, sizeof ref, "%s", a[0].text);
+                snprintf(ref, text_max, "%s", a[0].text);
             }
             word(ref, 'R');
         }
@@ -1485,21 +1500,21 @@ static void call(const struct macro *m, struct arg *a, int n, int first)
         static const struct special systems[] = { { "Ux", "UNIX" },   { "Bx", "BSD" },    { "At", "AT&T UNIX" },
                                                   { "Bsx", "BSD/OS" }, { "Fx", "FreeBSD" }, { "Nx", "NetBSD" },
                                                   { "Ox", "OpenBSD" }, { "Dx", "DragonFly" } };
-        static char text[TEXT_MAX];
+        char *text = TEXT(T_CALL_TEXT);
         int used = n && !callable(&a[0]) && !delimiter(&a[0]) && strcmp(name, "Ux") != 0;
 
         for (size_t i = 0; i < sizeof systems / sizeof systems[0]; i++)
             if (strcmp(systems[i].name, name) == 0)
-                snprintf(text, sizeof text, "%s%s%s", systems[i].text, used ? " " : "", used ? a[0].text : "");
+                snprintf(text, text_max, "%s%s%s", systems[i].text, used ? " " : "", used ? a[0].text : "");
         text_words(text, 'R');
         parsed(a + used, n - used, 'R');
     } else if (strcmp(name, "Fn") == 0) {
-        static char call_text[TEXT_MAX];
+        char *call_text = TEXT(T_CALL_CALL_TEXT);
         int end = before_closing(a, n);
 
         if (!end)
             return;
-        snprintf(call_text, sizeof call_text, "%s", a[0].text);
+        snprintf(call_text, text_max, "%s", a[0].text);
         word(call_text, 'B');
         attach = 1;
         word("(", 'R');
@@ -1527,18 +1542,18 @@ static void call(const struct macro *m, struct arg *a, int n, int first)
         function_args = -1;
         parsed(a, n, 'R');
     } else if (strcmp(name, "In") == 0) {
-        static char include[TEXT_MAX];
+        char *include = TEXT(T_CALL_INCLUDE);
 
-        snprintf(include, sizeof include, "#include <%s>", n ? a[0].text : "");
+        snprintf(include, text_max, "#include <%s>", n ? a[0].text : "");
         text_words(include, 'B');
         parsed(a + (n > 0), n - (n > 0), 'R');
     } else if (strcmp(name, "Lk") == 0) {
         int end = before_closing(a, n);
 
         if (end > 1) {
-            static char text[TEXT_MAX];
+            char *text = TEXT(T_CALL_TEXT2);
 
-            words_of(a + 1, end - 1, text, sizeof text);
+            words_of(a + 1, end - 1, text, text_max);
             text_words(text, 'R');
             attach = 1;
             word(":", 'R');
@@ -1642,7 +1657,7 @@ static void macro_line(const char *name, const char *rest)
     } else if (strcmp(name, "Re") == 0) {
         if (in_reference && reference[0]) {
             vspace();
-            append(reference, sizeof reference, ".");
+            append(reference, text_max, ".");
             text_words(reference, 'R');
             break_line();
         }
@@ -1667,7 +1682,7 @@ static int centre_lines;  // .ce
 // A line of text, filled into the lines around it unless in a literal display.
 static void text_line(const char *s)
 {
-    static char d[TEXT_MAX];
+    char *d = TEXT(T_TEXT_LINE_D);
     int font = next_font ? next_font : 'R';
 
     next_font = 0;
@@ -1676,7 +1691,7 @@ static void text_line(const char *s)
 
         centre_lines--;
         break_line();
-        decode(s, d, sizeof d);
+        decode(s, d, text_max);
         room = width - margin - columns(d);
         start_line(margin + (room > 0 ? room / 2 : 0));
         word(d, font);
@@ -1695,12 +1710,12 @@ static void text_line(const char *s)
         return;
     }
     if (nofill) {
-        static char line[TEXT_MAX];
+        char *line = TEXT(T_TEXT_LINE_LINE);
         size_t n = 0;
         int at = 0;
 
         // spaces and tabs kept as they are, the tabs every 8 columns from the margin
-        for (; *s && n < sizeof line - 9; s++) {
+        for (; *s && n < text_max - 9; s++) {
             if (*s == '\t') {
                 do
                     line[n++] = NBSP;
@@ -1712,7 +1727,7 @@ static void text_line(const char *s)
             }
         }
         line[n] = 0;
-        decode(line, d, sizeof d);
+        decode(line, d, text_max);
         word(d, font);
         return;
     }
@@ -1727,12 +1742,12 @@ static void text_line(const char *s)
             start_line(margin + (in < width / 2 ? in : width / 2));
     }
     while (*s) {
-        static char w[TEXT_MAX];
+        char *w = TEXT(T_TEXT_LINE_W);
         size_t n = 0;
 
         while (*s == ' ' || *s == '\t')
             s++;
-        while (*s && *s != ' ' && *s != '\t' && n < sizeof w - 2) {
+        while (*s && *s != ' ' && *s != '\t' && n < text_max - 2) {
             if (*s == '\\' && s[1]) {
                 if (s[1] == '"')
                     break;
@@ -1745,7 +1760,7 @@ static void text_line(const char *s)
             s += strlen(s);
         if (!n)
             continue;
-        decode(w, d, sizeof d);
+        decode(w, d, text_max);
         // a font change on its own lasts into the next word, which decode marks
         if (columns(d))
             word(d, font);
@@ -1756,7 +1771,7 @@ static void text_line(const char *s)
 // spaces, and each begins in the font the last one ended in.
 static void marked_words(const char *s, int font)
 {
-    static char w[TEXT_MAX];
+    char *w = TEXT(T_MARKED_WORDS_W);
     int f = font;
 
     while (*s) {
@@ -1768,7 +1783,7 @@ static void marked_words(const char *s, int font)
             w[n++] = FONT;
             w[n++] = (char)f;
         }
-        while (*s && *s != ' ' && n < sizeof w - 3) {
+        while (*s && *s != ' ' && n < text_max - 3) {
             if (*s == FONT && s[1]) {
                 f = s[1];
                 w[n++] = *s++;
@@ -2054,7 +2069,7 @@ static void man_macro_line(const char *name, const char *rest)
 {
     struct arg a[MAX_ARGS];
     int n = split_args(rest, a, 0);
-    static char text[TEXT_MAX];
+    char *text = TEXT(T_MAN_MACRO_LINE_TEXT);
 
     if (strcmp(name, "TH") == 0) {
         char *fields[] = { title, section, date, os, volume_text };
@@ -2130,11 +2145,11 @@ static void man_macro_line(const char *name, const char *rest)
         // .BR and the like: the words in two fonts by turns, with nothing between them
         text[0] = 0;
         for (int i = 0; i < n; i++)
-            append(text, sizeof text, "%c%c%s", FONT, name[i % 2], a[i].text);
+            append(text, text_max, "%c%c%s", FONT, name[i % 2], a[i].text);
         marked_words(text, name[0]);
     } else if (strcmp(name, "MR") == 0) {
         // a reference to another page: .MR name section [punctuation]
-        snprintf(text, sizeof text, "%c%c%s%c%c(%s)%s", FONT, 'I', n ? a[0].text : "", FONT, 'R',
+        snprintf(text, text_max, "%c%c%s%c%c(%s)%s", FONT, 'I', n ? a[0].text : "", FONT, 'R',
                  n > 1 ? a[1].text : "", n > 2 ? a[2].text : "");
         marked_words(text, 'I');
     } else if (strcmp(name, "EX") == 0 || strcmp(name, "EE") == 0) {
@@ -2147,11 +2162,11 @@ static void man_macro_line(const char *name, const char *rest)
         if (n > 1 && columns(a[1].text))
             marked_words(a[1].text, 'R');
         text[0] = 0;
-        append(text, sizeof text, "<%s>%s", n ? a[0].text : "", n > 2 ? a[2].text : "");
+        append(text, text_max, "<%s>%s", n ? a[0].text : "", n > 2 ? a[2].text : "");
         word(text, 'R');
     } else if (strcmp(name, "UE") == 0 || strcmp(name, "ME") == 0) {
         text[0] = 0;
-        append(text, sizeof text, "<%s>", link_target);
+        append(text, text_max, "<%s>", link_target);
         word(text, 'R');
         if (n) {
             attach = 1;
@@ -2321,13 +2336,14 @@ static char key_of(const struct table_format *f, int c)
 // in the lines up to T}.
 static void table_cells(const char *s, int from)
 {
-    static char d[TEXT_MAX], raw[TEXT_MAX];
+    char *d = TEXT(T_TABLE_CELLS_D);
+    char *raw = TEXT(T_TABLE_CELLS_RAW);
     struct table_row *row = &table_rows[table_nrows];
 
     for (int c = from; c < MAX_CELLS; c++) {
         size_t n = 0;
 
-        while (*s && *s != table_tab && n < sizeof raw - 1)
+        while (*s && *s != table_tab && n < text_max - 1)
             raw[n++] = *s++;
         raw[n] = 0;
         if (strcmp(raw, "T{") == 0) {
@@ -2349,7 +2365,7 @@ static void table_cells(const char *s, int from)
             int saved = text_font;
 
             text_font = font;
-            decode(raw, d, sizeof d);
+            decode(raw, d, text_max);
             text_font = saved;
         }
         free(row->cell[c]);
@@ -2437,8 +2453,8 @@ static int fill_cell(const char *text, int w, int k, char *out, size_t size)
 
 static void table_rule(int at, int length, char c)
 {
-    static char rule[TEXT_MAX];
-    int n = length < (int)sizeof rule - 1 ? length : (int)sizeof rule - 1;
+    char *rule = TEXT(T_TABLE_RULE_RULE);
+    int n = length < (int)text_max - 1 ? length : (int)text_max - 1;
 
     memset(rule, c, (size_t)n);
     rule[n] = 0;
@@ -2453,7 +2469,8 @@ static void table_rule(int at, int length, char c)
 // it would take, and its cells are filled to that.
 static void table_flush(void)
 {
-    static char line[TEXT_MAX], part[TEXT_MAX];
+    char *line = TEXT(T_TABLE_FLUSH_LINE);
+    char *part = TEXT(T_TABLE_FLUSH_PART);
     int widths[MAX_CELLS] = { 0 }, least[MAX_CELLS] = { 0 }, columns_used = 0, total = 0, gap = 3;
     int total_least = 0, saved_nofill = nofill;
 
@@ -2529,7 +2546,7 @@ static void table_flush(void)
             for (int s = c + 1; s < columns_used && key_of(f, s) == 's'; s++)
                 span += gap + widths[s];
             if (row->cell[c] && *row->cell[c] != CELL_RULE && key_of(f, c) != 's') {
-                int k = fill_cell(row->cell[c], span, 0, part, sizeof part);
+                int k = fill_cell(row->cell[c], span, 0, part, text_max);
 
                 if (k > lines)
                     lines = k;
@@ -2547,14 +2564,14 @@ static void table_flush(void)
                 for (int s = c + 1; s < columns_used && key_of(f, s) == 's'; s++)
                     span += gap + widths[s];
                 if (c)
-                    append(line, sizeof line, "%*s", gap, "");
+                    append(line, text_max, "%*s", gap, "");
                 if (cell && *cell == CELL_RULE) {
                     part[0] = 0;
                     if (!k)
-                        for (int i = 0; i < span && i < (int)sizeof part - 1; i++)
+                        for (int i = 0; i < span && i < (int)text_max - 1; i++)
                             part[i] = cell[1], part[i + 1] = 0;
                 } else if (cell) {
-                    fill_cell(cell, span, k, part, sizeof part);
+                    fill_cell(cell, span, k, part, text_max);
                 } else {
                     part[0] = 0;
                 }
@@ -2563,7 +2580,7 @@ static void table_flush(void)
                     pad = 0;
                 int before = key == 'r' || key == 'n' ? pad : key == 'c' ? pad / 2 : 0;
 
-                append(line, sizeof line, "%*s%s%c%c%*s", before, "", part, FONT, 'R', pad - before, "");
+                append(line, text_max, "%*s%s%c%c%*s", before, "", part, FONT, 'R', pad - before, "");
             }
             // the spaces are to be kept as they are
             for (char *p = line; *p; p++)
@@ -2599,10 +2616,10 @@ static void table_line(char *line)
             else if (table_nrows < MAX_ROWS - 1)
                 table_nrows++;
         } else if (line[0] != '.' && line[0] != '\'') {
-            static char d[TEXT_MAX];
+            char *d = TEXT(T_TABLE_LINE_D);
             char *more;
 
-            decode(line, d, sizeof d);
+            decode(line, d, text_max);
             more = realloc(table_block, strlen(table_block) + strlen(d) + 2);
             if (more) {
                 table_block = more;
@@ -2862,7 +2879,7 @@ static void expand(const struct defined *m, const char *rest)
 {
     struct arg *a = malloc(MAX_ARGS * sizeof *a);
     char **argv = malloc(MAX_ARGS * sizeof *argv);
-    char *text = strdup(m->text ? m->text : ""), *line = malloc(TEXT_MAX), *args = NULL;
+    char *text = strdup(m->text ? m->text : ""), *line = malloc(text_max), *args = NULL;
     int n = 0;
 
     if (a && argv && text && line && depth < MAX_DEPTH) {
@@ -2889,7 +2906,7 @@ static void expand(const struct defined *m, const char *rest)
 
             if (end)
                 *end = 0;
-            substitute(l, argv, n, line, TEXT_MAX);
+            substitute(l, argv, n, line, text_max);
             input_line(line);
             if (!end)
                 break;
@@ -3164,25 +3181,44 @@ static void input_line(char *line)
         man_finish_tag();
 }
 
+// Where to divide a line of text that is too long to read whole: at a space that is not part
+// of an escape and does not follow what may be the end of a sentence. 0 if there is none.
+static size_t dividing_space(const char *line, size_t n)
+{
+    while (--n > text_max / 2)
+        if (line[n] == ' ' && line[n - 1] != ' ' && !strchr("\\.!?\")]'", line[n - 1]))
+            return n;
+    return 0;
+}
+
 // Reads the lines of a page, or of a file it includes; a line that ends in a backslash goes on
 // in the next.
 static void read_lines(FILE *f)
 {
-    char *line = malloc(TEXT_MAX);
+    char *line = malloc(text_max);
     size_t len = 0;
 
     if (!line)
         return;
-    while (!failed_output && fgets(line + len, (int)(TEXT_MAX - len), f)) {
-        size_t n = len + strlen(line + len), slashes = 0;
+    while (!failed_output && fgets(line + len, (int)(text_max - len), f)) {
+        size_t n = len + strlen(line + len), slashes = 0, at;
 
+        if (n == text_max - 1 && line[n - 1] != '\n' && (at = dividing_space(line, n))) {
+            line[at++] = 0;
+            input_line(line);
+            // the rest is text, whatever it begins with
+            memmove(line + 2, line + at, n - at + 1);
+            memcpy(line, "\\&", 2);
+            len = n - at + 2;
+            continue;
+        }
         if (!depth)
             page_line++;
         while (n && (line[n - 1] == '\n' || line[n - 1] == '\r'))
             line[--n] = 0;
         while (slashes < n && line[n - 1 - slashes] == '\\')
             slashes++;
-        if (slashes % 2 && n < TEXT_MAX - 2) {
+        if (slashes % 2 && n < text_max - 2) {
             len = n - 1;
             line[len] = 0;
             continue;
@@ -3251,6 +3287,25 @@ static int format(const char *path)
     return 0;
 }
 
+static void make_texts(void)
+{
+    for (text_max = TEXT_MOST; text_max >= TEXT_LEAST; text_max /= 2) {
+        void *all = malloc(TEXTS * text_max + TEXT_SPARE);
+
+        free(all);
+        if (all && (texts = calloc(TEXTS, text_max)))
+            break;
+    }
+    if (!texts) {
+        fprintf(stderr, "man: out of memory\n");
+        exit(1);
+    }
+    out = TEXT(T_OUT);
+    reference = TEXT(T_REFERENCE);
+    raw_buffer = TEXT(T_RAW_BUFFER);
+    text_buffer = TEXT(T_TEXT_BUFFER);
+}
+
 // ---- finding pages
 
 // The names and the one-line description in a page's NAME section: from .Nm and .Nd in mdoc,
@@ -3258,14 +3313,16 @@ static int format(const char *path)
 static int summary(const char *path, char *names, size_t names_size, char *description, size_t description_size)
 {
     FILE *f = fopen(path, "r");
-    static char line[TEXT_MAX], text[TEXT_MAX], part[TEXT_MAX];
+    char *line = TEXT(T_SUMMARY_LINE);
+    char *text = TEXT(T_SUMMARY_TEXT);
+    char *part = TEXT(T_SUMMARY_PART);
     int in_name = 0, saved_font = text_font;
 
     names[0] = description[0] = text[0] = 0;
     if (!f)
         return 0;
     text_font = 'R';
-    while (fgets(line, sizeof line, f)) {
+    while (fgets(line, text_max, f)) {
         struct arg a[MAX_ARGS];
         int n;
 
@@ -3283,7 +3340,7 @@ static int summary(const char *path, char *names, size_t names_size, char *descr
             for (int i = 0; i < n; i++) {
                 if (delimiter(&a[i]))
                     continue;
-                plain(a[i].raw, part, sizeof part);
+                plain(a[i].raw, part, text_max);
                 append(names, names_size, "%s%s", names[0] ? ", " : "", part);
             }
         } else if (strncmp(line, ".Nd", 3) == 0) {
@@ -3291,7 +3348,7 @@ static int summary(const char *path, char *names, size_t names_size, char *descr
             words_of(a, n, description, description_size);
             strip_marks(description);
         } else if (line[0] != '.' && line[0] != '\'') {
-            append(text, sizeof text, "%s%s", text[0] ? " " : "", line);
+            append(text, text_max, "%s%s", text[0] ? " " : "", line);
         } else {
             // man(7)'s fonts, as in ".B name"
             const char *macro = line + 1 + strspn(line + 1, " \t");
@@ -3300,7 +3357,7 @@ static int summary(const char *path, char *names, size_t names_size, char *descr
             if (len && len <= 2 && strspn(macro, "BIR") == len) {
                 n = split_args(macro + len, a, 0);
                 for (int i = 0; i < n; i++)
-                    append(text, sizeof text, "%s%s", (i == 0 && text[0]) || (i && len == 1) ? " " : "", a[i].raw);
+                    append(text, text_max, "%s%s", (i == 0 && text[0]) || (i && len == 1) ? " " : "", a[i].raw);
             }
         }
     }
@@ -3502,36 +3559,57 @@ static int apropos(char **words, int nwords)
 
 // ---- the pager
 
-static pid_t start_pager(void)
+// Has what is written to stdout go to a file with no name, for the pager to read. Returns what
+// stdout was, or -1 if there is nowhere for the file, when the page goes to the terminal as it is.
+static int start_paging(void)
 {
-    const char *pager = getenv("MANPAGER");
-    int fds[2];
-    pid_t pid;
-    posix_spawn_file_actions_t actions;
+    const char *dir = getenv("TMPDIR");
+    char path[256];
+    int fd, terminal;
 
-    if (!pager || !*pager)
-        pager = getenv("PAGER");
-    if (!pager || !*pager)
-        pager = "more";
-    if (pipe(fds) < 0)
-        return -1;
-    posix_spawn_file_actions_init(&actions);
-    posix_spawn_file_actions_adddup2(&actions, fds[0], 0);
-    posix_spawn_file_actions_addclose(&actions, fds[0]);
-    posix_spawn_file_actions_addclose(&actions, fds[1]);
-    char *argv[] = { "sh", "-c", (char *)pager, NULL };
-    int err = posix_spawnp(&pid, "sh", &actions, NULL, argv, environ);
-
-    posix_spawn_file_actions_destroy(&actions);
-    close(fds[0]);
-    if (err) {
-        close(fds[1]);
+    if (!dir || !*dir)
+        dir = "/tmp";
+    snprintf(path, sizeof path, "%s/man.XXXXXX", dir);
+    fd = mkstemp(path);
+    if (fd < 0) {
+        fprintf(stderr, "man: %s: %s\n", dir, strerror(errno));
         return -1;
     }
+    unlink(path);
     fflush(stdout);
-    dup2(fds[1], 1);
-    close(fds[1]);
-    return pid;
+    terminal = dup(1);
+    if (terminal >= 0)
+        dup2(fd, 1);
+    close(fd);
+    return terminal;
+}
+
+// Shows the file through the pager, which takes the place of this program: there need not be
+// memory for both for as long as the page is read. Returns only if it cannot be started.
+static int show_pages(int terminal, int status)
+{
+    const char *pager = getenv("MANPAGER");
+    char buffer[512];
+    ssize_t n;
+
+    dup2(1, 0);
+    dup2(terminal, 1);
+    close(terminal);
+    lseek(0, 0, SEEK_SET);
+    if (!pager || !*pager)
+        pager = getenv("PAGER");
+    if ((!pager || !*pager) && !status) {
+        execlp("more", "more", (char *)NULL);
+    } else {
+        // the exit status is to say that a page was not found, when it was not
+        snprintf(buffer, sizeof buffer, "%s\n%s", pager && *pager ? pager : "more", status ? "exit 1" : "");
+        execlp("sh", "sh", "-c", buffer, (char *)NULL);
+    }
+    fprintf(stderr, "man: the pager could not be started: %s\n", strerror(errno));
+    while ((n = read(0, buffer, sizeof buffer)) > 0)
+        fwrite(buffer, 1, (size_t)n, stdout);
+    fflush(stdout);
+    return 1;
 }
 
 static int is_section(const char *s)
@@ -3575,6 +3653,7 @@ int main(int argc, char **argv)
     argc -= optind;
     if (!argc)
         usage();
+    make_texts();
     if (keyword)
         return apropos(argv, argc);
     if (!files && argc > 1 && is_section(argv[0])) {
@@ -3618,14 +3697,13 @@ int main(int argc, char **argv)
     int cols = 0;
     struct winsize ws;
     const char *term = getenv("TERM");
-    pid_t pager = -1;
+    int terminal = -1;
 
     if (isatty(1)) {
         if (ioctl(1, TIOCGWINSZ, &ws) == 0)
             cols = ws.ws_col;
         fancy = !term || strcmp(term, "dumb") != 0;
-        signal(SIGPIPE, SIG_IGN);
-        pager = start_pager();
+        terminal = start_paging();
     }
     if (!cols && getenv("COLUMNS"))
         cols = atoi(getenv("COLUMNS"));
@@ -3639,14 +3717,12 @@ int main(int argc, char **argv)
     for (int i = 0; i < argc && !failed_output; i++)
         if (paths[i])
             status |= format(paths[i]);
-    fflush(stdout);
-    if (pager > 0) {
-        // the pager sees the end of the page only once no descriptor for the pipe is left open,
-        // and picolibc's fclose(stdout) does not close it
-        close(1);
-        while (waitpid(pager, NULL, 0) < 0 && errno == EINTR)
-            ;
+    if (fflush(stdout) == EOF || failed_output) {
+        fprintf(stderr, "man: not all of it could be written: %s\n", strerror(errno));
+        status = 1;
     }
+    if (terminal >= 0)
+        status = show_pages(terminal, status);
     for (int i = 0; i < argc; i++)
         if (paths[i] != argv[i])
             free(paths[i]);

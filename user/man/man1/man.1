@@ -32,6 +32,9 @@ or else
 .Ev PAGER ,
 or else
 .Xr more 1 .
+All of it is formatted first, into a file in
+.Pa /tmp
+that has no name and goes when the pager ends.
 Written anywhere else, it is plain text 78 columns wide, or as wide as
 .Ev COLUMNS
 says.
@@ -105,6 +108,9 @@ The pager, run with
 The directories to look for pages in, separated by colons;
 .Pa /usr/share/man
 if not set.
+.It Ev TMPDIR
+The directory for the formatted page, in place of
+.Pa /tmp .
 .It Ev TERM
 If
 .Dq dumb ,

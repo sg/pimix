@@ -13,6 +13,8 @@ trap 'rm -rf "$work"' EXIT
 
 flags="-std=gnu11 -Wall -Wextra -Werror -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=undefined"
 ${CC:-cc} $flags -o "$work/man" "$repo/user/bin/man.c" || exit 1
+# as it is where there is little memory
+${CC:-cc} $flags -DTEXT_MOST=1024 -o "$work/man-small" "$repo/user/bin/man.c" || exit 1
 ${CC:-cc} $flags -o "$work/more" "$repo/user/bin/more.c" || exit 1
 man="$work/man"
 status=0
@@ -37,6 +39,9 @@ for page in "$repo"/third_party/sbase/*.1 "$repo"/user/man/man*/*.[0-9]; do
         if ! COLUMNS=$columns "$man" -W -l "$page" > "$work/out" 2> "$work/err" || [ -s "$work/err" ]; then
             complaints="$complaints $(basename "$page")@$columns"
         fi
+        if ! COLUMNS=$columns "$work/man-small" -W -l "$page" 2>&1 | cmp -s - "$work/out"; then
+            complaints="$complaints $(basename "$page")@$columns(small)"
+        fi
         # Wider than the width only for a word that cannot be broken, or in what is shown as
         # it was written, which is taken out of the page before it is looked at.
         sed -e '/^\.Bd.*-\(literal\|unfilled\)/,/^\.Ed/d' -e '/^\.Dl/d' "$page" > "$work/page"
@@ -54,6 +59,19 @@ for sample in sample old; do
         pass "man $sample"
     else
         fail "man $sample" "$(cat "$work/err" "$work/diff")"
+    fi
+done
+
+# a paragraph written as one line, longer than is read at a time, comes out as any other
+words=$(seq -f 'word%g and .Nm \fBbold\fP text' 1 900)
+{ printf '.TH LONG 1\n.SH NAME\nlong \\- lines\n.SH DESCRIPTION\n'; echo "$words" | tr '\n' ' '; echo; } > "$work/long.1"
+{ printf '.TH LONG 1\n.SH NAME\nlong \\- lines\n.SH DESCRIPTION\n'; echo "$words"; } > "$work/short.1"
+"$man" -l "$work/short.1" > "$work/wanted"
+for program in "$man" "$work/man-small"; do
+    if "$program" -W -l "$work/long.1" 2>&1 | cmp -s - "$work/wanted" && [ "$(grep -c word900 "$work/wanted")" = 1 ]; then
+        pass "man long line ($(basename "$program"))"
+    else
+        fail "man long line ($(basename "$program"))" "it differs from the same text in short lines"
     fi
 done
 
