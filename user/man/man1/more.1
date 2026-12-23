@@ -21,7 +21,13 @@ The escape sequences that make text bold or underlined, as
 .Xr man 1
 writes, are kept; others are left out, since they would move the cursor about
 the screen.
-The whole of the text is kept in memory, so that it can be gone back through.
+The text can be longer than there is memory for.
+What comes from a pipe, or from several files, is copied as it is read to a
+file in
+.Pa /tmp ,
+which has no name and goes when
+.Nm
+ends, so that the text can be gone back through.
 .Pp
 When its standard output is not a terminal,
 .Nm
@@ -72,6 +78,9 @@ Ctrl-N, Ctrl-E, Ctrl-D, Ctrl-B, k, y, Ctrl-P, Ctrl-Y, Ctrl-U, < and >.
 .Bl -tag -width COLUMNS
 .It Ev LINES , Ev COLUMNS
 The size of the screen, if the terminal cannot say.
+.It Ev TMPDIR
+The directory for the copy, in place of
+.Pa /tmp .
 .El
 .Sh EXIT STATUS
 .Ex -std

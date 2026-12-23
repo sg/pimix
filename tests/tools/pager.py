@@ -185,6 +185,67 @@ class PagerTest(unittest.TestCase):
         self.assertEqual(t.lines()[:4], ["::::::::::::::", self.numbers, "::::::::::::::", "line 1"])
         t.type("q")
 
+    def test_a_long_text(self):
+        # more lines than there is room to keep the places of, so that some are found from others
+        long = os.path.join(self.work, "long")
+        with open(long, "w") as f:
+            f.writelines(f"line {i}\n" for i in range(1, 9001))
+        for argv in ([MORE, long], ["/bin/sh", "-c", f"cat {long} | {MORE}"], ["/bin/sh", "-c", f"{MORE} < {long}"]):
+            with self.subTest(argv=argv):
+                t = self.start(*argv)
+                t.type("G")
+                self.assertTop(t, 8990, "(END)")
+                for first in (8979, 8968, 8957):
+                    t.type("b")
+                    self.assertTop(t, first)
+                t.type(UP)
+                self.assertTop(t, 8956)
+                t.type("/line 8\r")
+                self.assertTop(t, 8957)
+                t.type("g/line 4321\r")
+                self.assertTop(t, 4321)
+                t.type("b")
+                self.assertTop(t, 4310)
+                self.assertEqual(t.lines()[:ROWS - 1], [f"line {i}" for i in range(4310, 4321)])
+                t.type("q")
+                self.assertTrue(t.finished())
+
+    def test_a_pipe_that_has_not_ended(self):
+        # what has come is shown, and the rest as it comes; the copy leaves nothing behind
+        fifo = os.path.join(self.work, "fifo")
+        os.mkfifo(fifo)
+        env = {"PATH": "/usr/bin:/bin", "TERM": "xterm", "TMPDIR": self.work}
+        t = Terminal([MORE, fifo], env)
+        self.addCleanup(t.close)
+        with open(fifo, "w") as f:
+            f.writelines(f"line {i}\n" for i in range(1, 21))
+            f.flush()
+            t.read()
+            self.assertTop(t, 1)
+            self.assertEqual(sorted(os.listdir(self.work)), ["fifo", "numbers"])
+            f.writelines(f"line {i}\n" for i in range(21, 41))
+            f.write("the end, with no newline")
+        t.type("  ")
+        self.assertTop(t, 23)
+        t.type("G")
+        self.assertEqual(t.lines()[ROWS - 2:], ["the end, with no newline", "(END)"])
+        t.type("q")
+        self.assertTrue(t.finished())
+
+    def test_what_cannot_be_read(self):
+        t = self.start(MORE, self.work, os.path.join(self.work, "none"), self.numbers)
+        said = "".join(t.lines()).replace(" ", "")
+        self.assertIn(f"more:{self.work}:Isadirectory", said)
+        self.assertIn("/none:Nosuchfileordirectory", said)
+        t.type("G")
+        self.assertTop(t, 90, "(END)")
+        t.type("q")
+        # with nowhere to keep a copy the text is shown without stopping
+        t = self.start("/bin/sh", "-c", f"cat {self.numbers} | TMPDIR=/nowhere {MORE}")
+        self.assertTrue(t.finished())
+        self.assertEqual(t.lines()[ROWS - 2], "line 100")
+        self.assertIn(b"more: /nowhere: No such file or directory", t.raw)
+
     def test_man_through_more(self):
         pages = os.path.join(self.work, "man", "man1")
         os.makedirs(pages)
@@ -205,6 +266,21 @@ class PagerTest(unittest.TestCase):
         t.type("q")
         self.assertTrue(t.finished())
         self.assertEqual(t.status, 0)
+        # the page shown from its end, once it is known that another was not found
+        t = self.start(MAN, "alpha", "none", env=env)
+        t.type("G")
+        self.assertEqual(t.lines()[ROWS - 1], "(END)")
+        t.type("q")
+        self.assertTrue(t.finished())
+        self.assertEqual(t.status, 1)
+        # a pager of the user's own; and none, if there is nowhere to put the page for it
+        t = self.start(MAN, "alpha", env={**env, "PAGER": "head -n 3 | tr a-z A-Z"})
+        self.assertTrue(t.finished())
+        self.assertEqual(t.text(), ["ALPHA(1)                       ALPHA(1)", "NAME"])
+        t = self.start(MAN, "alpha", env={**env, "TMPDIR": "/nowhere"})
+        self.assertTrue(t.finished())
+        self.assertIn(b"man: /nowhere: No such file or directory", t.raw)
+        self.assertIn(b"Line 29 of the text.", t.raw)
 
 
 if __name__ == "__main__":

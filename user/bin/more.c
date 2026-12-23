@@ -17,6 +17,10 @@
 // terminal is copied as cat would. Lines wider than the terminal go on to the next row. The
 // escape sequences that make text bold or underlined, which man writes, are kept; others are
 // left out, since they would move the cursor about the screen.
+//
+// Only where lines begin is kept in memory. The text is read from the file each time it is
+// shown, or if it comes from a pipe or from several files, from a copy made in TMPDIR, or /tmp,
+// as it is read.
 
 #include <ctype.h>
 #include <errno.h>
@@ -28,6 +32,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/stat.h>
 #include <termios.h>
 #include <unistd.h>
 
@@ -44,14 +49,24 @@ enum {
     K_RESIZED,
 };
 
-static char **lines;
-static size_t nlines, room;
+// The text: a file that was given, or the copy.
+static int store = -1;
+static int copying;
+static off_t store_size;  // of the copy so far
+static int store_full;
+
+// Where every index_step-th line begins, as many as have been found. When there is no room
+// left, every other one is dropped and the step doubled, so a text can be of any length.
+#define INDEX_ROOM 512
+static off_t line_index[INDEX_ROOM];
+static size_t index_step = 1;
+static size_t nlines;
+static off_t next_line;  // where the line after those begins
 static int all_read;
 
 static char **files;
 static int nfiles, next_file;
-static FILE *in;
-static int paging;
+static int in = -1;
 
 static int rows = 24, cols = 80;
 static int tty = -1;
@@ -59,7 +74,7 @@ static struct termios saved_modes;
 static int raw;
 static volatile sig_atomic_t resized, continued;
 
-static char out_buffer[4096];
+static char out_buffer[2048];
 static size_t out_len;
 
 static void flush_out(void)
@@ -97,32 +112,111 @@ static void outs(const char *s)
     out(s, strlen(s));
 }
 
-// ---- input
+// ---- the text
 
-static void add_line(const char *s, size_t n)
+#define BLOCK 1024
+
+struct block {
+    off_t at;
+    ssize_t len;
+    unsigned used;
+    char data[BLOCK];
+};
+
+// Returns the block that has the byte at an offset, or NULL past the end. There are two, for
+// a line that goes on from one to the next.
+static const struct block *block_at(off_t at)
 {
-    char *copy = malloc(n + 1);
+    static struct block blocks[2];
+    static unsigned uses;
+    off_t start = at - at % BLOCK;
+    struct block *b = NULL;
 
-    if (nlines == room) {
-        size_t bigger = room ? room * 2 : 256;
-        char **grown = realloc(lines, bigger * sizeof *lines);
+    for (int i = 0; i < 2; i++)
+        if (blocks[i].len > 0 && blocks[i].at == start)
+            b = &blocks[i];
+    // a copy may have grown since the block was read
+    if (!b || at - start >= b->len) {
+        if (!b)
+            b = blocks[0].used <= blocks[1].used ? &blocks[0] : &blocks[1];
+        b->at = start;
+        do
+            b->len = pread(store, b->data, BLOCK, start);
+        while (b->len < 0 && errno == EINTR);
+    }
+    b->used = ++uses;
+    return b->len > at - start ? b : NULL;
+}
 
-        if (!grown) {
-            free(copy);
-            copy = NULL;
-        } else {
-            lines = grown;
-            room = bigger;
+// The character at an offset, or -1 at the end of a line or of the text.
+static int char_at(off_t at)
+{
+    const struct block *b = block_at(at);
+    unsigned char c = b ? (unsigned char)b->data[at - b->at] : '\n';
+
+    return c == '\n' ? -1 : c;
+}
+
+// Finds the end of the line that has the byte at an offset. Returns whether there is a newline
+// there, rather than the end of the text.
+static int line_end(off_t *at)
+{
+    const struct block *b;
+
+    while ((b = block_at(*at))) {
+        const char *from = b->data + (*at - b->at);
+        size_t n = (size_t)(b->len - (*at - b->at));
+        const char *end = memchr(from, '\n', n);
+
+        *at += end ? end - from : (off_t)n;
+        if (end)
+            return 1;
+    }
+    return 0;
+}
+
+static void store_put(const char *s, size_t n)
+{
+    while (n && !store_full) {
+        ssize_t put = pwrite(store, s, n, store_size);
+
+        if (put < 0 && errno == EINTR)
+            continue;
+        if (put <= 0) {
+            store_full = 1;
+            break;
         }
+        store_size += put;
+        s += put;
+        n -= (size_t)put;
     }
-    if (!copy) {
-        // what does not fit in memory is not shown, rather than nothing being shown
-        all_read = 1;
-        return;
-    }
-    memcpy(copy, s, n);
-    copy[n] = 0;
-    lines[nlines++] = copy;
+}
+
+// Ends the last line of the copy, so that what comes next begins one.
+static void store_end_line(void)
+{
+    if (store_size && char_at(store_size - 1) >= 0)
+        store_put("\n", 1);
+}
+
+static void store_line(const char *s)
+{
+    store_end_line();
+    store_put(s, strlen(s));
+    store_put("\n", 1);
+}
+
+// Says what is wrong with the file being read, in the text if there is one, where it will be
+// seen without spoiling the screen.
+static void complain(void)
+{
+    char message[300];
+
+    snprintf(message, sizeof message, "more: %s: %s", files[next_file - 1], strerror(errno));
+    if (copying)
+        store_line(message);
+    else
+        fprintf(stderr, "%s\n", message);
 }
 
 static int open_next(void)
@@ -130,61 +224,121 @@ static int open_next(void)
     while (next_file < nfiles) {
         const char *name = files[next_file++];
 
-        in = strcmp(name, "-") == 0 ? stdin : fopen(name, "r");
-        if (!in) {
-            char message[300];
-
-            snprintf(message, sizeof message, "more: %s: %s", name, strerror(errno));
-            // while paging, said where it will be seen without spoiling the screen
-            if (paging)
-                add_line(message, strlen(message));
-            else
-                fprintf(stderr, "%s\n", message);
+        in = strcmp(name, "-") == 0 ? 0 : open(name, O_RDONLY);
+        if (in < 0) {
+            complain();
             continue;
         }
-        if (nfiles > 1) {
-            add_line("::::::::::::::", 14);
-            add_line(name, strlen(name));
-            add_line("::::::::::::::", 14);
+        if (nfiles > 1 && copying) {
+            store_line("::::::::::::::");
+            store_line(name);
+            store_line("::::::::::::::");
         }
         return 1;
     }
     return 0;
 }
 
-// Reads another line. Returns 0 once everything has been read.
+// Reads on in the files given. Returns the bytes read, or 0 when there are no more.
+static size_t read_input(char *buffer, size_t size)
+{
+    while (in >= 0 || open_next()) {
+        ssize_t n = read(in, buffer, size);
+
+        if (n > 0)
+            return (size_t)n;
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n < 0)
+            complain();
+        if (in != 0)
+            close(in);
+        in = -1;
+        if (copying)
+            store_end_line();
+    }
+    return 0;
+}
+
+// Settles where the text is to be read from. Returns -1 if there is nowhere to keep a copy.
+static int open_store(void)
+{
+    struct stat st;
+
+    if (nfiles == 1) {
+        int fd = strcmp(files[0], "-") == 0 ? 0 : open(files[0], O_RDONLY);
+
+        // what /proc has is made as it is read, and says that its size is 0
+        if (fd >= 0 && fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0) {
+            off_t at = lseek(fd, 0, SEEK_CUR);
+
+            store = fd;
+            next_line = at > 0 ? at : 0;
+            return 0;
+        }
+        // opening it again would break off a pipe with a name, and lose what a device had sent
+        if (fd >= 0) {
+            in = fd;
+            next_file = 1;
+        }
+    }
+
+    const char *dir = getenv("TMPDIR");
+    char path[256];
+
+    if (!dir || !*dir)
+        dir = "/tmp";
+    snprintf(path, sizeof path, "%s/more.XXXXXX", dir);
+    store = mkstemp(path);
+    if (store < 0) {
+        fprintf(stderr, "more: %s: %s\n", dir, strerror(errno));
+        return -1;
+    }
+    // it has no name from here on, so it goes when more does, however that ends
+    unlink(path);
+    copying = 1;
+    return 0;
+}
+
+static void add_line(off_t at)
+{
+    if (nlines == INDEX_ROOM * index_step) {
+        for (size_t i = 0; i < INDEX_ROOM / 2; i++)
+            line_index[i] = line_index[i * 2];
+        index_step *= 2;
+    }
+    if (nlines % index_step == 0)
+        line_index[nlines / index_step] = at;
+    nlines++;
+}
+
+// Finds another line. Returns 0 once everything has been read.
 static int read_line(void)
 {
-    static char *buffer;
-    static size_t size;
+    off_t end = next_line;
 
     while (!all_read) {
-        if (!in && !open_next()) {
-            all_read = 1;
-            break;
-        }
-        size_t n = 0;
-        int c;
+        int whole = line_end(&end);
 
-        while ((c = getc(in)) != EOF && c != '\n') {
-            if (n + 1 >= size) {
-                size_t bigger = size ? size * 2 : 256;
-                char *grown = realloc(buffer, bigger);
+        if (!whole && copying && !store_full) {
+            char buffer[512];
+            size_t n = read_input(buffer, sizeof buffer);
 
-                if (!grown)
-                    break;
-                buffer = grown;
-                size = bigger;
+            if (n) {
+                store_put(buffer, n);
+                continue;
             }
-            buffer[n++] = (char)c;
-        }
-        if (c == EOF && n == 0) {
-            if (in != stdin)
-                fclose(in);
-            in = NULL;
+            // a file that could not be read has left a line, which is still to be found
+            copying = 0;
             continue;
         }
-        add_line(buffer ? buffer : "", n);
+        if (!whole) {
+            all_read = 1;
+            if (end == next_line)
+                break;
+        }
+        add_line(next_line);
+        next_line = end + whole;
         return 1;
     }
     return 0;
@@ -198,58 +352,86 @@ static int have(size_t i)
     return i < nlines;
 }
 
+// Where line i, one that is there, begins.
+static off_t line_at(size_t i)
+{
+    static size_t last;
+    static off_t last_at = -1;
+    size_t from = i - i % index_step;
+    off_t at = line_index[i / index_step];
+
+    // the line asked for is most often the one after the last one asked for
+    if (last_at >= 0 && last <= i && last > from) {
+        from = last;
+        at = last_at;
+    }
+    for (; from < i; from++) {
+        line_end(&at);
+        at++;
+    }
+    last = i;
+    last_at = at;
+    return at;
+}
+
 // ---- showing lines
 
-// The length of an escape sequence at s, and whether it changes the look of the text.
-static size_t escape_length(const char *s, int *sgr)
+// The length of the escape sequence at an offset, and whether it changes the look of the text.
+static int escape_length(off_t at, int *sgr)
 {
-    size_t n = 1;
+    int n = 2, c = char_at(at + 1);
 
     *sgr = 0;
-    if (s[1] != '[')
-        return s[1] ? 2 : 1;
-    for (n = 2; s[n] && (isdigit((unsigned char)s[n]) || s[n] == ';' || s[n] == '?'); n++)
-        ;
-    if (!s[n])
+    if (c != '[')
+        return c >= 0 ? 2 : 1;
+    while ((c = char_at(at + n)) >= 0 && (isdigit(c) || c == ';' || c == '?'))
+        n++;
+    if (c < 0)
         return n;
-    *sgr = s[n] == 'm';
+    *sgr = c == 'm';
     return n + 1;
 }
 
-// Writes as much of a line as fits in max_rows rows, or only counts the rows if draw is 0.
-// Returns the rows it takes.
-static int show(const char *s, int max_rows, int draw)
+static void out_text(off_t at, int n)
 {
-    int col = 0, row = 1, styled = 0;
+    for (int i = 0; i < n; i++) {
+        char c = (char)char_at(at + i);
 
-    while (*s) {
-        unsigned char c = (unsigned char)*s;
+        out(&c, 1);
+    }
+}
+
+// Writes as much of the line at an offset as fits in max_rows rows, or only counts the rows if
+// draw is 0. Returns the rows it takes.
+static int show(off_t at, int max_rows, int draw)
+{
+    int col = 0, row = 1, styled = 0, c;
+
+    while ((c = char_at(at)) >= 0) {
         char shown[8];
-        size_t len = 1;
-        int width = 1;
+        int len = 1, width = 1;
 
         if (c == '\033') {
             int sgr;
 
-            len = escape_length(s, &sgr);
+            len = escape_length(at, &sgr);
             if (sgr && draw) {
-                out(s, len);
+                out_text(at, len);
                 styled = 1;
             }
-            s += len;
+            at += len;
             continue;
         }
         if (c == '\t') {
             width = 8 - col % 8;
             memset(shown, ' ', (size_t)width);
-            len = 1;
         } else if (c < ' ' || c == 0x7f) {
             shown[0] = '^';
             shown[1] = c == 0x7f ? '?' : (char)(c + '@');
             width = 2;
-        } else {
+        } else if (c >= 0x80) {
             // a character in UTF-8 is written whole
-            while ((s[len] & 0xc0) == 0x80 && len < 4)
+            for (int next; len < 4 && (next = char_at(at + len)) >= 0 && (next & 0xc0) == 0x80;)
                 len++;
         }
         if (col + width > cols && col > 0) {
@@ -259,17 +441,19 @@ static int show(const char *s, int max_rows, int draw)
                 outs("\r\n");
             row++;
             col = 0;
-            if (c == '\t')
+            if (c == '\t') {
                 width = 8;
+                memset(shown, ' ', sizeof shown);
+            }
         }
         if (draw) {
-            if (c == '\t' || c < ' ' || c == 0x7f)
+            if (c < ' ' || c == 0x7f)
                 out(shown, (size_t)width);
             else
-                out(s, len);
+                out_text(at, len);
         }
         col += width;
-        s += len;
+        at += len;
     }
     if (styled && draw)
         outs("\033[0m");
@@ -278,7 +462,7 @@ static int show(const char *s, int max_rows, int draw)
 
 static int rows_of(size_t i)
 {
-    return show(lines[i], 1 << 30, 0);
+    return show(line_at(i), 1 << 30, 0);
 }
 
 // ---- the terminal
@@ -430,7 +614,7 @@ static void prompt(const char *message)
     if (message) {
         snprintf(text, sizeof text, "%s", message);
     } else if (!have(bottom)) {
-        snprintf(text, sizeof text, "(END)");
+        snprintf(text, sizeof text, store_full ? "(END: no room for the rest in the temporary file)" : "(END)");
     } else if (all_read) {
         snprintf(text, sizeof text, "--More--(%d%%)", (int)(bottom * 100 / nlines));
     } else {
@@ -456,7 +640,7 @@ static void draw_from(int clear)
 
         if (used && used + r > text_rows())
             break;
-        show(lines[bottom], text_rows() - used, 1);
+        show(line_at(bottom), text_rows() - used, 1);
         outs("\r\n");
         used += r < text_rows() - used ? r : text_rows() - used;
     }
@@ -475,7 +659,7 @@ static void line_down(void)
     int r = rows_of(bottom);
 
     outs("\r\033[K");
-    show(lines[bottom], text_rows(), 1);
+    show(line_at(bottom), text_rows(), 1);
     outs("\r\n");
     bottom++;
     used += r;
@@ -510,38 +694,35 @@ static size_t back(size_t from, int count_rows)
 static regex_t pattern;
 static int have_pattern;
 
-// The line without its escape sequences, which a search should not see.
-static void plain(const char *s, char *d, size_t size)
-{
-    size_t n = 0;
-
-    while (*s && n < size - 1) {
-        if (*s == '\033') {
-            int sgr;
-
-            s += escape_length(s, &sgr);
-            continue;
-        }
-        d[n++] = *s++;
-    }
-    d[n] = 0;
-}
-
 static int matches(size_t i)
 {
     static char *text;
     static size_t size;
-    size_t need = strlen(lines[i]) + 1;
+    size_t n = 0;
+    int c, sgr;
 
-    if (need > size) {
-        char *grown = realloc(text, need);
+    // without its escape sequences, which a search should not see
+    for (off_t at = line_at(i); (c = char_at(at)) >= 0;) {
+        if (c == '\033') {
+            at += escape_length(at, &sgr);
+            continue;
+        }
+        if (n + 1 >= size) {
+            size_t bigger = size ? size * 2 : 256;
+            char *grown = realloc(text, bigger);
 
-        if (!grown)
-            return 0;
-        text = grown;
-        size = need;
+            // of a line longer than there is memory for, the beginning is searched
+            if (!grown)
+                break;
+            text = grown;
+            size = bigger;
+        }
+        text[n++] = (char)c;
+        at++;
     }
-    plain(lines[i], text, size);
+    if (!size)
+        return regexec(&pattern, "", 0, NULL, 0) == 0;
+    text[n] = 0;
     return regexec(&pattern, text, 0, NULL, 0) == 0;
 }
 
@@ -624,20 +805,21 @@ static void stream(void)
     char buffer[1024];
     size_t n;
 
-    while (in || open_next()) {
-        while ((n = fread(buffer, 1, sizeof buffer, in)) > 0)
-            out(buffer, n);
-        if (in != stdin)
-            fclose(in);
-        in = NULL;
-    }
+    while ((n = read_input(buffer, sizeof buffer)))
+        out(buffer, n);
     flush_out();
 }
 
 static void copy_all(void)
 {
+    int c;
+
     for (size_t i = 0; have(i); i++) {
-        outs(lines[i]);
+        for (off_t at = line_at(i); (c = char_at(at)) >= 0; at++) {
+            char ch = (char)c;
+
+            out(&ch, 1);
+        }
         outs("\n");
     }
     flush_out();
@@ -797,11 +979,11 @@ int main(int argc, char **argv)
         fprintf(stderr, "usage: more [FILE...]\n");
         return 2;
     }
-    if (!isatty(1)) {
+    // with nowhere to keep the text there is no going back through it, but it can be shown
+    if (!isatty(1) || open_store() < 0) {
         stream();
         return 0;
     }
     measure();
-    paging = 1;
     return page();
 }
