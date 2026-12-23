@@ -14,10 +14,10 @@
 #include <pimix/abi.h>
 #include <stdio.h>
 #include <string.h>
-#include <sys/ioctl.h>
 #include <unistd.h>
 
-#define SCREEN "/dev/tty0"
+#include "screen.h"
+
 // the first is for fonts that are added, the second holds those the firmware comes with
 static const char *const fonts[] = { "/usr/share/fonts", "/lib/fonts" };
 #define HEADER 7
@@ -80,19 +80,7 @@ int main(int argc, char *argv[])
         }
     }
 
-    // Every console shows the same font, so the one setfont is run from is used if it is one:
-    // a user may open only the console they logged in on. From the serial port, the first.
-    int done = -1;
-
-    errno = ENOTTY;
-    for (int fd = 0; fd <= 2 && done < 0 && (errno == ENOTTY || errno == EBADF); fd++)
-        done = ioctl(fd, PIMIX_VTSETFONT, &font);
-    if (done < 0 && (errno == ENOTTY || errno == EBADF)) {
-        int screen = open(SCREEN, O_RDWR | O_NOCTTY);
-
-        done = screen < 0 ? -1 : ioctl(screen, PIMIX_VTSETFONT, &font);
-    }
-    if (done < 0) {
+    if (screen_ioctl(PIMIX_VTSETFONT, &font) < 0) {
         fprintf(stderr, "setfont: %s\n", errno == EINVAL ? "the screen cannot show glyphs of that size" : strerror(errno));
         return 1;
     }

@@ -279,6 +279,9 @@ struct pimix_winsize {
 // For the PicoCalc's own screen: the font of all its terminals, given as a struct
 // pimix_vt_font; one with no glyphs brings back the font the system starts with.
 #define PIMIX_VTSETFONT  0x5680
+// the colours of text that no colour has been asked for, as a struct pimix_vt_colours
+#define PIMIX_VTGETCOLOURS 0x5681
+#define PIMIX_VTSETCOLOURS 0x5682
 
 // The requests ioctl() takes on a block device, which is a whole SD card or a partition of
 // one. The first stores the device's size in bytes in a uint64_t, the second the size of a
@@ -408,6 +411,14 @@ struct pimix_vt_font {
     uint8_t reserved;
     uint32_t count;
     const uint8_t *rows;
+};
+
+// Each is one of the sixteen colours: 1 to 7 are red, green, yellow, blue, magenta, cyan and
+// white, and 9 to 15 their brighter shades. 0, when they are set, is the one the system starts
+// with. The two blacks are refused, as they could not be read.
+struct pimix_vt_colours {
+    uint8_t text;
+    uint8_t bold;
 };
 
 // What spawn() does to the new process's open files before the program starts, in order.

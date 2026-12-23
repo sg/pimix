@@ -1,0 +1,82 @@
+.Dd December 23, 2026
+.Dt SETCOLOR 1
+.Os Pimix
+.Sh NAME
+.Nm setcolor
+.Nd show or change the colours of the screen's text
+.Sh SYNOPSIS
+.Nm
+.Op Fl b Ar color
+.Op Ar color
+.Nm
+.Fl d
+.Sh DESCRIPTION
+.Nm
+gives the text on the PicoCalc's screen another
+.Ar color ,
+on all four terminals.
+With no arguments it prints the colours in use.
+.Pp
+The options are:
+.Bl -tag -width Ds
+.It Fl b Ar color
+Change the colour of bold text, such as the headings of a manual page.
+.It Fl d
+Go back to the colours the system starts with, bright white and, for
+bold text, bright cyan.
+.El
+.Pp
+A
+.Ar color
+is
+.Cm red ,
+.Cm green ,
+.Cm yellow ,
+.Cm blue ,
+.Cm magenta ,
+.Cm cyan
+or
+.Cm white ,
+or the brighter shade of one, such as
+.Cm bright-green .
+Plain
+.Cm white
+is a light grey, and plain
+.Cm yellow
+is nearer to brown.
+.Pp
+Only text that is written without a colour changes: the prompt, and the
+names that
+.Xr ls 1
+colours, keep theirs.
+What is on the screen changes at once, along with anything there that a
+program gave the same colour as the text had.
+Lines that have left the top of the screen are kept in the colours they
+were written in.
+.Pp
+The colours last until the system is started again.
+To have others every time, put the command in
+.Pa ~/.profile .
+.Pp
+The colours are changed through the console
+.Nm
+is run from, which the user logged in on; run from elsewhere, such as
+the serial port, it opens
+.Pa /dev/tty0 ,
+which root can, and so can a user who logged in on it.
+The serial port and telnet show text in the colours of the terminal
+at the other end.
+.Sh EXIT STATUS
+.Nm
+exits 0 on success, 1 if the screen could not be reached, and 2 if the
+arguments are not understood.
+.Sh EXAMPLES
+Green text, with bold in the brighter green:
+.Dl $ setcolor -b bright-green green
+.Pp
+Back to the colours the system starts with:
+.Dl $ setcolor -d
+.Sh SEE ALSO
+.Xr backlight 1 ,
+.Xr setfont 1 ,
+.Xr sh 1

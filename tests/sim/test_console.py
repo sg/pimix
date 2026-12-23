@@ -167,6 +167,44 @@ class ConsoleTest(unittest.TestCase):
         self.assertEqual(screen.colours(8, 0), (shown(0, 170, 170), BLACK))
         self.assertEqual(screen.colours(9, 0), (BLACK, WHITE))
 
+    def test_setting_the_colours_of_text(self):
+        self.need_colours()
+        cyan, green, light = shown(85, 255, 255), shown(0, 170, 0), shown(85, 255, 85)
+        text = r"a\033[1mb\033[m\033[97;44mc\033[m\033[31md\033[m\033[7me\033[mf\033[1;4mg\033[m"
+
+        def papers_and_inks(screen, columns):
+            return [screen.colours(x, 0) for x in columns]
+
+        self.assertEqual(self.command("setcolor"), "text: bright-white\nbold: bright-cyan\n")
+        self.draw(text, "^abcdef")
+        # what is on the screen changes, except where a program asked for another colour
+        self.assertEqual(self.command("setcolor -b bright-green green; setcolor"), "text: green\nbold: bright-green\n")
+        others = [(shown(0, 0, 170), WHITE), (BLACK, shown(170, 0, 0))]
+        wanted = [(BLACK, green), (BLACK, light)] + others + [(green, BLACK), (BLACK, green)]
+        self.assertEqual(papers_and_inks(self.sim.expect_screen("^abcdef"), range(6)), wanted)
+        self.assertEqual(self.sim.screen().cell(6, 0)[7], [light] * 6)
+        # and so does what is written after
+        self.assertEqual(papers_and_inks(self.draw(text, "^abcdef"), range(6)), wanted)
+        # each by itself leaves the other as it is
+        self.assertEqual(self.command("setcolor white; setcolor -b yellow; setcolor"), "text: white\nbold: yellow\n")
+        self.assertEqual(papers_and_inks(self.sim.expect_screen("^abcdef"), (0, 1)),
+                         [(BLACK, GREY), (BLACK, shown(170, 85, 0))])
+        # from the screen itself, and on a terminal that is not shown and one not yet used
+        self.sim.key("alt+f2")
+        self.sim.expect_screen(r"\AWelcome to Pimix\.\n/root #$")
+        self.sim.type("clear; setcolor -b red magenta\n")
+        self.sim.expect_screen(r"\A/root #$")
+        for key in ("alt+f3", "alt+f1"):
+            self.sim.key(key)
+            screen = self.sim.expect_screen(r"^Welcome" if key == "alt+f3" else "^abcdef")
+            self.assertEqual(screen.colours(0, 0), (BLACK, shown(170, 0, 170)))
+        self.assertEqual(self.command("setcolor -d; setcolor"), "text: bright-white\nbold: bright-cyan\n")
+        self.assertEqual(papers_and_inks(self.sim.expect_screen("^abcdef"), (0, 1)), [(BLACK, WHITE), (BLACK, cyan)])
+        for wrong in ("black", "bright-black", "bright-", "-b mauve", "-d red", "red green", "-x", "''"):
+            with self.subTest(wrong=wrong):
+                self.assertRegex(self.command(f"setcolor {wrong}; echo $?"), r"(?s)usage: setcolor .*\n2\n\Z")
+        self.assertEqual(self.command("setcolor"), "text: bright-white\nbold: bright-cyan\n")
+
     def test_moving_and_erasing(self):
         def lines(text, expect):
             return self.draw(text, expect).lines

@@ -97,6 +97,19 @@ static volatile uint8_t font_waiting;
 static struct waitq font_wait = WAITQ_INIT(font_wait);
 static struct mutex font_lock = MUTEX_INIT(font_lock);
 
+// the brightest white, since the usual grey is hard to read on the PicoCalc's panel
+#define DEFAULT_FG 15
+#define DEFAULT_BG 0
+// white has no brighter shade to show bold with
+#define BOLD_FG    14
+// stands for the text's colour, apart from the sixteen so that white a program asks for stays white
+#define NO_FG      16
+
+// The colours of text without one of its own on every terminal, and those a program has given
+// for the task to take up.
+static struct pimix_vt_colours colours = { DEFAULT_FG, BOLD_FG }, new_colours = { DEFAULT_FG, BOLD_FG };
+static volatile uint8_t colours_waiting;
+
 // What the frame buffer's device asks of the task: to take the screen from the terminals or
 // give it back, or to draw rows of pixels. While it has the screen, terminals go on taking
 // what is written to them and draw none of it.
@@ -128,14 +141,6 @@ static const uint16_t palette[16] = {
     LCD_RGB(85, 85, 255),   LCD_RGB(255, 85, 255), LCD_RGB(85, 255, 255), LCD_RGB(255, 255, 255),
 };
 
-// the brightest white, since the usual grey is hard to read on the PicoCalc's panel
-#define DEFAULT_FG 15
-#define DEFAULT_BG 0
-// white has no brighter shade to show bold with, so bold text without a colour is bright cyan
-#define BOLD_FG    14
-// apart from the sixteen, so that white a program asks for stays white in bold
-#define NO_FG      16
-
 static struct cell *cell_at(struct vt *vt, unsigned y, unsigned x)
 {
     return &vt->cells[y * MAX_COLS + x];
@@ -147,7 +152,7 @@ static uint8_t attr_now(const struct vt *vt)
     unsigned fg = vt->fg | (vt->bold ? 8 : 0), bg = vt->bg;
 
     if (vt->fg == NO_FG)
-        fg = vt->bold ? BOLD_FG : DEFAULT_FG;
+        fg = vt->bold ? colours.bold : colours.text;
 
     if (vt->reverse) {
         unsigned t = fg;
@@ -476,7 +481,7 @@ static void reset(struct vt *vt)
     save_cursor(vt);
     for (unsigned y = 0; y < MAX_ROWS; y++)
         for (unsigned x = 0; x < MAX_COLS; x++)
-            *cell_at(vt, y, x) = (struct cell){ ' ', DEFAULT_FG };
+            *cell_at(vt, y, x) = blank(vt);
     if (vt == seen)
         redraw(vt);
 }
@@ -958,6 +963,38 @@ static void change_font(void)
     set_geometry();
 }
 
+// Takes up the colours a program has given. A cell does not say whether its colour was asked for,
+// so text that a program gave the same colour changes too.
+static void change_colours(void)
+{
+    struct pimix_vt_colours old = colours;
+    uint32_t state = irq_save();
+
+    colours = new_colours;
+    colours_waiting = 0;
+    irq_restore(state);
+
+    // with and without UNDERLINE, as they are and reversed
+    const struct { uint8_t from, to; } map[] = {
+        { old.text, colours.text },
+        { old.bold, colours.bold },
+        { (uint8_t)((old.text & 7) << 4), (uint8_t)((colours.text & 7) << 4) },
+        { (uint8_t)((old.bold & 7) << 4), (uint8_t)((colours.bold & 7) << 4) },
+    };
+
+    for (unsigned i = 0; i < VT_COUNT; i++)
+        for (unsigned n = 0; vts[i].cells && n < MAX_ROWS * MAX_COLS; n++) {
+            uint8_t *attr = &vts[i].cells[n].attr;
+
+            for (unsigned m = 0; m < sizeof map / sizeof map[0]; m++)
+                if ((*attr & ~UNDERLINE) == map[m].from) {
+                    *attr = (uint8_t)((*attr & UNDERLINE) | map[m].to);
+                    break;
+                }
+        }
+    redraw(seen);
+}
+
 static void show(struct vt *vt)
 {
     if (vt == seen || prepare(vt) < 0)
@@ -1058,7 +1095,7 @@ static int drain_log(void)
 
 static int work_waiting(void)
 {
-    if (log_waiting || blink_waiting || font_waiting || asked.what || wanted != (uint8_t)(seen - vts) ||
+    if (log_waiting || blink_waiting || font_waiting || colours_waiting || asked.what || wanted != (uint8_t)(seen - vts) ||
         seen->back != seen->back_wanted)
         return 1;
     for (unsigned i = 0; i < VT_COUNT; i++)
@@ -1132,6 +1169,8 @@ static void console_task(void *arg)
             waitq_wake_all(&font_wait);
             irq_restore(state);
         }
+        if (colours_waiting)
+            change_colours();
         if (wanted != seen - vts) {
             show(&vts[wanted]);
             wanted = (uint8_t)(seen - vts);
@@ -1163,7 +1202,7 @@ static void console_task(void *arg)
             for (unsigned i = 0; i < VT_COUNT; i++)
                 more |= drain(&vts[i]);
             wrote |= more;
-            if (font_waiting || asked.what || wanted != seen - vts || seen->back != seen->back_wanted)
+            if (font_waiting || colours_waiting || asked.what || wanted != seen - vts || seen->back != seen->back_wanted)
                 break;
         }
         if (seen->stale)
@@ -1247,6 +1286,29 @@ static int set_font(const struct pimix_vt_font *given)
     return 0;
 }
 
+static int can_be_read(uint8_t colour)
+{
+    return colour < 16 && (colour & 7);
+}
+
+static int set_colours(struct pimix_vt_colours given)
+{
+    if (!given.text)
+        given.text = DEFAULT_FG;
+    if (!given.bold)
+        given.bold = BOLD_FG;
+    if (!can_be_read(given.text) || !can_be_read(given.bold))
+        return -EINVAL;
+
+    uint32_t state = irq_save();
+
+    new_colours = given;
+    colours_waiting = 1;
+    waitq_wake_one(&wake);
+    irq_restore(state);
+    return 0;
+}
+
 // Hands one thing to the task that draws and waits until it has done it.
 static void ask(uint8_t what, unsigned y, unsigned count, const uint16_t *pixels)
 {
@@ -1284,12 +1346,24 @@ static int ioctl(struct tty *tty, unsigned long request, void *arg)
     struct pimix_vt_font given;
 
     (void)tty;
-    if (request != PIMIX_VTSETFONT)
+    switch (request) {
+    case PIMIX_VTSETFONT:
+        if (!user_readable(arg, sizeof given))
+            return -EFAULT;
+        memcpy(&given, arg, sizeof given);
+        return set_font(&given);
+    case PIMIX_VTGETCOLOURS:
+        if (!user_writable(arg, sizeof new_colours))
+            return -EFAULT;
+        *(struct pimix_vt_colours *)arg = new_colours;
+        return 0;
+    case PIMIX_VTSETCOLOURS:
+        if (!user_readable(arg, sizeof new_colours))
+            return -EFAULT;
+        return set_colours(*(const struct pimix_vt_colours *)arg);
+    default:
         return -ENOTTY;
-    if (!user_readable(arg, sizeof given))
-        return -EFAULT;
-    memcpy(&given, arg, sizeof given);
-    return set_font(&given);
+    }
 }
 
 static int shown(struct tty *tty)

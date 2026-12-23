@@ -200,6 +200,7 @@ nearest of the sixteen), white on black unless a program asks for others, bold a
 shade of a colour, or as cyan where no colour is asked for, underline, reverse, the VT100's
 line-drawing characters, and UTF-8 for the line-drawing characters the font has. There is no
 second screen for full-screen programs to change to; asking for one clears the screen.
+[Text colours](#text-colours) says how to have others than white and cyan.
 
 ### Scrolling back
 
@@ -240,6 +241,24 @@ its glyphs are 5 to 8 pixels wide and 8 to 16 high. [monobit](https://github.com
 bitmap font formats: `monobit-convert font.bdf to --format=grasp font.fnt`. A program that is
 running is told of the new size (`SIGWINCH`). The line-drawing characters are drawn as lines
 only in the font the system starts with; in the others they are `+`, `-` and `|`.
+
+### Text colours
+
+Text is bright white, and bold text bright cyan, until `setcolor` changes them for all four
+terminals:
+
+| Command | What it does |
+| --- | --- |
+| `setcolor` | prints the two colours |
+| `setcolor green` | changes the text's |
+| `setcolor -b yellow` | changes that of bold text |
+| `setcolor -b bright-green green` | changes both |
+| `setcolor -d` | goes back to the ones the system starts with |
+
+A colour is `red`, `green`, `yellow`, `blue`, `magenta`, `cyan` or `white` (a light grey), or
+the brighter shade of one, such as `bright-white`. Text that a program gives a colour, such as the
+prompt, keeps it. The change lasts until the system is started again; in `~/.profile`, the command
+is run at each login.
 
 ### Backlights and battery
 
@@ -860,8 +879,8 @@ PS1='\e[1;33m\w \e[36m$\e[m '      # the directory in yellow, then a cyan $
 `\e` (or `\033`) is the escape character that a colour's sequence begins with, and `\w` the current
 directory, with `~` for the home directory. A number from 30 to 37 is black, red, green, yellow, blue,
 magenta, cyan or white, 40 to 47 the same behind the text, `1;` before one of the first the brighter
-shade, `4` underline, `7` reverse, and `\e[m` goes back to white on black. In scripts, `printf` takes
-`\033` for the escape character.
+shade, `4` underline, `7` reverse, and `\e[m` goes back to the colours of ordinary text. In scripts,
+`printf` takes `\033` for the escape character.
 
 `ls` and `grep` take `--color=auto`, which colours what goes to a terminal and nothing that goes to a
 file or another program, `--color=always` and `--color=never`. `/etc/profile` has an alias that turns
