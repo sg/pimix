@@ -503,6 +503,24 @@ or, for root,
 .Ql #\ \&
 if not set.
 Escape sequences in it, such as those for colours, take no room.
+In it and in
+.Ev PS2 ,
+.Ql \ee
+or
+.Ql \e033
+is the escape character that they begin with,
+.Ql \ew
+the current directory with ~ for the home directory, and
+.Ql \e[
+and
+.Ql \e] ,
+which bash needs around them, are left out.
+So
+.Dq PS1='\ee[1;32m\ew\ee[m\ $\ '
+shows the directory in green.
+If
+.Ev TERM
+is dumb, the escape sequences are left out.
 .It Ev PS2
 The prompt for a line that continues a command;
 .Ql >\ \&

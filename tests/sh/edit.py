@@ -520,6 +520,28 @@ class EditTest(unittest.TestCase):
         self.assertEqual(sh.screen.lines()[:4], ["first", "$ 12345678", "9", ""])
         self.assertEqual(sh.cursor(), (1, 2, False))
 
+    def test_backslash_sequences_in_a_prompt(self):
+        os.makedirs(os.path.join(self.home, "deep", "$(echo no) \\e"))
+        sh = self.start(cols=20, env={"PS1": r"\[\e[1;32m\]\w\033[m \$ "})
+        self.assertIn(b"\x1b[1;32m~\x1b[m $ ", sh.output)
+        sh.run("cd deep")
+        self.assertEqual(self.line(sh), "~/deep $")
+        # what the colours are written with takes no room, so the line wraps where it should
+        sh.type("echo 0123456789")
+        self.assertEqual(sh.screen.lines()[sh.screen.row - 1:sh.screen.row + 1], ["~/deep $ echo 012345", "6789"])
+        sh.type(ctrl("U"))
+        # a directory's name is shown as it is, not expanded
+        sh.run("cd '$(echo no) \\e'; PS1='\\w> '")
+        self.assertEqual("".join(sh.screen.lines()[sh.screen.row - 1:sh.screen.row + 1]), "~/deep/$(echo no) \\e>")
+        sh.run("cd /; PS1='\\\\w \\w> '")
+        self.assertEqual(self.line(sh), "\\w />")
+        sh.run("HOME=/us; cd /usr")
+        self.assertEqual(self.line(sh), "\\w /usr>")
+
+    def test_a_coloured_prompt_on_a_dumb_terminal(self):
+        sh = self.start(env={"PS1": r"\e[1;32m\w\e[m $ ", "TERM": "dumb"})
+        self.assertEqual(sh.output, b"~ $ ")
+
 
 if __name__ == "__main__":
     SHELL = os.path.abspath(sys.argv.pop(1))

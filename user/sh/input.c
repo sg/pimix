@@ -101,18 +101,82 @@ ssize_t read_typed(int fd, void *buf, size_t n)
     return got;
 }
 
+#define ESCAPE 033
+// where \w goes until the variables have been expanded, so that a directory's name is not expanded
+#define DIRECTORY_MARK 1
+
+// Replaces the backslash sequences in a prompt: \e and \033 are the escape character, \w marks where
+// the directory goes, and \[ and \] are taken out, as the line editor sees what takes no room.
+static char *prompt_sequences(const char *text)
+{
+    struct buf out = { 0 };
+
+    buf_reset(&out);
+    while (*text) {
+        if (text[0] != '\\' || !text[1]) {
+            buf_putc(&out, *text++);
+        } else if (text[1] == 'e') {
+            buf_putc(&out, ESCAPE);
+            text += 2;
+        } else if (!strncmp(text + 1, "033", 3)) {
+            buf_putc(&out, ESCAPE);
+            text += 4;
+        } else if (text[1] == 'w') {
+            buf_putc(&out, DIRECTORY_MARK);
+            text += 2;
+        } else if (text[1] == '[' || text[1] == ']') {
+            text += 2;
+        } else {
+            buf_putc(&out, *text++);
+            buf_putc(&out, *text++);
+        }
+    }
+    return out.s;
+}
+
+static void add_directory(struct buf *out)
+{
+    const char *pwd = var_get("PWD"), *home = var_get("HOME");
+    size_t len = home ? strlen(home) : 0;
+
+    if (!pwd)
+        return;
+    if (len > 1 && !strncmp(pwd, home, len) && (!pwd[len] || pwd[len] == '/')) {
+        buf_putc(out, '~');
+        pwd += len;
+    }
+    buf_puts(out, pwd);
+}
+
 static char *prompt_text(struct input *in)
 {
-    const char *text = var_get(in->continued ? "PS2" : "PS1");
-    int fatal = sh.fatal;
+    const char *text = var_get(in->continued ? "PS2" : "PS1"), *term = var_get("TERM");
+    int fatal = sh.fatal, dumb = term && !strcmp(term, "dumb");
+    struct buf out = { 0 };
 
     if (!text)
         return xstrdup("");
     // variables in a prompt are expanded each time, so that PS1='$PWD # ' follows cd
-    char *expanded = expand_heredoc(text);
+    char *marked = prompt_sequences(text), *expanded = expand_heredoc(marked);
 
     sh.fatal = fatal;
-    return expanded ? expanded : xstrdup(text);
+    buf_reset(&out);
+    for (const char *p = expanded ? expanded : marked; *p; p++) {
+        if (*p == DIRECTORY_MARK) {
+            add_directory(&out);
+        } else if (dumb && p[0] == ESCAPE && p[1] == '[') {
+            // a dumb terminal would show the sequence, which ends with its first letter
+            for (p += 2; *p && !(*p >= '@' && *p <= '~'); p++)
+                ;
+            if (!*p)
+                break;
+        } else {
+            buf_putc(&out, *p);
+        }
+    }
+    free(expanded);
+    free(marked);
+    return out.s;
 }
 
 // Reads a line with the line editor; 0 if the terminal cannot be used for that.
