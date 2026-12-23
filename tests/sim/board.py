@@ -9,7 +9,7 @@ NAME = os.environ.get("PIMIX_BOARD", "plus2w")
 
 
 class Plus2W:
-    build, image = "build", "pimix.uf2"
+    build, image = "build", "pimix-pim2w.uf2"
     # what is given out to programs in KB, how its addresses begin, how the kernel says how much
     # there is, and the block cache in KB
     memory, memory_at, memory_line, cache = 8192, "11", "psram: 8192 KB", 512

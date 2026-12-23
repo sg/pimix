@@ -5,7 +5,7 @@ with a Pimoroni Pico Plus 2 W (RP2350B, 16 MB flash, 8 MB PSRAM).
 
 ## Status
 
-Under construction. `build/pimix.uf2` boots to a shell on the PicoCalc's own screen and keyboard
+Under construction. `build/pimix-pim2w.uf2` boots to a shell on the PicoCalc's own screen and keyboard
 and to another on the serial port, with more than a hundred programs, keeps files on the SD card
 and joins a WiFi network.
 What exists so far:
@@ -61,7 +61,7 @@ Needed on the build machine:
 
 ```sh
 third_party/fetch.sh    # once: clones picolibc, sbase and the C compiler at fixed versions
-./build.sh              # builds build/pimix.uf2 and the test firmware
+./build.sh              # builds build/pimix-pim2w.uf2 and the test firmware
 ./build.sh card         # also builds the compiler, and makes build/card.img with it
 ./build.sh test         # builds all of it, then runs every test
 ./build.sh clean
@@ -97,7 +97,7 @@ drive that appears.
 
 | File | What it is |
 |---|---|
-| `build/pimix.uf2` | the system: it boots to a shell on the screen and one on the serial port |
+| `build/pimix-pim2w.uf2` | the system: it boots to a shell on the screen and one on the serial port |
 | `build/tests/system/system_test.uf2` | the same with test programs and scripts added, under `/bin` and `/test` |
 | `build/tests/kernel/kernel_test.uf2` | scheduler, timers and allocators under load, reporting once a second |
 | `build/tests/proc/proc_test.uf2` | programs, system calls, files and memory protection |
@@ -929,7 +929,7 @@ MIT; see [LICENSE](LICENSE). What comes from elsewhere keeps its own licence:
 - The radio's driver (cyw43-driver) and the radio's firmware, likewise from the Pico SDK and
   built into the kernel: under `LICENSE.RP` in the SDK's `lib/cyw43-driver`, which allows use
   and redistribution only with the RP2040 or another chip made by Raspberry Pi. None of it is
-  kept here, but a built `pimix.uf2` contains it and carries that condition.
+  kept here, but a built image contains it and carries that condition.
 - `user/kilo`: BSD 2-clause, Salvatore Sanfilippo; see `user/kilo/LICENSE`. The changes are
   PicoCalc Lua's.
 - `kernel/drivers/font.c`, the font the screen starts with, and `user/root/lib/fonts`:

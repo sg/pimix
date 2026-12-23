@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Prints how much flash and SRAM a kernel image uses.
 
-    tools/memreport.py build/pimix.elf
+    tools/memreport.py build/pimix-pim2w.elf
 """
 
 import subprocess

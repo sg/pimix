@@ -10,7 +10,7 @@ PICO_SDK_PATH=${PICO_SDK_PATH:-$PICOCALC_DIR/pico-sdk}
 PICOTOOL_FETCH_FROM_GIT_PATH=${PICOTOOL_FETCH_FROM_GIT_PATH:-$PICOCALC_DIR/picotool}
 PIMIX_BOARD=${PIMIX_BOARD:-plus2w}
 case $PIMIX_BOARD in
-    plus2w) IMAGE=pimix; default_dir=build ;;
+    plus2w) IMAGE=pimix-pim2w; default_dir=build ;;
     *)      IMAGE=pimix-$PIMIX_BOARD; default_dir=build-$PIMIX_BOARD ;;
 esac
 BUILD_DIR=${BUILD_DIR:-$default_dir}
