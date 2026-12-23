@@ -13,8 +13,8 @@
 // The kernel's stack for each process and for most of its own tasks. The most that the test
 // suites have used of one is 1240 bytes.
 #define BOARD_KSTACK 4096
-// how many pages of the pool files are not to take, so that when /tmp is full there is still room
-// for rm
+// how many pages of the pool files are not to take, so that when files in memory have taken the
+// rest there is still room for rm
 #define BOARD_POOL_KEPT 0u
 // what a pipe holds
 #define BOARD_PIPE 4096
@@ -23,8 +23,8 @@
 // what the network has: packets of 1.5 KB received and not yet read, and bytes to send from
 #define BOARD_PACKETS 24
 #define BOARD_NET_HEAP (24 * 1024)
-// whether the lines that leave the top of a terminal are kept
-#define BOARD_SCROLLS_BACK 1
+// how much of the mainboard's PSRAM the kernel keeps from /dev/ram0 for itself
+#define BOARD_RAM0_SYSTEM 0u
 
 #define BOARD_PINS 48
 // what is wired to the pins that only this board has: { first, last, owner }

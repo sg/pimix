@@ -8,23 +8,20 @@
 #include <errno.h>
 #include <string.h>
 
-#include "board.h"
 #include "core/arch.h"
 #include "core/kmem.h"
 #include "core/kprintf.h"
-#include "core/pmem.h"
 #include "core/sched.h"
 #include "core/uaccess.h"
 #include "drivers/font.h"
 #include "drivers/lcd.h"
 #include "fs/poll.h"
+#include "tty/rows.h"
 
 #define MAX_COLS (LCD_WIDTH / FONT_MIN_WIDTH)
 #define MAX_ROWS (LCD_HEIGHT / FONT_MIN_HEIGHT)
 #define OUT_SIZE 512
 #define PARAMS   8
-// how many of the rows that have left the top of a terminal are kept for scrolling back to
-#define KEPT_ROWS 1024u
 // half a second of cursor, half a second without
 #define BLINK    (HZ / 2)
 
@@ -49,9 +46,8 @@ struct vt {
     // MAX_ROWS rows of MAX_COLS, of which the font in use fills the first rows of the first
     // columns; NULL until the terminal is first used
     struct cell *cells;
-    // The rows that have left the top, KEPT_ROWS of MAX_COLS from the pool, used in turn; NULL until
-    // the first one does.
-    struct cell *kept;
+    // The rows that have left the top are kept in ROWS_KEPT places (tty/rows.h), used in turn: the
+    // one that is next, and how many hold a row.
     uint16_t kept_next;
     volatile uint16_t kept_count;
     // How many rows above the bottom the screen shows the terminal from, and how many the keys
@@ -160,12 +156,25 @@ static struct cell blank(const struct vt *vt)
     return (struct cell){ ' ', (uint8_t)(attr_now(vt) & ~UNDERLINE) };
 }
 
-// The cells that a row of the screen shows, which are kept ones for the first `back` rows.
-static struct cell *shown_row(struct vt *vt, unsigned row)
+_Static_assert(ROWS_BYTES == MAX_COLS * sizeof(struct cell), "a row that is kept is not a row of cells");
+
+// The cells that a row of the screen shows, which are kept ones for the first `back` rows. They
+// are good until the next call.
+static const struct cell *shown_row(struct vt *vt, unsigned row)
 {
+    static struct cell buffer[MAX_COLS];
+
     if (row >= vt->back)
         return cell_at(vt, row - vt->back, 0);
-    return &vt->kept[(vt->kept_next + KEPT_ROWS - (vt->back - row)) % KEPT_ROWS * MAX_COLS];
+
+    const struct cell *kept = rows_get((unsigned)(vt - vts), (vt->kept_next + ROWS_KEPT - (vt->back - row)) % ROWS_KEPT, buffer);
+
+    if (!kept) {
+        for (unsigned x = 0; x < MAX_COLS; x++)
+            buffer[x] = (struct cell){ ' ', DEFAULT_FG };
+        kept = buffer;
+    }
+    return kept;
 }
 
 // Draws a cell at a place on the screen.
@@ -286,30 +295,43 @@ static void fill_exposed(struct vt *vt, unsigned first, unsigned count)
     lcd_fill(0, height, LCD_WIDTH, LCD_HEIGHT - height, palette[DEFAULT_BG]);
 }
 
+// Drops the rows that could be scrolled back to, and shows the bottom.
+static void forget_kept(struct vt *vt)
+{
+    uint32_t state = irq_save();
+
+    vt->stale |= vt->back != 0;
+    vt->kept_count = vt->back = vt->back_wanted = 0;
+    irq_restore(state);
+}
+
 // Keeps the first n rows, which are about to leave the top. A screen that is scrolled back
 // goes on showing the same lines, which are then further from the bottom; returns 0 if it
 // cannot, because the oldest of them had to make room.
 static int keep_rows(struct vt *vt, unsigned n)
 {
-    const size_t size = KEPT_ROWS * MAX_COLS * sizeof(struct cell);
+    unsigned number = (unsigned)(vt - vts);
+    int err = 0;
 
     // when the machine is stopping this may not be the task, which alone may allocate
-    if (!BOARD_SCROLLS_BACK || stopping)
+    if (stopping)
         return 0;
-    // asked first so that the disk cache is not given up for this
-    if (!vt->kept && (pmem_largest_free() < size / PMEM_PAGE_SIZE || !(vt->kept = pmem_alloc(size))))
+    for (unsigned y = 0; y < n && !err; y++) {
+        err = rows_ready(number) ? rows_put(number, vt->kept_next, cell_at(vt, y, 0)) : -EIO;
+        vt->kept_next = (uint16_t)((vt->kept_next + 1) % ROWS_KEPT);
+    }
+    if (err) {
+        // those kept before would seem to be followed by whatever is kept next
+        forget_kept(vt);
         return 0;
-    for (unsigned y = 0; y < n; y++) {
-        memcpy(&vt->kept[vt->kept_next * MAX_COLS], cell_at(vt, y, 0), MAX_COLS * sizeof(struct cell));
-        vt->kept_next = (uint16_t)((vt->kept_next + 1) % KEPT_ROWS);
     }
 
     uint32_t state = irq_save();
     unsigned count = vt->kept_count + n, back = vt->back ? vt->back + n : 0;
     unsigned back_wanted = vt->back_wanted ? vt->back_wanted + n : 0;
 
-    if (count > KEPT_ROWS)
-        count = KEPT_ROWS;
+    if (count > ROWS_KEPT)
+        count = ROWS_KEPT;
     vt->kept_count = (uint16_t)count;
     vt->back = (uint16_t)(back < count ? back : count);
     vt->back_wanted = (uint16_t)(back_wanted < count ? back_wanted : count);
@@ -426,16 +448,6 @@ static void restore_cursor(struct vt *vt)
     vt->graphics[1] = s->graphics[1];
     vt->shifted = s->shifted;
     vt->wrap_next = 0;
-}
-
-// Drops the rows that could be scrolled back to, and shows the bottom.
-static void forget_kept(struct vt *vt)
-{
-    uint32_t state = irq_save();
-
-    vt->stale |= vt->back != 0;
-    vt->kept_count = vt->back = vt->back_wanted = 0;
-    irq_restore(state);
 }
 
 // Everything as it is when the terminal is first used, the screen cleared.
@@ -1319,20 +1331,20 @@ void vt_scroll(enum vt_scroll how)
     uint32_t state = irq_save();
     struct vt *vt = &vts[wanted];
     // a page leaves one row of the last on the screen, to read on from
-    int back = vt->back_wanted, page = (int)rows - 1;
+    int back = vt->back_wanted, page = (int)rows - 1, most = rows_there() ? vt->kept_count : 0;
 
     switch (how) {
     case VT_LINE_UP: back++; break;
     case VT_LINE_DOWN: back--; break;
     case VT_PAGE_UP: back += page; break;
     case VT_PAGE_DOWN: back -= page; break;
-    case VT_OLDEST: back = vt->kept_count; break;
+    case VT_OLDEST: back = most; break;
     case VT_BOTTOM: back = 0; break;
     }
     // the frame buffer's device has the screen, and its program would not see it move
     if (pictures)
         back = 0;
-    back = back < 0 ? 0 : back > vt->kept_count ? vt->kept_count : back;
+    back = back < 0 ? 0 : back > most ? most : back;
     if (back != vt->back_wanted) {
         vt->back_wanted = (uint16_t)back;
         waitq_wake_one(&wake);

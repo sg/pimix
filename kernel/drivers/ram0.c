@@ -2,7 +2,8 @@
 // is written to it for as long as the PicoCalc has power, a restart included.
 //
 // The chip is on ordinary pins, three of which are also on the header (2, 3 and 21), so the
-// driver has those only while the device is open or mounted. It talks to the chip one bit at
+// driver has those only while the device is open or mounted, or the kernel uses the part of the
+// chip that the device leaves out. It talks to the chip one bit at
 // a time, which leaves the chip's other two data pins, 4 and 5 of the header, to other uses.
 //
 // The chip cannot be kept selected for more than 8 microseconds, because it refreshes its
@@ -16,6 +17,7 @@
 #include <string.h>
 
 #include "block/block.h"
+#include "board.h"
 #include "core/arch.h"
 #include "core/kprintf.h"
 #include "core/sched.h"
@@ -35,6 +37,7 @@
 #define PIN_SCK   21
 
 #define BYTES       (8u << 20)
+#define DISK_BYTES  (BYTES - BOARD_RAM0_SYSTEM)
 #define BURST       16u
 #define BURST_WORDS (BURST / 4)
 // the chip's clock, which is half the state machine's
@@ -57,6 +60,7 @@ static const unsigned char shared_pins[] = { PIN_SI, PIN_SO, PIN_SCK };
 static PIO pio;
 static uint sm, offset;
 static struct blockdev disk;
+static volatile uint8_t running;
 
 // Side-set is the select line (low to select) and above it the clock. The first word of a
 // transfer is the number of bits to send less one and the number to receive; the bits to send
@@ -115,7 +119,8 @@ static inline int receive(uint32_t *word)
 static int __not_in_flash_func(transfer)(const uint32_t *out, unsigned out_bits, uint32_t *in, unsigned in_words)
 {
     uint32_t state = irq_save();
-    int err = send((out_bits - 1) << 16 | in_words * 32);
+    // looked at here because the task that gives up the chip can run between two commands of another
+    int err = running ? send((out_bits - 1) << 16 | in_words * 32) : -EIO;
 
     for (unsigned i = 0; !err && i < (out_bits + 31) / 32; i++)
         err = send(out[i]);
@@ -133,12 +138,11 @@ static void settle(void)
             break;
 }
 
-static int ram0_read(struct blockdev *dev, uint32_t sector, uint32_t count, void *buf)
+static int load(uint32_t address, void *buf, size_t n)
 {
     uint8_t *to = buf;
 
-    (void)dev;
-    for (uint32_t address = sector * SECTOR_SIZE, end = address + count * SECTOR_SIZE; address < end; address += BURST) {
+    for (uint32_t end = address + n; address < end; address += BURST) {
         // The chip answers after eight clocks, which are the first byte received here; the
         // three bytes after the sixteen make the count a whole number of words.
         uint32_t out = CMD_READ << 24 | address, in[BURST_WORDS + 1];
@@ -154,12 +158,11 @@ static int ram0_read(struct blockdev *dev, uint32_t sector, uint32_t count, void
     return 0;
 }
 
-static int ram0_write(struct blockdev *dev, uint32_t sector, uint32_t count, const void *buf)
+static int store(uint32_t address, const void *buf, size_t n)
 {
     const uint8_t *from = buf;
 
-    (void)dev;
-    for (uint32_t address = sector * SECTOR_SIZE, end = address + count * SECTOR_SIZE; address < end; address += BURST) {
+    for (uint32_t end = address + n; address < end; address += BURST) {
         uint32_t out[1 + BURST_WORDS];
         int err;
 
@@ -175,8 +178,46 @@ static int ram0_write(struct blockdev *dev, uint32_t sector, uint32_t count, con
     return 0;
 }
 
+static int ram0_read(struct blockdev *dev, uint32_t sector, uint32_t count, void *buf)
+{
+    (void)dev;
+    return load(sector * SECTOR_SIZE, buf, count * SECTOR_SIZE);
+}
+
+static int ram0_write(struct blockdev *dev, uint32_t sector, uint32_t count, const void *buf)
+{
+    (void)dev;
+    return store(sector * SECTOR_SIZE, buf, count * SECTOR_SIZE);
+}
+
+int ram0_hold(void)
+{
+    return disk.ops ? blockdev_get(&disk) : -ENXIO;
+}
+
+void ram0_release(void)
+{
+    blockdev_put(&disk);
+}
+
+int ram0_running(void)
+{
+    return running;
+}
+
+int ram0_load(uint32_t at, void *buf, size_t n)
+{
+    return at > BOARD_RAM0_SYSTEM || n > BOARD_RAM0_SYSTEM - at ? -EINVAL : load(DISK_BYTES + at, buf, n);
+}
+
+int ram0_store(uint32_t at, const void *buf, size_t n)
+{
+    return at > BOARD_RAM0_SYSTEM || n > BOARD_RAM0_SYSTEM - at ? -EINVAL : store(DISK_BYTES + at, buf, n);
+}
+
 static void give_up_pins(void)
 {
+    running = 0;
     settle();
     pio_sm_set_enabled(pio, sm, false);
     // the select line goes back to being held high by hand, which keeps the chip deaf to
@@ -215,6 +256,7 @@ static int ram0_start(struct blockdev *dev)
     pio_gpio_init(pio, PIN_SO);
     pio_sm_init(pio, sm, offset, &c);
     pio_sm_set_enabled(pio, sm, true);
+    running = 1;
 
     // the chip's maker and a byte that says it passed its tests, after an address that is not used
     out = CMD_ID << 24;
@@ -303,6 +345,6 @@ int ram0_init(void)
 
     disk.name = "ram0";
     disk.ops = &ram0_ops;
-    disk.sectors = BYTES / SECTOR_SIZE;
+    disk.sectors = DISK_BYTES / SECTOR_SIZE;
     return blockdev_register(&disk);
 }
