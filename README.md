@@ -942,6 +942,7 @@ the names.
 
 | Command | What it shows |
 | --- | --- |
+| `file NAME ...` | what kind of file each is, going by what is in it: a Pimix program and the memory it asks for, firmware, a picture and its size, a sound, an archive, a script, text and so on; `file -s /dev/sd0p2` says what is on a partition |
 | `ps` | every process: its number, its parent's, its state, its terminal, its memory and the time it has run |
 | `free` | memory in KB: what programs share, and the kernel's own SRAM |
 | `dmesg` | what the kernel has said since it started |

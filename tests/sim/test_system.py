@@ -59,6 +59,19 @@ class SystemTest(unittest.TestCase):
         match = self.sim.expect("(?m)" + re.escape(text) + r"\n((?s:.*?))" + PROMPT, timeout=timeout)
         return match.group(1)
 
+    def test_kinds_of_files(self):
+        said = self.command("file /bin/ls /bin /dev/null /etc/rc /etc/motd /lib/fonts/6x10.fnt /proc/version /none")
+        self.assertRegex(said, r"(?m)^/bin/ls: +Pimix program \(ARM ELF\)(, \d+ KB for heap and stack( or as little as \d+ KB)?)?, stripped$")
+        for line in (r"/bin: +directory", r"/dev/null: +character special \(\d+/\d+\)", r"/etc/rc: +script for /bin/sh, ASCII text",
+                     r"/etc/motd: +ASCII text", r"/lib/fonts/6x10.fnt: screen font, 6 x 10, 255 characters",
+                     r"/proc/version: +ASCII text", r"/none: +cannot open: No such file or directory"):
+            self.assertRegex(said, "(?m)^" + line + "$")
+        self.assertEqual(self.command("echo hello | file -b -; ln -s /bin/ls /tmp/l; file /tmp/l; rm /tmp/l"),
+                         "ASCII text\n/tmp/l: symbolic link to /bin/ls\n")
+
+    def test_a_dash_for_the_standard_input(self):
+        self.assertRegex(self.command("play - < /etc/motd; echo $?"), r"^play: .*\n1\n$")
+
     def test_pipeline_of_programs(self):
         # the programs staged for the image, and the four this test image adds
         programs = len(os.listdir(os.path.join(STAGE, "bin"))) + 4

@@ -1,0 +1,87 @@
+.Dd December 23, 2026
+.Dt FILE 1
+.Os Pimix
+.Sh NAME
+.Nm file
+.Nd say what kinds of files there are
+.Sh SYNOPSIS
+.Nm
+.Op Fl bhLs
+.Ar
+.Sh DESCRIPTION
+.Nm
+looks at each
+.Ar file
+and prints its name and what kind of file it is.
+What a file is called plays no part in it, only what is in it.
+A
+.Ar file
+of
+.Ql -
+is the standard input.
+.Pp
+It knows, among others:
+.Bl -bullet
+.It
+programs: Pimix's own, with the memory they ask for, those of other
+systems, and UF2 firmware with the processor it is for;
+.It
+PNG, GIF, JPEG and BMP pictures with their sizes, WAV sound with its rate
+and length, and other sound and video;
+.It
+archives and compressed files;
+.It
+the screen fonts that
+.Xr setfont 1
+reads;
+.It
+the file systems and partition tables on disks and in images of them;
+.It
+scripts and what runs them, manual pages, C, Lua and Python sources,
+makefiles, HTML, XML and JSON;
+.It
+other text, with the characters it is written in and how its lines end if
+that is not with a line feed.
+.El
+.Pp
+Anything else is
+.Dq data .
+.Pp
+The options are:
+.Bl -tag -width Ds
+.It Fl b
+Leave out the names.
+.It Fl h
+Say of a symbolic link that it is one, and where it leads.
+This is what is done without
+.Fl L .
+.It Fl L
+Look at the file that a symbolic link leads to.
+.It Fl s
+Look at what is on a block device, rather than say that it is one.
+.El
+.Sh EXIT STATUS
+.Ex -std
+A
+.Ar file
+that cannot be read is said to be so in its place, and is not an error.
+.Sh EXAMPLES
+What is on the card's partitions, as root:
+.Dl # file -s /dev/sd0 /dev/sd0p*
+.Pp
+Which files here are scripts:
+.Dl $ file * | grep script
+.Sh SEE ALSO
+.Xr ls 1 ,
+.Xr od 1 ,
+.Xr strings 1
+.Sh STANDARDS
+POSIX.1-2008, without
+.Fl d , i , m
+and
+.Fl M :
+there is no file of rules to choose or add to.
+.Sh CAVEATS
+Only the first 4 KB are looked at to tell text from other data, so a file
+that begins as text and goes on as something else is taken for text.
+What language a text is in is a guess from how its lines begin.
