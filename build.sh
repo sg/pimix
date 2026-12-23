@@ -18,9 +18,10 @@ BUILD_DIR=${BUILD_DIR:-$default_dir}
 export PIMIX_BOARD
 
 usage() {
-    echo "Usage: $0 [build|clean|test|card]"
+    echo "Usage: $0 [build|all|clean|test|card]"
     echo ""
     echo "  build  - configure if needed and build $BUILD_DIR/$IMAGE.uf2 (the default)"
+    echo "  all    - build for every board there is, each in a directory of its own"
     echo "  clean  - remove $BUILD_DIR"
     echo "  test   - build, then run the host tests and the simulator tests"
     echo "  card   - make $BUILD_DIR/card.img, an SD card image for picocalc-sim's --card or a real"
@@ -43,6 +44,18 @@ build() {
         cp "$BUILD_DIR/$IMAGE.uf2" "$DEPLOY/$IMAGE.uf2"
         echo "copied to $DEPLOY/$IMAGE.uf2"
     fi
+}
+
+build_all() {
+    images=
+    for board in boards/*/; do
+        board=$(basename "$board")
+        # a directory from the environment would have one board's build on top of the other's
+        env -u BUILD_DIR PIMIX_BOARD="$board" "./$(basename "$0")" build
+        images="$images $(env -u BUILD_DIR PIMIX_BOARD="$board" "./$(basename "$0")" image)"
+    done
+    echo "built:"
+    ls -l $images
 }
 
 # The compiler that runs on Pimix, with its headers and libraries, laid out in $BUILD_DIR/card
@@ -70,6 +83,8 @@ tools_tests() {
 
 case "${1:-build}" in
     build) build ;;
+    all)   build_all ;;
+    image) echo "$BUILD_DIR/$IMAGE.uf2" ;;
     clean) rm -rf "$BUILD_DIR" ;;
     test)  card_tree; tests/host/run.sh; tools_tests; tests/sh/run.sh; python3 -m unittest discover -s tests/sim -v ;;
     card)  card_tree; tools/mkcard "$BUILD_DIR/card.img" "$BUILD_DIR/card" ;;
