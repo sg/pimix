@@ -174,7 +174,8 @@ firmware does from about a third of a second on, about eight times a second. `TE
 The terminals take the escape sequences that programs written for a VT100, xterm or the Linux
 console commonly send: moving the cursor, erasing, inserting and deleting lines and characters,
 a part of the screen that scrolls, sixteen colours (256-colour and RGB sequences become the
-nearest of the sixteen), bold as the brighter shade, underline, reverse, the VT100's
+nearest of the sixteen), white on black unless a program asks for others, bold as the brighter
+shade of a colour, which white has not, underline, reverse, the VT100's
 line-drawing characters, and UTF-8 for the line-drawing characters the font has. There is no
 second screen for full-screen programs to change to; asking for one clears the screen.
 

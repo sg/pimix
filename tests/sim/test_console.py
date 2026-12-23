@@ -26,6 +26,7 @@ def shown(r, g, b):
 
 BLACK = shown(0, 0, 0)
 GREY = shown(170, 170, 170)
+WHITE = shown(255, 255, 255)
 
 
 class ConsoleTest(unittest.TestCase):
@@ -71,7 +72,7 @@ class ConsoleTest(unittest.TestCase):
             self.assertIn(line, screen.lines)
         self.assertRegex(screen.text, r"(?m)^keyboard controller: firmware \d+\.\d+$")
         if self.colours_right:
-            self.assertEqual(screen.colours(0, 1), (BLACK, GREY))
+            self.assertEqual(screen.colours(0, 1), (BLACK, WHITE))
         self.assertEqual(self.command("stty size < /dev/tty0"), "40 53\n")
         # what is written to the console is seen at the serial port and on the screen
         self.assertEqual(self.command("echo to both > /dev/console"), "to both\n")
@@ -143,13 +144,13 @@ class ConsoleTest(unittest.TestCase):
                            r"\033[92;45mG\033[38;5;196;48;5;21mX\033[38;2;0;200;200mC", "xyRBV.GXC")
         # the underlined one does not read as its letter, having a line through its last row
         self.assertEqual(screen.lines[4], " " * 9 + "xyRBV?GXC")
-        self.assertEqual(screen.colours(9, 4), (BLACK, GREY))
+        self.assertEqual(screen.colours(9, 4), (BLACK, WHITE))
         # bold is shown as the brighter of the two shades of a colour
         self.assertEqual(screen.colours(11, 4), (BLACK, shown(255, 85, 85)))
-        self.assertEqual(screen.colours(12, 4), (shown(0, 0, 170), GREY))
+        self.assertEqual(screen.colours(12, 4), (shown(0, 0, 170), WHITE))
         self.assertEqual(screen.colours(13, 4), (GREY, BLACK))
         # underlining is the bottom row of pixels
-        self.assertEqual(screen.cell(14, 4)[7], [GREY] * 6)
+        self.assertEqual(screen.cell(14, 4)[7], [WHITE] * 6)
         self.assertEqual(screen.colours(15, 4), (shown(170, 0, 170), shown(85, 255, 85)))
         # colours given by number or as red, green and blue become the nearest of the sixteen
         self.assertEqual(screen.colours(16, 4), (shown(0, 0, 170), shown(255, 85, 85)))
@@ -346,11 +347,11 @@ class ConsoleTest(unittest.TestCase):
             return seen
 
         self.draw("ab", "^ab$")
-        self.assertEqual(papers(1.5), {BLACK, GREY})
+        self.assertEqual(papers(1.5), {BLACK, WHITE})
         self.draw(r"ab\033[?25l", "^ab$")
         self.assertEqual(papers(1.5), {BLACK})
         self.draw_more(r"\033[?25h", "^ab$")
-        self.assertEqual(papers(1.5), {BLACK, GREY})
+        self.assertEqual(papers(1.5), {BLACK, WHITE})
 
     def test_fonts(self):
         for path in sorted(glob.glob(os.path.join(FONTS, "*.fnt"))):

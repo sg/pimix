@@ -128,7 +128,8 @@ static const uint16_t palette[16] = {
     LCD_RGB(85, 85, 255),   LCD_RGB(255, 85, 255), LCD_RGB(85, 255, 255), LCD_RGB(255, 255, 255),
 };
 
-#define DEFAULT_FG 7
+// the brightest white, since the usual grey is hard to read on the PicoCalc's panel
+#define DEFAULT_FG 15
 #define DEFAULT_BG 0
 
 static struct cell *cell_at(struct vt *vt, unsigned y, unsigned x)
