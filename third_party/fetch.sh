@@ -22,6 +22,10 @@ fetch() {
 }
 
 fetch picolibc https://github.com/picolibc/picolibc.git 1.8.12 2ae376c6cdf4fef90ca2388ecf7a07457fa63cff
+# Its getopt took a dash by itself, which stands for the standard input, for an option.
+if git -C picolibc apply --check ../patches/picolibc.patch 2>/dev/null; then
+    git -C picolibc apply ../patches/picolibc.patch
+fi
 
 # picolibc is built with meson; the system's is used when there is one
 if ! command -v meson >/dev/null; then

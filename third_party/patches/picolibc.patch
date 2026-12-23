@@ -1,0 +1,14 @@
+diff --git a/libc/stdlib/getopt.c b/libc/stdlib/getopt.c
+index 07bef30..57bce69 100644
+--- a/libc/stdlib/getopt.c
++++ b/libc/stdlib/getopt.c
+@@ -145,7 +145,8 @@ permute(char * const argv[], int len1, int len2)
+ static int
+ is_option(char *argv_element, int only)
+ {
+-    return ((argv_element == 0) || (argv_element[0] == '-') || (only && argv_element[0] == '+'));
++    /* a dash by itself is an operand, which programs take for the standard input */
++    return ((argv_element == 0) || (argv_element[0] == '-' && argv_element[1] != 0) || (only && argv_element[0] == '+'));
+ }
+ 
+ /* read_globals: read the values from the globals into a getopt_data

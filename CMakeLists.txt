@@ -200,6 +200,7 @@ add_custom_command(OUTPUT ${PIMIX_SYSROOT}/lib/libc.a
     COMMAND ${CMAKE_COMMAND} -E env BUILD_DIR=${CMAKE_BINARY_DIR}
             ${CMAKE_SOURCE_DIR}/lib/picolibc/build.sh
     DEPENDS ${CMAKE_SOURCE_DIR}/lib/picolibc/build.sh
+            ${CMAKE_SOURCE_DIR}/third_party/patches/picolibc.patch
             ${CMAKE_SOURCE_DIR}/lib/picolibc/cross-pimix.txt
     COMMENT "Building picolibc for Pimix programs")
 add_custom_target(pimix_libc DEPENDS ${PIMIX_SYSROOT}/lib/libc.a)
