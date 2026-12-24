@@ -165,7 +165,7 @@ class AccountLogTest(LogCase):
                  ("Password: ", "sesame"))
         self.sim.expect(r"\$ $", timeout=30)
         self.ask("su", )
-        self.sim.expect(r"has no password", timeout=30)
+        self.sim.expect(r"has no password.*\n.*\$ $", timeout=30)
         self.sim.send("exit\r")
         self.back()
         # what was typed in place of a name is not in it, as it may be a password

@@ -246,8 +246,8 @@ class Ext2Test(CardCase):
         if not any(shutil.which("mkfs.fat", path=path) for path in (None, "/usr/sbin:/sbin")):
             self.skipTest("mkfs.fat is not installed")
         tree = os.path.join(self.dir, "files")
-        os.makedirs(os.path.join(tree, "home"))
-        with open(os.path.join(tree, "home", "note"), "w") as note:
+        os.makedirs(os.path.join(tree, "mnt", "sd", "home"))
+        with open(os.path.join(tree, "mnt", "sd", "home", "note"), "w") as note:
             note.write("made on another machine\n")
         image = os.path.join(self.dir, "made.img")
         subprocess.run([os.path.join(REPO, "tools", "mkcard"), "-s", "80", "-f", "40", image, tree],
