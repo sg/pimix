@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds Dropbear's ssh client, its server and its maker of keys for Pimix, as one program that
-# goes by what it is called as: OUT/ssh.
+# goes by what it is called as, OUT/ssh, and its scp, OUT/scp.
 #
 #   user/ssh/build.sh OUT
 set -e
@@ -11,7 +11,7 @@ dropbear=$root/third_party/dropbear
 out=$1
 
 rm -rf "$out"
-mkdir -p "$out/crypt" "$out/math" "$out/src"
+mkdir -p "$out/crypt" "$out/math" "$out/src" "$out/copy"
 out=$(cd "$out" && pwd)
 # Dropbear's own way to let localoptions.h override each of its default options
 sh "$dropbear/src/ifndef_wrapper.sh" < "$dropbear/src/default_options.h" > "$out/default_options_guard.h"
@@ -36,3 +36,9 @@ find "$dropbear/libtomcrypt/src" -name '*.c' | grep -v 'tab\.c$' | compile crypt
 
 "$root/tools/pimix-cc" -o "$out/ssh.elf" "$out"/src/*.o "$out"/crypt/*.o "$out"/math/*.o
 arm-none-eabi-strip -o "$out/ssh" "$out/ssh.elf"
+
+# not a part of the other, which is given far more memory than this needs
+for name in scp scpmisc progressmeter atomicio dbctype; do echo "$dropbear/src/$name.c"; done |
+    compile copy -DPROGRESS_METER
+"$root/tools/pimix-cc" -o "$out/scp.elf" "$out"/copy/*.o
+arm-none-eabi-strip -o "$out/scp" "$out/scp.elf"

@@ -1,0 +1,86 @@
+.Dd December 24, 2026
+.Dt SCP 1
+.Os Pimix
+.Sh NAME
+.Nm scp
+.Nd copy files to and from another machine
+.Sh SYNOPSIS
+.Nm
+.Op Fl pqrv
+.Op Fl i Ar key
+.Op Fl l Ar limit
+.Op Fl P Ar port
+.Ar source ...
+.Ar target
+.Sh DESCRIPTION
+.Nm
+copies files between this machine and another, over the encrypted
+connection of
+.Xr ssh 1 .
+A file on the other machine is written as
+.Sm off
+.Oo Ar user No @ Oc Ar host : Ar path ,
+.Sm on
+where the path starts at the user's home directory unless it begins with
+a
+.Ql / .
+With more than one
+.Ar source ,
+the
+.Ar target
+has to be a directory.
+.Pp
+Wildcards in the path of a file on the other machine are for that
+machine, so keep the shell here from taking them, as in the examples.
+.Pp
+The password is asked for, or the key used, as
+.Xr ssh 1
+does it.
+While a file is on its way,
+.Nm
+shows how much of it has gone, how fast, and how long is left.
+.Pp
+The options are:
+.Bl -tag -width Ds
+.It Fl i Ar key
+Use the key in this file.
+.It Fl l Ar limit
+Send no more than this many kilobits in a second.
+.It Fl P Ar port
+Connect to this port and not to 22.
+.It Fl p
+Give the copies the times and modes of the files.
+.It Fl q
+Do not show how far it has got.
+.It Fl r
+Copy directories and all that is in them.
+From another machine, the
+.Ar target
+must not be there yet.
+.It Fl v
+Say what is being done.
+.El
+.Sh EXIT STATUS
+.Nm
+exits 0 if everything was copied, and 1 if not.
+.Sh EXAMPLES
+.Dl scp notes.txt ann@192.168.1.20:
+.Dl scp ann@192.168.1.20:/tmp/a.txt .
+.Dl scp 'ann@192.168.1.20:docs/*.txt' /home
+.Dl scp -r ann@192.168.1.20:docs /home/docs
+.Sh SEE ALSO
+.Xr cp 1 ,
+.Xr ftp 1 ,
+.Xr ssh 1 ,
+.Xr sftp-server 8 ,
+.Xr sshd 8
+.Sh AUTHORS
+This is the
+.Nm
+of Dropbear, by Matt Johnston and others, which is that of an earlier
+OpenSSH.
+.Sh BUGS
+The other machine needs to have
+.Nm
+too.
+One that has only SFTP cannot be reached with this.

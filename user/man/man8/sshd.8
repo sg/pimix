@@ -16,6 +16,11 @@ given, from any address, and lets a user log in with
 .Xr ssh 1
 from here or any other system.
 Nobody who listens on the network can read the password or what follows.
+Files are copied over the same connection by clients that use SFTP, for
+which it starts
+.Xr sftp-server 8 ,
+and by
+.Xr scp 1 .
 .Pp
 A user gives their password, or has a key.
 The public half of the key goes on a line of
@@ -98,7 +103,7 @@ Then, on another machine, with the address that
 .Xr ifconfig 8
 shows:
 .Dl ssh root@192.168.1.30
-.Dl ssh root@192.168.1.30 'cat > notes.txt' < notes.txt
+.Dl scp notes.txt root@192.168.1.30:/home
 .Pp
 Show the fingerprint again:
 .Dl dropbearkey -y -f /etc/ssh_host_key
@@ -108,11 +113,9 @@ Show the fingerprint again:
 .Xr passwd 1 ,
 .Xr ssh 1 ,
 .Xr adduser 8 ,
+.Xr sftp-server 8 ,
 .Xr telnetd 8
 .Sh AUTHORS
 The server is that of Dropbear, by Matt Johnston and others.
 .Sh BUGS
-.Li scp
-and
-.Li sftp
-do not work with it, and it has no tunnels or forwarding.
+It has no tunnels or forwarding.

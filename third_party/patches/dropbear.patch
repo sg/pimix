@@ -46,6 +46,64 @@ index b4ad3a4..9e48f36 100644
  #ifdef HAVE_SHADOW_H
  		/* "x" for the passwd crypt indicates shadow should be used */
  		if (pw->pw_passwd && strcmp(pw->pw_passwd, "x") == 0) {
+diff --git a/src/scp.c b/src/scp.c
+index 25190f1..bf7420e 100644
+--- a/src/scp.c
++++ b/src/scp.c
+@@ -453,7 +453,8 @@ main(int argc, char **argv)
+ 	 * Finally check the exit status of the ssh process, if one was forked
+ 	 * and no error has occurred yet
+ 	 */
+-	if (do_cmd_pid != -1 && errs == 0) {
++	/* waited for after an error too, as it has the terminal until it ends */
++	if (do_cmd_pid != -1) {
+ 		if (remin != -1)
+ 			(void) close(remin);
+ 		if (remout != -1)
+@@ -883,7 +884,9 @@ source(int argc, char **argv)
+ 	off_t i, amt, statbytes;
+ 	size_t result;
+ 	int fd = -1, haderr, indx;
+-	char *last, *name, buf[2048];
++	char *last, *name;
++	/* done with before a directory is gone into, and the stack is small */
++	static char buf[2048];
+ 	int len;
+ 
+ 	for (indx = 0; indx < argc; ++indx) {
+@@ -1117,7 +1120,9 @@ sink(int argc, char **argv, const char *src)
+ 	int amt, exists, first, mask, mode, ofd, omode;
+ 	off_t size, statbytes;
+ 	int setimes, targisdir, wrerrno = 0;
+-	char ch, *cp, *np, *targ, *why, *vect[1], buf[2048];
++	char ch, *cp, *np, *targ, *why, *vect[1];
++	/* done with before a directory is gone into, and the stack is small */
++	static char buf[2048];
+ 	char **patterns = NULL;
+ 	size_t n, npatterns = 0;
+ 	struct timeval tv[2];
+@@ -1476,15 +1481,18 @@ run_err(const char *fmt,...)
+ 	char buf[1000];
+ 
+ 	++errs;
+-	if (fp == NULL && !(fp = fdopen(remout, "w")))
++	/* there may be no connection yet, and the user is told all the same */
++	if (fp == NULL && remout != -1 && !(fp = fdopen(remout, "w")))
+ 		return;
+ 	va_start(ap, fmt);
+ 	vsnprintf(buf, sizeof(buf), fmt, ap);
+ 	va_end(ap);
+ 	cleantext(buf, 1);
+ 	/* 0x01 marks a non-fatal error, so must be added after cleantext() */
+-	fprintf(fp, "%cscp: %s\n", 0x01, buf);
+-	(void) fflush(fp);
++	if (fp != NULL) {
++		fprintf(fp, "%cscp: %s\n", 0x01, buf);
++		(void) fflush(fp);
++	}
+ 
+ 	if (!iamremote) {
+ 		fprintf(stderr, "%s\n", buf);
 diff --git a/src/sshpty.c b/src/sshpty.c
 index 9f12d67..c9c30e9 100644
 --- a/src/sshpty.c

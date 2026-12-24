@@ -1,0 +1,50 @@
+.Dd December 24, 2026
+.Dt SFTP-SERVER 8
+.Os Pimix
+.Sh NAME
+.Nm sftp-server
+.Nd give SFTP clients the files of the user who logged in
+.Sh SYNOPSIS
+.Nm
+.Sh DESCRIPTION
+.Nm
+is what a client such as OpenSSH's
+.Li sftp
+or
+.Li scp ,
+FileZilla or
+.Li sshfs
+talks to.
+There is nothing to start or set up:
+.Xr sshd 8
+runs it when a client asks for SFTP.
+It runs as the user who logged in, so it can do only what the user could
+do at a terminal, and ends with the connection.
+.Pp
+It speaks version 3 of the SFTP protocol, with these additions of
+OpenSSH's:
+.Li fsync ,
+.Li hardlink ,
+.Li limits ,
+.Li lsetstat ,
+.Li posix-rename
+and
+.Li statvfs .
+A client can have 16 files and directories open at a time.
+.Pp
+Without an SD card, files are kept in memory, which on the Pico 2 W has
+little room, and are lost when the power goes off.
+.Sh EXIT STATUS
+.Nm
+exits 0 when the client has gone, 1 if something failed or what came is
+not SFTP, and 2 if it was started by hand.
+.Sh EXAMPLES
+On another machine, with the address that
+.Xr ifconfig 8
+shows here:
+.Dl scp notes.txt root@192.168.1.30:/home
+.Dl sftp root@192.168.1.30
+.Sh SEE ALSO
+.Xr scp 1 ,
+.Xr ftpd 8 ,
+.Xr sshd 8

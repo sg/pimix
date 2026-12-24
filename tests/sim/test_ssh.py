@@ -18,7 +18,7 @@ import time
 import unittest
 
 from board import BOARD
-from test_log import WRITE, card_with_var
+from test_log import WRITE, card_with
 from test_network import PROMPT, NetworkCase, free_port
 
 SSHD = "/usr/sbin/sshd"
@@ -142,6 +142,53 @@ class SshTest(NetworkCase):
         # and the terminal is as it was
         self.assertEqual(self.command("echo $?; stty"), "5\n" + modes)
 
+    def test_scp(self):
+        # on a small board scp and ssh leave no memory for the server's key to be kept in, so /root is on a card
+        self.sim.close()
+        self.start(card_with(self.dir, "root"))
+        self.join()
+        self.command("mkdir -p /root/.ssh")
+        self.make_key("-t", "ed25519")
+        self.serve_ssh()
+        # the first time, it asks as ssh does
+        there = f"{USER}@10.0.2.2:{self.dir}"
+        self.command("echo hello > /tmp/one; chmod 640 /tmp/one; touch -d 2004-11-09T12:00:00Z /tmp/one")
+        self.sim.send(f"scp -p -P {self.port} /tmp/one {there}/\r")
+        self.sim.expect(r"continue connecting\? \(y/n\) ?$", timeout=30)
+        self.sim.send("y\r")
+        # how far it has got is shown on one line, as wide as the terminal
+        self.sim.expect(r"(?m)one +100% +6 +[\d.]+[KM]?B/s +00:00[^\n]*\n" + PROMPT, timeout=30)
+        with open(os.path.join(self.dir, "one")) as f:
+            self.assertEqual(f.read(), "hello\n")
+        self.assertEqual(os.stat(f.name).st_mode & 0o777, 0o640)
+        self.assertEqual(time.gmtime(os.stat(f.name).st_mtime)[:5], (2004, 11, 9, 12, 0))
+
+        scp = f"scp -q -P {self.port}"
+        large = os.urandom(300001)
+        with open(os.path.join(self.dir, "large"), "wb") as f:
+            f.write(large)
+        self.assertEqual(self.command(f"{scp} {there}/large /tmp; {scp} /tmp/large {there}/back; echo $?"), "0\n")
+        with open(os.path.join(self.dir, "back"), "rb") as f:
+            self.assertEqual(f.read(), large)
+        self.command("mkdir -p /tmp/branch/a/b/c /tmp/branch/empty; echo deep > /tmp/branch/a/b/c/file; echo two > /tmp/branch/two")
+        self.assertEqual(self.command(f"{scp} -r /tmp/branch {there}/; {scp} -r {there}/branch /tmp/again; echo $?"), "0\n")
+        self.assertEqual(self.command("cd /tmp; find branch | wc -l; find again | wc -l; cat again/a/b/c/file"), "7\n7\ndeep\n")
+        self.assertEqual(self.command(f"mkdir /tmp/few; {scp} '{there}/{{one,branch/tw*}}' /tmp/few; ls /tmp/few"), "one\ntwo\n")
+        # more than one from here, or a copy that does not leave this machine
+        self.assertEqual(self.command(f"cd /tmp; {scp} one branch/two {there}/branch/empty; scp one three; cat three"), "hello\n")
+        self.assertEqual(sorted(os.listdir(os.path.join(self.dir, "branch", "empty"))), ["one", "two"])
+
+        for line, why in ((f"{scp} {there}/nothing /tmp", "No such file"), (f"{scp} /tmp/nothing {there}/", "No such file"),
+                          (f"{scp} /tmp/branch {there}/", "not a regular file"),
+                          (f"{scp} {there}/one {there}/large /tmp/one", "Not a directory"),
+                          (f"{scp} -r {there}/branch /tmp/again", "must not already exist"),
+                          (f"scp -P {free_port()} /tmp/one {there}/", "Connection refused")):
+            with self.subTest(line=line):
+                said = self.command(line + "; echo $?")
+                self.assertIn(why, said)
+                self.assertTrue(said.endswith("\n1\n"), said)
+        self.assertNotRegex(self.command("ps"), " (scp|ssh)$")
+
     def test_what_is_refused(self):
         self.assertRegex(self.command(f"ssh -p {self.port} {USER}@10.0.2.2; echo $?"), r"Connection refused\n1\n$")
         modes = self.command("stty")
@@ -158,7 +205,8 @@ class SshTest(NetworkCase):
 
 
 @unittest.skipUnless(shutil.which("ssh"), "needs OpenSSH's ssh")
-class SshdTest(NetworkCase):
+class SshdCase(NetworkCase):
+    """Starts sshd, and connects to it."""
     FORWARD = (22,)
 
     def setUp(self):
@@ -223,6 +271,33 @@ class SshdTest(NetworkCase):
         while "dropbear" in self.command("ps"):
             self.assertLess(time.monotonic(), deadline)
 
+    def session(self, user, size=(30, 100)):
+        """Logs in at a terminal of the size given; returns the process and the terminal's other end."""
+        master, slave = pty.openpty()
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", *size, 0, 0))
+        line, env = self.client(user)
+        process = subprocess.Popen(line, env=env, stdin=slave, stdout=slave, stderr=slave, start_new_session=True,
+                                   preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0))
+        os.close(slave)
+        self.addCleanup(os.close, master)
+        self.addCleanup(process.wait)
+        self.addCleanup(process.kill)
+        return process, master
+
+    def read_until(self, master, pattern, timeout=30):
+        text, deadline = "", time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if select.select([master], [], [], 0.2)[0]:
+                with contextlib.suppress(OSError):
+                    text += os.read(master, 4096).decode(errors="replace")
+            # without what colours the prompt and asks for the cursor's place
+            plain = re.sub(r"\x1b(\[[0-9;?]*[A-Za-z]|[78])", "", text)
+            if re.search(pattern, plain):
+                return plain
+        self.fail(f"{pattern!r} did not come; this did: {text!r}")
+
+
+class SshdTest(SshdCase):
     def test_who_is_let_in(self):
         self.set_password("adduser bob", PASSWORD)
         self.start_sshd()
@@ -273,7 +348,7 @@ class SshdTest(NetworkCase):
 
     def test_what_is_logged(self):
         self.sim.close()
-        self.start(card_with_var(self.dir))
+        self.start(card_with(self.dir))
         self.join()
         self.take_key("/root")
         self.set_password("adduser bob", PASSWORD)
@@ -297,31 +372,6 @@ class SshdTest(NetworkCase):
         data = os.urandom(300000)
         self.assertEqual(self.run_ssh("root", "cat > /tmp/copy; wc -c < /tmp/copy", data=data).stdout.strip(), b"300000")
         self.assertEqual(self.run_ssh("root", "cat /tmp/copy").stdout, data)
-
-    def session(self, user, size=(30, 100)):
-        """Logs in at a terminal of the size given; returns the process and the terminal's other end."""
-        master, slave = pty.openpty()
-        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", *size, 0, 0))
-        line, env = self.client(user)
-        process = subprocess.Popen(line, env=env, stdin=slave, stdout=slave, stderr=slave, start_new_session=True,
-                                   preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0))
-        os.close(slave)
-        self.addCleanup(os.close, master)
-        self.addCleanup(process.wait)
-        self.addCleanup(process.kill)
-        return process, master
-
-    def read_until(self, master, pattern, timeout=30):
-        text, deadline = "", time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            if select.select([master], [], [], 0.2)[0]:
-                with contextlib.suppress(OSError):
-                    text += os.read(master, 4096).decode(errors="replace")
-            # without what colours the prompt and asks for the cursor's place
-            plain = re.sub(r"\x1b(\[[0-9;?]*[A-Za-z]|[78])", "", text)
-            if re.search(pattern, plain):
-                return plain
-        self.fail(f"{pattern!r} did not come; this did: {text!r}")
 
     def test_a_session(self):
         self.set_password("adduser bob", PASSWORD)

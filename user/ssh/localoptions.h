@@ -14,7 +14,10 @@
 #define DROPBEAR_SVR_LOCALSTREAMFWD 0
 #define DROPBEAR_SVR_REMOTESTREAMFWD 0
 #define DROPBEAR_SVR_AGENTFWD 0
-#define DROPBEAR_SFTPSERVER 0
+// The user's shell runs this, and with exec does not stay in memory beside it.
+#define DROPBEAR_SFTPSERVER 1
+#define SFTPSERVER_PATH "exec /bin/sftp-server"
+#define DROPBEAR_PATH_SSH_PROGRAM "/bin/ssh"
 
 // sshd waits for connections, and starts the server for each
 #define NON_INETD_MODE 0

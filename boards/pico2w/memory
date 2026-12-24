@@ -53,6 +53,10 @@ telnetd    5K
 tls        80K-60K
 # the same for ssh: half of it is stack, for the keys a connection begins with
 ssh        128K-112K
+# goes down into directories, at 2 KB a level, and leaves room for the ssh that it starts
+scp        20K-14K
+# what it sends at a time, and a directory being read
+sftp-server 14K
 # what has been said in all its windows: 16 KB of it, or 8 when there is less room
 irc        32K-20K
 # answers with a listing it has made in memory

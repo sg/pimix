@@ -21,10 +21,10 @@ WRITE = "kill -HUP $(ps | grep ' syslogd$' | tr -s ' ' | cut -d ' ' -f 2); sleep
 LARGEST = 256 * 1024
 
 
-def card_with_var(directory):
-    """Makes card.img in a directory, with an empty /var on it for the log."""
+def card_with(directory, name="var"):
+    """Makes card.img in a directory, with an empty /var or another on it."""
     tree, image = os.path.join(directory, "tree"), os.path.join(directory, "card.img")
-    os.makedirs(os.path.join(tree, "var"))
+    os.makedirs(os.path.join(tree, name))
     cards.ext2(image, cards.partitioned(image)[1], tree)
     return image
 
@@ -185,7 +185,7 @@ class ServerLogTest(NetworkCase):
         self.dir = tempfile.mkdtemp(prefix="pimix-log-")
         self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
         self.ports = {port: free_port() for port in self.FORWARD}
-        self.start(card_with_var(self.dir))
+        self.start(card_with(self.dir))
 
     log = LogCase.log
 
