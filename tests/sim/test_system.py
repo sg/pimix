@@ -3,9 +3,12 @@
 import hashlib
 import os
 import re
+import shutil
+import tempfile
 import time
 import unittest
 
+import cards
 from board import BOARD, BUILD
 from simulator import REPO, Simulator
 
@@ -24,10 +27,10 @@ class SystemTest(unittest.TestCase):
     def setUp(self):
         self.sim = self.start()
 
-    def start(self):
+    def start(self, card=None):
         """Starts the system and returns it with its shell waiting for a command."""
         # --fast sends what is written to the UART at once rather than at its baud rate
-        sim = Simulator(UF2, terminal=True, args=("--fast",))
+        sim = Simulator(UF2, card=card, terminal=True, args=("--fast",))
         self.addCleanup(sim.close)
         try:
             sim.expect("(?m)" + PROMPT, timeout=10)
@@ -289,7 +292,12 @@ class SystemTest(unittest.TestCase):
         self.assertEqual(self.command("setsid sh -c ': < /dev/tty || echo has none > /tmp/s' 2> /dev/null; "
                                       "sleep 1; cat /tmp/s"), "has none\n")
 
-        # ed, with its commands from a pipe, which include one that starts a shell
+    def test_ed(self):
+        directory = tempfile.mkdtemp(prefix="pimix-ed-")
+        self.addCleanup(shutil.rmtree, directory, ignore_errors=True)
+        self.sim.close()
+        self.sim = self.start(cards.with_programs(directory))
+        # its commands come from a pipe, and include one that starts a shell
         self.assertEqual(self.command(r"printf 'a\nhello\nworld\n.\n1s/hello/goodbye/\nw /tmp/e\nq\n' | ed; "
                                       "cat /tmp/e"), "14\ngoodbye\nworld\n")
         self.assertEqual(self.command(r"printf '1d\nw\n!echo from a shell\nq\n' | ed /tmp/e; cat /tmp/e"),

@@ -8,7 +8,7 @@ import shutil
 import tempfile
 import unittest
 
-from cards import ext2, partitioned
+from cards import ext2, partitioned, with_programs
 from board import BUILD
 from simulator import UF2, Simulator
 
@@ -199,7 +199,9 @@ class AccountTest(UserCase):
 
 class PermissionTest(UserCase):
     def setUp(self):
-        super().setUp()
+        directory = tempfile.mkdtemp(prefix="pimix-users-")
+        self.addCleanup(shutil.rmtree, directory, ignore_errors=True)
+        self.start(card=with_programs(directory))
         self.ready()
         self.add("ann", "hw")
         self.add("bob")

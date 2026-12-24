@@ -1,0 +1,35 @@
+# Programs that go in /usr/bin on the SD card instead of the firmware, which has to stay under
+# 4 MB. What is needed to start, to repair a card or to get on a network stays in the firmware.
+
+# of no use without the compiler, which is on the card
+ar
+cc
+ld
+make
+
+cal
+cols
+comm
+dc
+ed
+expand
+expr
+fold
+join
+link
+logname
+mkfifo
+mknod
+nl
+paste
+pathchk
+rev
+split
+sponge
+strings
+tsort
+unexpand
+unlink
+uudecode
+uuencode
+xinstall

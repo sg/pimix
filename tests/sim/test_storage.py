@@ -54,7 +54,7 @@ class CardTest(CardCase):
 
     def test_reading_and_writing(self):
         self.start(self.image)
-        programs = ("sh", "kilo", "sed", "ed")
+        programs = ("sh", "kilo", "sed", "grep")
         self.assertEqual(self.command("cd /bin; cat " + " ".join(programs) + " > /tmp/big; cd"), "")
         self.assertEqual(self.command("dd if=/tmp/big of=/dev/sd0p2 bs=1000 2>/dev/null; echo $?"), "0\n")
         # the device is longer than the file, and the same as far as the file goes

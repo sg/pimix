@@ -90,7 +90,7 @@ add_custom_command(OUTPUT ${PIMIX_BOOTFS}
             ${SBASE_DIR}/bin ${SH_FILE} ${KILO_FILE} ${INIT_FILE} ${TLS_FILE} ${SSH_PROGRAM} ${BIN_FILES}
     COMMAND ${CMAKE_SOURCE_DIR}/tools/mkbootfs -o ${PIMIX_BOOTFS} ${EMPTY_DIRECTORIES} ${STAGE}
     DEPENDS ${SH_FILE} ${KILO_FILE} ${INIT_FILE} ${TLS_FILE} ${AUTHORITIES} ${SSH_PROGRAM} ${BIN_FILES} ${SBASE_STAMP} ${ROOT_FILES} ${CMAKE_CURRENT_LIST_DIR}/stage.sh
-            ${PIMIX_BOARD_DIR}/memory ${CMAKE_SOURCE_DIR}/tools/chmem ${CMAKE_SOURCE_DIR}/tools/mkbootfs
+            ${CMAKE_CURRENT_LIST_DIR}/on-card ${PIMIX_BOARD_DIR}/memory ${CMAKE_SOURCE_DIR}/tools/chmem ${CMAKE_SOURCE_DIR}/tools/mkbootfs
     VERBATIM)
 add_custom_target(pimix_bootfs DEPENDS ${PIMIX_BOOTFS})
 set(PIMIX_BOOTFS ${PIMIX_BOOTFS} PARENT_SCOPE)

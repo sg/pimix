@@ -243,16 +243,18 @@ endfunction()
 # The files the system starts with, which the kernel image carries.
 add_subdirectory(user)
 
-# The compiler that runs on Pimix, with the headers and libraries it needs, and the manual
-# pages, laid out in build/card as they go on the SD card. The compiler is 1.8 MB, which the
+# The compiler that runs on Pimix, with the headers and libraries it needs, the programs that
+# user/on-card lists and the manual pages, laid out in build/card as they go on the SD card. The compiler is 1.8 MB, which the
 # kernel image has no room for. Which of sbase's pages go there depends on which of its
 # utilities were built, so the archive of the system's files is made first.
 add_custom_target(pimix_card_tree
     COMMAND ${CMAKE_COMMAND} -E env PIMIX_SYSROOT=${PIMIX_SYSROOT}
             ${CMAKE_SOURCE_DIR}/user/cc/build.sh ${CMAKE_BINARY_DIR}/cc ${CMAKE_BINARY_DIR}/card
+    COMMAND ${CMAKE_COMMAND} -E rm -rf ${CMAKE_BINARY_DIR}/card/usr/bin
+    COMMAND ${CMAKE_COMMAND} -E copy_directory ${PIMIX_BOOTFS_STAGE}-card/bin ${CMAKE_BINARY_DIR}/card/usr/bin
     COMMAND ${CMAKE_SOURCE_DIR}/user/man/install.sh ${CMAKE_BINARY_DIR}/card ${CMAKE_BINARY_DIR}/user/sbase/bin
     DEPENDS pimix_lib pimix_libc pimix_bootfs
-    COMMENT "Building the C compiler and laying out the manual pages for the SD card"
+    COMMENT "Building the C compiler and laying out the files for the SD card"
     VERBATIM)
 set_source_files_properties(kernel/bootfs_image.S PROPERTIES
     OBJECT_DEPENDS "${PIMIX_BOOTFS}"

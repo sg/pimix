@@ -6,6 +6,7 @@
 # STAGE is made afresh from the files under ROOT, then those under BOARD/root if there is such a
 # directory, and each program, or every program in a directory of them, goes into its bin.
 # BOARD/memory says what heap and stack programs are to be given, with * for those not there.
+# The programs that user/on-card lists go into STAGE-card/bin instead, for the SD card.
 set -e
 
 STAGE=$1
@@ -13,8 +14,8 @@ ROOT=$2
 BOARD=$3
 shift 3
 
-rm -rf "$STAGE"
-mkdir -p "$STAGE/bin"
+rm -rf "$STAGE" "$STAGE-card"
+mkdir -p "$STAGE/bin" "$STAGE-card/bin"
 cp -a "$ROOT/." "$STAGE/"
 if [ -d "$BOARD/root" ]; then
     cp -a "$BOARD/root/." "$STAGE/"
@@ -37,6 +38,13 @@ while read -r program size; do
     *) "$CHMEM" "$size" "$STAGE/bin/$program" > /dev/null ;;
     esac
 done < "$BOARD/memory"
+while read -r program; do
+    case "$program" in
+    '' | '#'*) ;;
+    # a board may leave some out altogether
+    *) if [ -f "$STAGE/bin/$program" ]; then mv "$STAGE/bin/$program" "$STAGE-card/bin/"; fi ;;
+    esac
+done < "$(dirname "$0")/on-card"
 # made here because CMake cannot carry a file called [ in a list of dependencies
 ln -s test "$STAGE/bin/["
 # programs that go by what they are called as

@@ -55,6 +55,14 @@ def ext2(path, partition, tree=None, options=(), marked=True):
     subprocess.run(command + [path, f"{count // 2}k"], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
+def with_programs(directory):
+    """Makes card.img in a directory, with the programs in /usr/bin that user/on-card lists."""
+    tree, image = os.path.join(directory, "tree"), os.path.join(directory, "card.img")
+    shutil.copytree(os.path.join(BUILD, "user", "stage-card", "bin"), os.path.join(tree, "usr", "bin"))
+    ext2(image, partitioned(image)[1], tree)
+    return image
+
+
 def have_dosfstools():
     return os.path.exists("/usr/sbin/mkfs.fat") and os.path.exists("/usr/sbin/fsck.fat")
 
