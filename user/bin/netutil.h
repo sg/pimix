@@ -85,4 +85,13 @@ static inline int write_all(int fd, const void *buf, size_t n)
     return 0;
 }
 
+// Who a connection is from, for the log.
+static inline const char *net_peer(int sock)
+{
+    struct sockaddr_in from;
+    socklen_t size = sizeof from;
+
+    return getpeername(sock, (struct sockaddr *)&from, &size) < 0 ? "an unknown address" : inet_ntoa(from.sin_addr);
+}
+
 #endif

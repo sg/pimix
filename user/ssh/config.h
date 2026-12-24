@@ -8,7 +8,8 @@
 #define DROPBEAR_FUZZ 0
 #define DISABLE_ZLIB 1
 #define DISABLE_PAM 1
-#define DISABLE_SYSLOG 1
+// see pimix.c
+#define openlog pimix_openlog
 
 // there is no record of who is logged in
 #define DISABLE_LASTLOG 1

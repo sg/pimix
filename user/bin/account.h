@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <syslog.h>
 #include <termios.h>
 #include <unistd.h>
 
@@ -72,6 +73,16 @@ __attribute__((unused)) static int account_ask(const char *prompt, char *buf, si
         return -1;
     buf[strcspn(buf, "\n")] = 0;
     return 0;
+}
+
+// The terminal the program is used from, for the log.
+__attribute__((unused)) static const char *account_terminal(void)
+{
+    const char *name = ttyname(0);
+
+    if (!name)
+        return "no terminal";
+    return strncmp(name, "/dev/", 5) ? name : name + 5;
 }
 
 // Makes the process the user's, groups first, since only root can change groups.

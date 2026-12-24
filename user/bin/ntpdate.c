@@ -3,6 +3,7 @@
 #include <poll.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <syslog.h>
 #include <time.h>
 
 #include "netutil.h"
@@ -67,9 +68,17 @@ int main(int argc, char **argv)
                               .tv_nsec = (long)(ns % 1000000000) };
         char text[40];
 
-        if (!query_only && clock_settime(CLOCK_REALTIME, &t) < 0) {
-            perror("ntpdate: setting the clock");
-            return 1;
+        if (!query_only) {
+            struct timespec was;
+
+            clock_gettime(CLOCK_REALTIME, &was);
+            if (clock_settime(CLOCK_REALTIME, &t) < 0) {
+                perror("ntpdate: setting the clock");
+                return 1;
+            }
+            openlog("ntpdate", 0, LOG_DAEMON);
+            syslog(LOG_NOTICE, "the clock is set from %s, by %+lld seconds", inet_ntoa(to.sin_addr),
+                   (long long)(t.tv_sec - was.tv_sec));
         }
         strftime(text, sizeof text, "%Y-%m-%d %H:%M:%S", gmtime(&t.tv_sec));
         printf("%s UTC from %s%s\n", text, inet_ntoa(to.sin_addr), query_only ? "" : ", and the clock is set");

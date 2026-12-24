@@ -13,6 +13,7 @@
 #include <poll.h>
 #include <sys/stat.h>
 #include <sys/utsname.h>
+#include <syslog.h>
 #include <termios.h>
 #include <time.h>
 
@@ -247,12 +248,12 @@ static int update_file(const char *name)
     } else if (recorded && same(now, shipped)) {
         err = copy_file(new, now, now);
         if (!err)
-            printf("cardsetup: /etc/%s is updated\n", name);
+            syslog(LOG_NOTICE, "/etc/%s is updated", name);
     } else if (!same(now, new) && (recorded || !is_personal(name))) {
         snprintf(beside, sizeof beside, "%s.new", now);
         err = copy_file(new, beside, new);
         if (!err)
-            printf("cardsetup: /etc/%s is not this Pimix's, which is in /etc/%s.new\n", name, name);
+            syslog(LOG_NOTICE, "/etc/%s is not this Pimix's, which is in /etc/%s.new", name, name);
     }
     if (!err)
         err = copy_file(new, shipped, new);
@@ -376,6 +377,8 @@ int main(int argc, char **argv)
         fprintf(stderr, "cardsetup: only root can set a card up\n");
         return 1;
     }
+    // what is reported is for whoever is watching the start as well
+    openlog("cardsetup", LOG_PERROR, LOG_DAEMON);
     if (!card_is_in()) {
         if (!booting)
             fprintf(stderr, "cardsetup: nothing is mounted at " AT ", which is where a card's ext2 partition goes\n");

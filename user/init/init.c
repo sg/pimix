@@ -18,6 +18,7 @@
 #include <sys/reboot.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <syslog.h>
 #include <termios.h>
 #include <time.h>
 #include <unistd.h>
@@ -199,6 +200,9 @@ static void stop(int sig)
                                                 : RB_AUTOBOOT;
 
     write(1, going, sizeof going - 1);
+    openlog("init", 0, LOG_DAEMON);
+    syslog(LOG_NOTICE, how == RB_AUTOBOOT ? "restarting" : how == RB_BOOTSEL ? "restarting as a USB drive"
+                       : how == RB_POWER_OFF ? "switching off" : "stopping");
     // a shell that someone is typing at takes no notice of SIGTERM, but ends when its
     // terminal is said to have gone; a stopped program acts on neither until it continues
     kill(-1, SIGTERM);

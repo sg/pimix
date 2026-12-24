@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <syslog.h>
 
 #include "netutil.h"
 
@@ -121,8 +122,11 @@ static void begin(int sock, char **argv, int verbose)
         }
         posix_spawn_file_actions_destroy(&actions);
     }
-    if (refusal)
+    if (refusal) {
+        // without the name in front, which the log has already
+        syslog(LOG_WARNING, "%s refused: %.*s", net_peer(sock), (int)strcspn(refusal + 6, "\r"), refusal + 6);
         write(sock, refusal, strlen(refusal));
+    }
     close(sock);
 }
 
@@ -165,6 +169,8 @@ int main(int argc, char **argv)
     if (listener < 0 || have_key() < 0)
         return 1;
     fcntl(listener, F_SETFD, FD_CLOEXEC);
+    openlog("sshd", 0, LOG_DAEMON);
+    syslog(LOG_INFO, "waiting on port %s", optind < argc ? argv[optind] : "22");
     signal(SIGPIPE, SIG_IGN);
     // without SA_RESTART, so that accept() ends and what is left of the session is collected
     sigaction(SIGCHLD, &(struct sigaction){ .sa_handler = ended }, NULL);

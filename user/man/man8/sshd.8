@@ -41,7 +41,8 @@ The options are:
 .It Fl s
 Let users in by key only, and not by password.
 .It Fl v
-Say on standard error who connects and logs in, and who is refused.
+Say on standard error as well as in the log who connects and logs in, and who is
+refused.
 .It Fl w
 Do not let
 .Li root
@@ -73,6 +74,9 @@ is another machine.
 The keys that let a user in, one to a line.
 .It Pa /bin/dropbear
 What serves each connection.
+.It Pa /var/log/auth
+Who connected and logged in, and who was refused; see
+.Xr syslogd 8 .
 .It Pa /etc/rc.network
 Starts the servers that are to run whenever the network is up.
 .El

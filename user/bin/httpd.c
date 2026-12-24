@@ -13,10 +13,13 @@
 #include <strings.h>
 #include <sys/stat.h>
 #include <sys/time.h>
+#include <syslog.h>
 
 #include "netutil.h"
 
 static const char *root = "/var/www";
+// the status that the request being served was answered with, for the log, or 0
+static int answered;
 
 static const struct {
     const char *ending;
@@ -43,6 +46,7 @@ static const char *type_of(const char *path)
 
 static void answer(FILE *out, int status, const char *meaning, const char *type, long long length)
 {
+    answered = status;
     fprintf(out, "HTTP/1.0 %d %s\r\nServer: httpd (Pimix)\r\nConnection: close\r\nContent-Type: %s\r\n", status, meaning, type);
     if (length >= 0)
         fprintf(out, "Content-Length: %lld\r\n", length);
@@ -156,6 +160,7 @@ static void serve(int sock)
     int head, fd;
     ssize_t n;
 
+    answered = 0;
     if (!in || !out || !fgets(line, sizeof line, in) || sscanf(line, "%7s %899s", method, wanted) != 2)
         goto done;
     // the rest of what was asked is read and not used
@@ -176,6 +181,7 @@ static void serve(int sock)
 
         // without the slash, the links in a directory's page would lead to its parent's files
         if (wanted[strlen(wanted) - 1] != '/') {
+            answered = 301;
             fprintf(out, "HTTP/1.0 301 Moved Permanently\r\nLocation: %s/\r\nContent-Length: 0\r\n\r\n", wanted);
             goto done;
         }
@@ -201,6 +207,8 @@ static void serve(int sock)
     }
     close(fd);
 done:
+    if (answered)
+        syslog(LOG_INFO, "%s %d %s %s", net_peer(sock), answered, method, wanted);
     if (in)
         fclose(in);
     if (out)
@@ -237,6 +245,8 @@ int main(int argc, char **argv)
         }
     }
     signal(SIGPIPE, SIG_IGN);
+    openlog("httpd", 0, LOG_DAEMON);
+    syslog(LOG_INFO, "serving %s on port %s", root, port);
     for (;;) {
         // a browser that connects and then says nothing is not waited for for ever
         struct timeval patience = { .tv_sec = 10 };

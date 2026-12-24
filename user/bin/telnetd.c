@@ -10,6 +10,7 @@
 #include <spawn.h>
 #include <stdlib.h>
 #include <sys/wait.h>
+#include <syslog.h>
 
 #include "netutil.h"
 
@@ -167,6 +168,7 @@ static void begin(int sock)
     if (!s || openpty(&s->master, &slave, terminal, NULL, NULL) < 0) {
         static const char full[] = "telnetd: no terminal is free\r\n";
 
+        syslog(LOG_WARNING, "no terminal is free for a connection from %s", net_peer(sock));
         write(sock, full, sizeof full - 1);
         close(sock);
         return;
@@ -197,10 +199,13 @@ static void begin(int sock)
     posix_spawnattr_destroy(&attr);
     close(slave);
     if (err) {
+        syslog(LOG_ERR, "no room for a connection from %s: %s", net_peer(sock), strerror(err));
         close(s->master);
         close(sock);
         return;
     }
+    // login says who logged in on the terminal, and only this knows from where; root's log has both
+    syslog(LOG_AUTH | LOG_INFO, "%s is a connection from %s", terminal + 5, net_peer(sock));
     fcntl(s->master, F_SETFL, O_RDWR | O_NONBLOCK);
     fcntl(sock, F_SETFL, O_RDWR | O_NONBLOCK);
     s->sock = sock;
@@ -256,6 +261,8 @@ int main(int argc, char **argv)
     signal(SIGPIPE, SIG_IGN);
     for (int i = 0; i < SESSIONS; i++)
         sessions[i].sock = -1;
+    openlog("telnetd", 0, LOG_DAEMON);
+    syslog(LOG_INFO, "waiting on port %s", port);
 
     for (;;) {
         struct pollfd fds[1 + 2 * SESSIONS] = { { .fd = listener, .events = POLLIN } };

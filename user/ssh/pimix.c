@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/resource.h>
+#include <syslog.h>
 #include <termios.h>
 #include <unistd.h>
 
@@ -42,6 +43,14 @@ char *getpass(const char *prompt)
     fputc('\n', tty);
     fclose(tty);
     return got;
+}
+
+// Dropbear's messages are sshd's in the log. They go to standard error as well, which sshd has
+// lead nowhere unless it was asked to say who connects.
+void pimix_openlog(const char *ident, int options, int facility)
+{
+    (void)ident;
+    openlog("sshd", options | LOG_PERROR, facility);
 }
 
 // What /etc/shadow has for the user, or NULL for one it does not have.

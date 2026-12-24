@@ -145,6 +145,8 @@ int main(int argc, char **argv)
         fprintf(stderr, "adduser: %s: %s\n", home, strerror(errno));
     else if (chown(home, uid, uid) < 0)
         fprintf(stderr, "adduser: %s: %s\n", home, strerror(errno));
+    openlog("adduser", 0, LOG_AUTH);
+    syslog(LOG_NOTICE, "%s is a new user, number %u", name, uid);
     printf("%s is user %u, with %s for a home\n", name, uid, home);
     execl("/bin/passwd", "passwd", name, (char *)NULL);
     perror("adduser: /bin/passwd");

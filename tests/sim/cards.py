@@ -109,3 +109,17 @@ def ext2_state(path, partition):
 def ext2_file(path, partition, name):
     """The contents of a file in the file system in a partition, as debugfs reads them."""
     return _on_partition(path, partition, ["/usr/sbin/debugfs", "-R", f"cat {name}"]).stdout
+
+
+def ext2_damage(path, partition, *requests):
+    """Has debugfs make changes to the file system in a partition."""
+    start, count = partition
+    with tempfile.NamedTemporaryFile() as part, open(path, "r+b") as image:
+        image.seek(start * SECTOR)
+        part.write(image.read(count * SECTOR))
+        part.flush()
+        for request in requests:
+            subprocess.run(["/usr/sbin/debugfs", "-w", "-R", request, part.name], check=True, capture_output=True)
+        with open(part.name, "rb") as changed:
+            image.seek(start * SECTOR)
+            image.write(changed.read())

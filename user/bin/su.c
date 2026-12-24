@@ -27,7 +27,12 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    const struct passwd *pw = getpwnam(name);
+    const struct passwd *pw = getpwuid(getuid());
+    char from[32];
+
+    snprintf(from, sizeof from, "%s", pw ? pw->pw_name : "an unknown user");
+    openlog("su", 0, LOG_AUTH);
+    pw = getpwnam(name);
 
     if (!pw) {
         fprintf(stderr, "su: there is no user %s\n", name);
@@ -37,18 +42,21 @@ int main(int argc, char **argv)
         // An account without a password is open only at a terminal's login prompt: here it
         // would let every user in.
         if (account_hash(name, hash, sizeof hash) < 0 || !hash[0]) {
+            syslog(LOG_WARNING, "%s refused as %s on %s: no password is set", from, name, account_terminal());
             fprintf(stderr, "su: %s has no password, so nobody else can become %s\n", name, name);
             return 1;
         }
         if (account_ask("Password: ", typed, sizeof typed) < 0)
             return 1;
         if (!account_check(hash, typed)) {
+            syslog(LOG_WARNING, "%s refused as %s on %s: wrong password", from, name, account_terminal());
             sleep(2);
             fprintf(stderr, "su: that is not the password of %s\n", name);
             return 1;
         }
         memset(typed, 0, sizeof typed);
     }
+    syslog(LOG_INFO, "%s became %s on %s", from, name, account_terminal());
     if (account_become(pw) < 0) {
         perror("su");
         return 1;

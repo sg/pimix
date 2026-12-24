@@ -31,6 +31,7 @@ int main(int argc, char **argv)
     if (optind < argc)
         snprintf(name, sizeof name, "%s", argv[optind]);
     gethostname(host, sizeof host);
+    openlog("login", 0, LOG_AUTH);
 
     for (int attempt = 0; attempt < TRIES; attempt++) {
         if (!name[0]) {
@@ -58,6 +59,11 @@ int main(int argc, char **argv)
             memset(typed, 0, sizeof typed);
         }
         if (!ok) {
+            // a name that is no user's may be a password typed too soon, and is not put in the log
+            if (pw)
+                syslog(LOG_WARNING, "%s refused on %s: wrong password", name, account_terminal());
+            else
+                syslog(LOG_WARNING, "refused on %s: no such user", account_terminal());
             // slows down whoever is guessing
             sleep(2);
             puts("Login incorrect");
@@ -65,6 +71,7 @@ int main(int argc, char **argv)
             continue;
         }
 
+        syslog(LOG_INFO, "%s logged in on %s", name, account_terminal());
         // the terminal is the user's for as long as the session lasts
         if (fchown(0, pw->pw_uid, pw->pw_gid) < 0 || fchmod(0, 0600) < 0)
             perror("login: the terminal");

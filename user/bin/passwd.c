@@ -36,8 +36,10 @@ int main(int argc, char **argv)
     char name[64], hash[HASH_MAX] = "", typed[128], again[128], grains[17], line[HASH_MAX + 80];
     const struct passwd *me = getpwuid(getuid());
     const char *kept = NULL;
+    char by[32];
     int opt, how = 0;
 
+    snprintf(by, sizeof by, "%s", me ? me->pw_name : "an unknown user");
     while ((opt = getopt(argc, argv, "dl")) != -1) {
         if (opt == '?' || how)
             return usage();
@@ -64,6 +66,7 @@ int main(int argc, char **argv)
         return 1;
     }
     account_hash(name, hash, sizeof hash);
+    openlog("passwd", 0, LOG_AUTH);
 
     if (how == 'd') {
         kept = "";
@@ -75,6 +78,7 @@ int main(int argc, char **argv)
             if (account_ask("Current password: ", typed, sizeof typed) < 0)
                 return 1;
             if (!account_check(hash, typed)) {
+                syslog(LOG_WARNING, "%s refused on %s: wrong password", name, account_terminal());
                 sleep(2);
                 fprintf(stderr, "passwd: that is not the password\n");
                 return 1;
@@ -111,6 +115,8 @@ int main(int argc, char **argv)
             perror("passwd: " SHADOW);
         return 1;
     }
+    syslog(LOG_NOTICE, how == 'd' ? "%s has no password now, by %s" : how == 'l' ? "%s is locked, by %s" : "the password of %s is changed, by %s",
+           name, by);
     printf(how == 'd' ? "%s has no password now\n" : how == 'l' ? "%s is locked\n" : "the password of %s is changed\n", name);
     return 0;
 }

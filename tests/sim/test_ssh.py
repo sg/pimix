@@ -18,6 +18,7 @@ import time
 import unittest
 
 from board import BOARD
+from test_log import WRITE, card_with_var
 from test_network import PROMPT, NetworkCase, free_port
 
 SSHD = "/usr/sbin/sshd"
@@ -269,6 +270,26 @@ class SshdTest(NetworkCase):
         self.start_sshd("-w")
         self.refused("root", "id")
         self.refused("root", "id", password=PASSWORD)
+
+    def test_what_is_logged(self):
+        self.sim.close()
+        self.start(card_with_var(self.dir))
+        self.join()
+        self.take_key("/root")
+        self.set_password("adduser bob", PASSWORD)
+        self.start_sshd()
+        self.refused("bob", "id", password="not-the-one")
+        self.assertEqual(self.run_ssh("bob", "id -un", password=PASSWORD).stdout, b"bob\n")
+        self.assertEqual(self.run_ssh("root", "id -un").stdout, b"root\n")
+        time.sleep(1)
+        self.command(WRITE)
+        said = self.command("cut -d ' ' -f 3- /var/log/auth")
+        self.assertRegex(said, r"(?m)^sshd\[\d+\]: Child connection from [\d.]+:\d+$")
+        self.assertRegex(said, r"(?m)^sshd\[\d+\]: Bad password attempt for 'bob' from [\d.]+:\d+$")
+        self.assertRegex(said, r"(?m)^sshd\[\d+\]: Password auth succeeded for 'bob' from [\d.]+:\d+$")
+        self.assertRegex(said, r"(?m)^sshd\[\d+\]: Pubkey auth succeeded for 'root' with .* from [\d.]+:\d+$")
+        self.assertRegex(said, r"(?m)^sshd\[\d+\]: Exit \(root\) from ")
+        self.assertIn("sshd: waiting on port 22\n", self.command("cat /var/log/messages"))
 
     def test_much_data(self):
         self.take_key("/root")

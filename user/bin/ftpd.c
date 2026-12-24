@@ -194,10 +194,16 @@ static void log_in(const char *password)
 
     // an account without a password is open only at a terminal of this machine
     if (!pw || account_hash(user, hash, sizeof hash) < 0 || !account_check(hash, password)) {
+        // a name that is no user's may be a password typed too soon, and is not put in the log
+        if (pw)
+            syslog(LOG_WARNING, "%s refused from %s", user, net_peer(0));
+        else
+            syslog(LOG_WARNING, "refused from %s: no such user", net_peer(0));
         sleep(2);
         reply("530 That name and password do not go together");
         return;
     }
+    syslog(LOG_INFO, "%s logged in from %s", user, net_peer(0));
     if (account_become(pw) < 0) {
         reply("530 Could not become %s: %s", user, strerror(errno));
         return;
@@ -219,6 +225,7 @@ static int session(void)
     if (!control)
         return 1;
     signal(SIGPIPE, SIG_IGN);
+    openlog("ftpd", 0, LOG_AUTH);
     reply("220 Pimix ftpd");
     for (;;) {
         struct pollfd p = { .fd = 0, .events = POLLIN };
@@ -334,6 +341,8 @@ int main(int argc, char **argv)
     if (listener < 0)
         return 1;
     fcntl(listener, F_SETFD, FD_CLOEXEC);
+    openlog("ftpd", 0, LOG_DAEMON);
+    syslog(LOG_INFO, "waiting on port %s", port);
     for (;;) {
         struct pollfd p = { .fd = listener, .events = POLLIN };
         // the wait ends every second so that copies that have finished are collected
@@ -353,6 +362,7 @@ int main(int argc, char **argv)
             static const char busy[] = "421 No room for another connection\r\n";
 
             write(sock, busy, sizeof busy - 1);
+            syslog(LOG_ERR, "no room for a connection from %s", net_peer(sock));
         }
         posix_spawn_file_actions_destroy(&actions);
         close(sock);
