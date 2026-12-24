@@ -5,5 +5,7 @@
 
 // left out of the C library's header
 int getgroups(int room, gid_t groups[]);
+int setresuid(uid_t real, uid_t effective, uid_t saved);
+int setresgid(gid_t real, gid_t effective, gid_t saved);
 
 #endif

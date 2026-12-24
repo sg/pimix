@@ -134,3 +134,5 @@ vfork:
     syscall resolve, SYS_resolve
     syscall setgroups, SYS_setgroups
     syscall getgroups, SYS_getgroups
+    syscall setresuid, SYS_setresuid
+    syscall setresgid, SYS_setresgid

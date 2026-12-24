@@ -37,6 +37,26 @@ int setgid(gid_t gid)
     return (int)__result(__sys_setgid(gid));
 }
 
+int setresuid(uid_t real, uid_t effective, uid_t saved)
+{
+    return (int)__result(__sys_setresuid(real, effective, saved));
+}
+
+int setresgid(gid_t real, gid_t effective, gid_t saved)
+{
+    return (int)__result(__sys_setresgid(real, effective, saved));
+}
+
+int seteuid(uid_t uid)
+{
+    return setresuid((uid_t)-1, uid, (uid_t)-1);
+}
+
+int setegid(gid_t gid)
+{
+    return setresgid((gid_t)-1, gid, (gid_t)-1);
+}
+
 int setgroups(int count, const gid_t *groups)
 {
     return (int)__result(__sys_setgroups((unsigned)count, (const uint32_t *)groups));

@@ -159,6 +159,12 @@ static void one_pass(void)
     CHECK(pid > 0, "/bin/signals did not start: %d", pid);
     status = pid > 0 ? ended(pid) : -1;
     CHECK(status == STATUS_EXITED(0), "signals ended with %#x", (unsigned)status);
+
+    static const char *const ids_argv[] = { "ids", NULL };
+    pid = process_spawn("/bin/ids", ids_argv, path_env, NULL, 0, NULL);
+    CHECK(pid > 0, "/bin/ids did not start: %d", pid);
+    process_wait(pid, &status, 0);
+    CHECK(status == STATUS_EXITED(0), "ids ended with %#x", (unsigned)status);
     pid = process_spawn("/bin/nothing", hello_argv, no_env, NULL, 0, NULL);
     CHECK(pid == -ENOENT, "a file that is not there was started: %d", pid);
     pid = process_spawn("/bin/hello", many, no_env, NULL, 0, NULL);

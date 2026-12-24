@@ -4,12 +4,13 @@
 #include <stdint.h>
 
 // Who a process is. It has two users: the one who started it, and the one it acts as, who
-// is another while it runs a program whose file has the set-user-id bit. Groups likewise.
+// is another while it runs a program whose file has the set-user-id bit. A third, the saved one,
+// lets it act as somebody else for a while and then go back. Groups likewise.
 #define CRED_GROUPS_MAX 8
 
 struct cred {
-    uint32_t uid, euid;
-    uint32_t gid, egid;
+    uint32_t uid, euid, suid;
+    uint32_t gid, egid, sgid;
     // the other groups the user belongs to
     uint32_t groups[CRED_GROUPS_MAX];
     uint32_t group_count;

@@ -47,6 +47,7 @@ class ProcessTest(unittest.TestCase):
             # the programs that test files and start other programs, run from the boot archive
             self.assertIn("files: 0 failures", out)
             self.assertIn("spawn: 0 failures", out)
+            self.assertIn("ids: 0 failures", out)
             self.assertRegex(out, r"hello: pid \d+, parent \d+, 1 arguments, called renamed")
 
     def test_protection(self):

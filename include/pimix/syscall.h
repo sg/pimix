@@ -103,7 +103,9 @@
 
 #define SYS_setgroups     103
 #define SYS_getgroups     104
+#define SYS_setresuid     105
+#define SYS_setresgid     106
 
-#define SYS_COUNT         105
+#define SYS_COUNT         107
 
 #endif

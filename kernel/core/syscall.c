@@ -561,7 +561,7 @@ SYSCALL(setuid)
         c->uid = a0;
     else if (a0 != c->uid)
         return -EPERM;
-    c->euid = a0;
+    c->euid = c->suid = a0;
     return 0;
 }
 
@@ -573,8 +573,39 @@ SYSCALL(setgid)
         c->gid = a0;
     else if (a0 != c->gid)
         return -EPERM;
-    c->egid = a0;
+    c->egid = c->sgid = a0;
     return 0;
+}
+
+// Sets the real, effective and saved id, in that order; all ones leaves one as it is. Any but
+// root can only choose from the three it has.
+static long set_three(uint32_t *real, uint32_t *effective, uint32_t *saved, const uint32_t to[3])
+{
+    for (int i = 0; i < 3 && !cred_root(); i++) {
+        if (to[i] != UINT32_MAX && to[i] != *real && to[i] != *effective && to[i] != *saved)
+            return -EPERM;
+    }
+    if (to[0] != UINT32_MAX)
+        *real = to[0];
+    if (to[1] != UINT32_MAX)
+        *effective = to[1];
+    if (to[2] != UINT32_MAX)
+        *saved = to[2];
+    return 0;
+}
+
+SYSCALL(setresuid)
+{
+    struct cred *c = &current_task->proc->cred;
+
+    return set_three(&c->uid, &c->euid, &c->suid, (const uint32_t[]){ a0, a1, a2 });
+}
+
+SYSCALL(setresgid)
+{
+    struct cred *c = &current_task->proc->cred;
+
+    return set_three(&c->gid, &c->egid, &c->sgid, (const uint32_t[]){ a0, a1, a2 });
 }
 
 SYSCALL(setgroups)
@@ -886,6 +917,8 @@ static const syscall_fn table[SYS_COUNT] = {
 #endif
     [SYS_setgroups] = sys_setgroups,
     [SYS_getgroups] = sys_getgroups,
+    [SYS_setresuid] = sys_setresuid,
+    [SYS_setresgid] = sys_setresgid,
     [SYS_getdents] = sys_getdents,
     [SYS_chdir] = sys_chdir,
     [SYS_fchdir] = sys_fchdir,

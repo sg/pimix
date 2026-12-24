@@ -447,6 +447,9 @@ static void image_install(struct process *p, struct task *t, const struct image 
         p->cred.euid = im->uid;
     if (im->set_gid)
         p->cred.egid = im->gid;
+    // whoever the program before this one could have gone back to being, this one cannot
+    p->cred.suid = p->cred.euid;
+    p->cred.sgid = p->cred.egid;
 
     memset(&t->uregs, 0, sizeof t->uregs);
     // r9 holds the address of the program's data for as long as it runs
