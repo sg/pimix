@@ -13,7 +13,7 @@ from board import BOARD, BUILD
 from simulator import Simulator
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-TREE = os.path.join(BUILD, "card")
+TREE = os.path.join(BUILD, "card", "mnt", "sd")
 SBASE = os.path.join(REPO, "third_party", "sbase")
 LIBSBASE = os.path.join(BUILD, "user", "sbase", "libsbase.a")
 PROMPT = r"(?m)^/\S* # $"

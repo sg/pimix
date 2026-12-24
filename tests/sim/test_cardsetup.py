@@ -197,15 +197,21 @@ class NewFirmwareTest(CardSetupCase):
 @unittest.skipUnless(cards.have_dosfstools(), "mkfs.fat is not installed")
 class MkcardTest(CardSetupCase):
     def test_a_card_that_is_ready(self):
+        card = os.path.join(self.dir, "card")
+        self.tree = os.path.join(card, "mnt", "sd")
         self.put("home/note", "\n")
+        self.put("../fat/pico2-apps/a long name.uf2", "firmware\n" * 1000)
+        self.put("../fat/SHORT.TXT", "short\n")
         subprocess.run([sys.executable, os.path.join(REPO, "tools", "mkcard"), "-s", "64", "-f", "40",
-                        "--system", os.path.join(BUILD, "user", "stage"), self.image, self.tree],
+                        "--system", os.path.join(BUILD, "user", "stage"), self.image, card],
                        check=True, stdout=subprocess.DEVNULL)
         self.assertFalse(os.path.exists(os.path.join(self.tree, "etc")))
         said = self.start(self.image)
         self.assertNotIn("Keep them", said)
         self.assertNotIn("cardsetup:", said)
         self.assertEqual(sorted(self.mounted()), ["etc", "root"])
+        self.assertEqual(self.command("cd /mnt/fat; ls; ls pico2-apps; cat SHORT.TXT; wc -c < 'pico2-apps/a long name.uf2'; cd").split(),
+                         "SHORT.TXT pico2-apps a long name.uf2 short 9000".split())
         self.assertRegex(self.mark(), r"^format=1\nversion=\S+\ncreated=\d{4}-\d\d-\d\d\netc=card\nroot=card\n$")
         self.assertRegex(self.command("ls -l /etc/shadow; ls -ld /mnt/sd/root"), r"^-rw------- .*\ndrwx------ .*\n$")
 

@@ -24,8 +24,8 @@ usage() {
     echo "  all    - build for every board there is, each in a directory of its own"
     echo "  clean  - remove $BUILD_DIR"
     echo "  test   - build, then run the host tests and the simulator tests"
-    echo "  card   - make $BUILD_DIR/card.img, an SD card image for picocalc-sim's --card or a real"
-    echo "           card, with the C compiler and what it needs"
+    echo "  card   - make what goes on the SD card: $BUILD_DIR/card.img, an image for picocalc-sim's --card"
+    echo "           or a real card, and $BUILD_DIR/$IMAGE-update.tar, to unpack on a running Pimix"
     echo ""
     echo "Set PIMIX_BOARD to pico2w to build for the Raspberry Pi Pico 2 W, in build-pico2w."
     echo "Set DEPLOY to a directory to have the UF2 copied there after a build."
@@ -58,12 +58,18 @@ build_all() {
     ls -l $images
 }
 
-# The compiler that runs on Pimix, with its headers and libraries, laid out in $BUILD_DIR/card
-# as they go on the SD card's ext2 partition, which Pimix mounts at /mnt/sd and uses as /usr.
+# What goes on the SD card, laid out in $BUILD_DIR/card as Pimix sees it: mnt/fat and mnt/sd.
 card_tree() {
     build
     make -C "$BUILD_DIR" pimix_card_tree
-    mkdir -p "$BUILD_DIR/card/home" "$BUILD_DIR/card/usr/bin" "$BUILD_DIR/card/var"
+}
+
+# The files are root's, or they would belong to whichever user of the PicoCalc has the number of
+# whoever built them. Directories are left out, so that the ones on the card stay as they are.
+update_tar() {
+    (cd "$BUILD_DIR/card" && find mnt ! -type d | LC_ALL=C sort) |
+        tar -C "$BUILD_DIR/card" --format=gnu --owner=root:0 --group=root:0 --mode=u=rwX,go=rX --no-recursion \
+            -T - -cf "$BUILD_DIR/$IMAGE-update.tar"
 }
 
 # The tests of the programs that make and check file systems and partition tables, and of the
@@ -87,6 +93,6 @@ case "${1:-build}" in
     image) echo "$BUILD_DIR/$IMAGE.uf2" ;;
     clean) rm -rf "$BUILD_DIR" ;;
     test)  card_tree; tests/host/run.sh; tools_tests; tests/sh/run.sh; python3 -m unittest discover -s tests/sim -v ;;
-    card)  card_tree; tools/mkcard --system "$BUILD_DIR/user/stage" "$BUILD_DIR/card.img" "$BUILD_DIR/card" ;;
+    card)  card_tree; update_tar; tools/mkcard --system "$BUILD_DIR/user/stage" "$BUILD_DIR/card.img" "$BUILD_DIR/card" ;;
     *)     usage ;;
 esac

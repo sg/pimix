@@ -83,9 +83,10 @@ plus2w) BUILD=$ROOT/build; UF2=pimix-pim2w.uf2 ;;
 pico2w) BUILD=$ROOT/build-pico2w; UF2=pimix-pico2w.uf2 ;;
 *) usage ;;
 esac
-TREE=$BUILD/card
+TREE=$BUILD/card/mnt/sd
+FAT=$BUILD/card/mnt/fat
 STAGE=$BUILD/user/stage
-if [ ! -f "$BUILD/$UF2" ] || [ ! -d "$TREE/usr/bin" ] || [ ! -d "$STAGE/etc" ]; then
+if [ ! -f "$FAT/pico2-apps/$UF2" ] || [ ! -d "$TREE/usr/bin" ] || [ ! -d "$STAGE/etc" ]; then
     fail "$BUILD is not complete; run ./build.sh card first (PIMIX_BOARD=pico2w ./build.sh card for the Pico 2 W)"
 fi
 
@@ -174,12 +175,12 @@ unmount_all() {
 put_uf2() {
     mkdir -p "$work/fat/pico2-apps"
     # by way of another file, so that a card taken out too soon keeps the UF2 it had
-    cp "$BUILD/$UF2" "$work/fat/pico2-apps/$UF2.part"
+    cp "$FAT/pico2-apps/$UF2" "$work/fat/pico2-apps/$UF2.part"
     sync -f "$work/fat"
     mv -f "$work/fat/pico2-apps/$UF2.part" "$work/fat/pico2-apps/$UF2"
 }
 
-# Copies build/card/usr, whose files belong to whoever built them, as root's.
+# Copies build/card/mnt/sd/usr, whose files belong to whoever built them, as root's.
 put_usr() {
     (cd "$TREE" && find usr ! -type d | sort) > "$work/files"
     if [ -f "$work/ext2/$LIST" ]; then

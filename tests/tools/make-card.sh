@@ -20,7 +20,7 @@ check() {
 }
 
 # a copy with a build directory beside it, so that nothing depends on what has been built here
-mkdir -p "$work/tools" "$work/build/card/usr/bin" "$work/build/user/stage/etc"
+mkdir -p "$work/tools" "$work/build/card/mnt/sd/usr/bin" "$work/build/card/mnt/fat/pico2-apps" "$work/build/user/stage/etc"
 cp "$repo/tools/make-card.sh" "$work/tools/"
 said() {
     "$work/tools/make-card.sh" "$@" < /dev/null 2>&1 | tail -n 1
@@ -30,7 +30,7 @@ check "no device" "$(said | cut -c1-11)" "usage: sudo"
 check "two devices" "$(said /dev/one /dev/two | cut -c1-11)" "usage: sudo"
 check "an unknown board" "$(said -b pico9 /dev/one | cut -c1-11)" "usage: sudo"
 check "nothing built" "$(said /dev/one)" "make-card: $work/build is not complete; run ./build.sh card first (PIMIX_BOARD=pico2w ./build.sh card for the Pico 2 W)"
-touch "$work/build/pimix-pim2w.uf2"
+touch "$work/build/card/mnt/fat/pico2-apps/pimix-pim2w.uf2"
 check "no such device" "$(said /dev/nothing)" "make-card: /dev/nothing is not a disk"
 touch "$work/file"
 check "a file" "$(said "$work/file")" "make-card: $work/file is not a disk"

@@ -244,17 +244,22 @@ endfunction()
 # The files the system starts with, which the kernel image carries.
 add_subdirectory(user)
 
-# The compiler that runs on Pimix, with the headers and libraries it needs, the programs that
-# user/on-card lists and the manual pages, laid out in build/card as they go on the SD card. The compiler is 1.8 MB, which the
-# kernel image has no room for. Which of sbase's pages go there depends on which of its
-# utilities were built, so the archive of the system's files is made first.
+# What goes on the SD card, laid out in build/card as Pimix sees the card, so that it can also be
+# unpacked over the root of a running system: the UF2 in mnt/fat, and in mnt/sd the compiler that
+# runs on Pimix, with the headers and libraries it needs, the programs that user/on-card lists and
+# the manual pages. The compiler is 1.8 MB, which the kernel image has no room for. Which of sbase's
+# pages go there depends on which of its utilities were built, so the archive of the system's files
+# is made first.
+set(PIMIX_CARD ${CMAKE_BINARY_DIR}/card)
 add_custom_target(pimix_card_tree
     COMMAND ${CMAKE_COMMAND} -E env PIMIX_SYSROOT=${PIMIX_SYSROOT}
-            ${CMAKE_SOURCE_DIR}/user/cc/build.sh ${CMAKE_BINARY_DIR}/cc ${CMAKE_BINARY_DIR}/card
-    COMMAND ${CMAKE_COMMAND} -E rm -rf ${CMAKE_BINARY_DIR}/card/usr/bin
-    COMMAND ${CMAKE_COMMAND} -E copy_directory ${PIMIX_BOOTFS_STAGE}-card/bin ${CMAKE_BINARY_DIR}/card/usr/bin
-    COMMAND ${CMAKE_SOURCE_DIR}/user/man/install.sh ${CMAKE_BINARY_DIR}/card ${CMAKE_BINARY_DIR}/user/sbase/bin
-    DEPENDS pimix_lib pimix_libc pimix_bootfs
+            ${CMAKE_SOURCE_DIR}/user/cc/build.sh ${CMAKE_BINARY_DIR}/cc ${PIMIX_CARD}/mnt/sd
+    COMMAND ${CMAKE_COMMAND} -E rm -rf ${PIMIX_CARD}/mnt/sd/usr/bin ${PIMIX_CARD}/mnt/fat
+    COMMAND ${CMAKE_COMMAND} -E copy_directory ${PIMIX_BOOTFS_STAGE}-card/bin ${PIMIX_CARD}/mnt/sd/usr/bin
+    COMMAND ${CMAKE_SOURCE_DIR}/user/man/install.sh ${PIMIX_CARD}/mnt/sd ${CMAKE_BINARY_DIR}/user/sbase/bin
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${PIMIX_CARD}/mnt/fat/pico2-apps ${PIMIX_CARD}/mnt/sd/home ${PIMIX_CARD}/mnt/sd/var
+    COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_BINARY_DIR}/${PIMIX_IMAGE}.uf2 ${PIMIX_CARD}/mnt/fat/pico2-apps
+    DEPENDS pimix pimix_lib pimix_libc pimix_bootfs
     COMMENT "Building the C compiler and laying out the files for the SD card"
     VERBATIM)
 set_source_files_properties(kernel/bootfs_image.S PROPERTIES

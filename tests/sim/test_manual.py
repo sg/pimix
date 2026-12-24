@@ -11,7 +11,7 @@ import cards
 from board import BUILD
 from simulator import REPO, UF2, Simulator
 
-TREE = os.path.join(BUILD, "card")
+TREE = os.path.join(BUILD, "card", "mnt", "sd")
 SAMPLES = os.path.join(REPO, "tests", "tools", "man")
 PAGES = os.path.join(TREE, "usr", "share", "man")
 SERIAL_PROMPT = r"(?m)^/\S* # $"

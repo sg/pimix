@@ -5,11 +5,12 @@
 
 The image has a partition table with two partitions: a FAT32 one of -f megabytes (half the
 card unless given), which is where the PicoCalc's boot loader looks for programs and which a
-PC reads, and an ext2 one that takes the rest, which Pimix mounts at /mnt/sd. The files of
-DIRECTORY go into the ext2 partition; without one it gets empty home, root, usr/bin and var
-directories, which Pimix then uses as /home, /root, /usr and /var. As in the archive mkbootfs makes, everything is
-owned by root, and a file that anyone may execute gets mode 755 and any other 644, whatever
-else its mode says here; the directory root gets 700, as root's home.
+PC reads, and an ext2 one that takes the rest, which Pimix mounts at /mnt/sd. DIRECTORY, such as
+build/card, is laid out as Pimix sees the card: what is in its mnt/fat goes into the first partition
+and what is in its mnt/sd into the second. Without one the second gets empty home, root, usr/bin and
+var directories, which Pimix then uses as /home, /root, /usr and /var. As in the archive mkbootfs
+makes, everything is owned by root, and a file that anyone may execute gets mode 755 and any other
+644, whatever else its mode says here; the directory root gets 700, as root's home.
 
 STAGE is a directory with what goes into the firmware, such as build/user/stage. With it the card
 also gets the etc there and a root directory, and a file .pimix that has Pimix use them as /etc and /root.
@@ -51,6 +52,126 @@ def run(command):
         fail(f"{os.path.basename(command[0])} failed:\n{done.stdout}{done.stderr}".rstrip())
 
 
+def short_name(name, taken):
+    """The eleven characters that a FAT directory has for a name, and whether they are all of it."""
+    allowed = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!#$%&'()-@^_`{}~"
+    stem, _, ending = name.upper().rpartition(".") if "." in name.strip(".") else (name.upper(), "", "")
+    plain_stem = "".join(c for c in stem if c in allowed)
+    plain_ending = "".join(c for c in ending if c in allowed)[:3]
+    if (plain_stem, plain_ending) == (stem, ending) and len(stem) <= 8 and name == name.upper():
+        short = f"{stem:8}{ending:3}"
+        if short not in taken:
+            return short, True
+    for i in range(1, 10000):
+        tail = f"~{i}"
+        short = f"{plain_stem[:8 - len(tail)] + tail:8}{plain_ending:3}"
+        if short not in taken:
+            return short, False
+    fail(f"{name}: too many names like it in one directory")
+
+
+def fat_entry(name, taken, attributes, cluster, size, when):
+    """A file's or directory's entries in a FAT directory, the ones with its long name first."""
+    short, whole = short_name(name, taken)
+    taken.add(short)
+    day = max(when.year - 1980, 0) << 9 | when.month << 5 | when.day
+    time = when.hour << 11 | when.minute << 5 | when.second // 2
+    entry = struct.pack("<11sBBBHHHHHHHI", short.encode(), attributes, 0, 0, time, day, day, cluster >> 16, time, day,
+                        cluster & 0xffff, size)
+    if whole:
+        return entry
+    checksum = 0
+    for byte in short.encode():
+        checksum = ((checksum & 1) << 7 | checksum >> 1) + byte & 0xff
+    text = name.encode("utf-16-le")
+    if len(text) % 26:
+        text += b"\0\0"
+        text += b"\xff" * (-len(text) % 26)
+    count = len(text) // 26
+    before = b""
+    for i in range(count, 0, -1):
+        part = text[26 * (i - 1):26 * i]
+        before += struct.pack("<B10sBBB12sH4s", i | (0x40 if i == count else 0), part[:10], 0x0f, 0, checksum, part[10:22], 0,
+                              part[22:])
+    return before + entry
+
+
+def fat_entry_dots(cluster, parent, when):
+    """The two entries that every FAT directory but the root begins with."""
+    return b"".join(struct.pack("<11sBBBHHHHHHHI", name, 0x10, 0, 0, 0, 0, 0, at >> 16,
+                                when.hour << 11 | when.minute << 5 | when.second // 2,
+                                max(when.year - 1980, 0) << 9 | when.month << 5 | when.day, at & 0xffff, 0)
+                    for name, at in ((b".          ", cluster), (b"..         ", parent)))
+
+
+def fill_fat(path, start, tree):
+    """Puts the files of a directory in the FAT32 file system at a sector of an image, which mkfs.fat
+    has just made and which is therefore empty."""
+    with open(path, "r+b") as image:
+        image.seek(start * SECTOR)
+        boot = image.read(SECTOR)
+        per_cluster, reserved, copies = struct.unpack_from("<BHB", boot, 13)
+        sectors, fat_sectors = struct.unpack_from("<II", boot, 32)
+        root, info = struct.unpack_from("<IH", boot, 44)
+        first_data = reserved + copies * fat_sectors
+        clusters = (sectors - first_data) // per_cluster
+        cluster_size = per_cluster * SECTOR
+        image.seek((start + reserved) * SECTOR)
+        fat = bytearray(image.read(fat_sectors * SECTOR))
+        free = root + 1
+
+        def store(data, first=None):
+            """Writes data in the next free clusters, or from the one given on; returns the first."""
+            nonlocal free
+            count = max((len(data) + cluster_size - 1) // cluster_size, 1)
+            chain = [first] if first else []
+            more = count - len(chain)
+            if free + more > clusters + 2:
+                fail("the FAT32 partition is too small for its files")
+            chain += range(free, free + more)
+            free += more
+            for i, cluster in enumerate(chain):
+                struct.pack_into("<I", fat, 4 * cluster, chain[i + 1] if i + 1 < count else 0x0fffffff)
+                image.seek((start + first_data + (cluster - 2) * per_cluster) * SECTOR)
+                image.write(data[i * cluster_size:(i + 1) * cluster_size].ljust(cluster_size, b"\0"))
+            return chain[0]
+
+        def entries(directory, taken):
+            found = b""
+            for name in sorted(os.listdir(directory)):
+                item = os.path.join(directory, name)
+                when = datetime.datetime.fromtimestamp(os.stat(item).st_mtime)
+                if os.path.isdir(item):
+                    # a directory begins with itself and the one it is in, which is 0 for the root;
+                    # their places are known only once all is stored, so the two are filled in at the end
+                    inner = entries(item, set())
+                    dots = fat_entry_dots(0, 0, when)
+                    cluster = store(dots + inner)
+                    parents.append((cluster, item))
+                    places[item] = cluster
+                    found += fat_entry(name, taken, 0x10, cluster, 0, when)
+                else:
+                    with open(item, "rb") as f:
+                        data = f.read()
+                    found += fat_entry(name, taken, 0x20, store(data) if data else 0, len(data), when)
+            return found
+
+        parents, places = [], {}
+        # the name of the file system is an entry of the root directory
+        image.seek((start + first_data + (root - 2) * per_cluster) * SECTOR)
+        label = image.read(32)
+        store((label if label[0] else b"") + entries(tree, set()), root)
+        for cluster, item in parents:
+            when = datetime.datetime.fromtimestamp(os.stat(item).st_mtime)
+            image.seek((start + first_data + (cluster - 2) * per_cluster) * SECTOR)
+            image.write(fat_entry_dots(cluster, places.get(os.path.dirname(item), 0), when))
+        for copy in range(copies):
+            image.seek((start + reserved + copy * fat_sectors) * SECTOR)
+            image.write(fat)
+        image.seek((start + info) * SECTOR + 488)
+        image.write(struct.pack("<II", clusters + 2 - free, free))
+
+
 def add_system(stage, tree):
     """Puts the system's etc and root in the directory, and what says that they are to be used."""
     shutil.copytree(os.path.join(stage, "etc"), os.path.join(tree, "etc"), dirs_exist_ok=True)
@@ -79,7 +200,7 @@ def main():
     parser.add_argument("--label", default="PIMIX", help="the name of the FAT32 partition, and of the ext2 one in small letters")
     parser.add_argument("--system", metavar="STAGE", help="also put the etc of this directory and a root on the card")
     parser.add_argument("image")
-    parser.add_argument("directory", nargs="?", help="what the ext2 partition is to hold")
+    parser.add_argument("directory", nargs="?", help="what the card is to hold, in mnt/fat and mnt/sd")
     args = parser.parse_args()
 
     fat_megabytes = args.fat if args.fat is not None else args.size // 2
@@ -91,6 +212,8 @@ def main():
     for directory in (args.directory, args.system):
         if directory and not os.path.isdir(directory):
             fail(f"{directory} is not a directory")
+    if args.directory and not os.path.isdir(os.path.join(args.directory, "mnt", "sd")):
+        fail(f"{args.directory} has no mnt/sd in it, which is where the files for the ext2 partition go")
 
     sectors = args.size * 2048
     first = (ALIGN, fat_megabytes * 2048)
@@ -110,8 +233,10 @@ def main():
 
     run([tool("mkfs.fat"), "-F", "32", "-n", args.label.upper()[:11], "-h", str(first[0]), f"--offset={first[0]}",
          args.image, str(first[1] // 2)])
+    if args.directory and os.path.isdir(os.path.join(args.directory, "mnt", "fat")):
+        fill_fat(args.image, first[0], os.path.join(args.directory, "mnt", "fat"))
     with tempfile.TemporaryDirectory() as empty:
-        tree = args.directory
+        tree = args.directory and os.path.join(args.directory, "mnt", "sd")
         if not tree:
             tree = empty
             os.mkdir(os.path.join(tree, "home"))
@@ -120,7 +245,7 @@ def main():
             os.mkdir(os.path.join(tree, "var"))
         elif args.system:
             tree = os.path.join(empty, "card")
-            shutil.copytree(args.directory, tree, symlinks=True)
+            shutil.copytree(os.path.join(args.directory, "mnt", "sd"), tree, symlinks=True)
         if args.system:
             add_system(args.system, tree)
         run([tool("mke2fs"), "-q", "-F", "-t", "ext2", "-L", args.label.lower()[:16], "-E",
