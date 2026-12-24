@@ -9,9 +9,13 @@ card=/dev/sd0p2
 case "$(dd if=$card bs=1 skip=1080 count=2 2>/dev/null | od -A n -t x1)" in
 *53*ef*)
     fsck.ext2 -p $card
-    if [ $? -ge 4 ]; then
+    checked=$?
+    if [ $checked -ge 4 ]; then
+        logger -t fsck.ext2 -p daemon.err "$card has errors that -p could not put right"
         echo "$card needs more than fsck.ext2 -p could do: it can be read but not written"
         mount -r $card /mnt/sd
+    elif [ $checked -ne 0 ]; then
+        logger -t fsck.ext2 -p daemon.warning "$card was not unmounted cleanly, and has been put right"
     fi
     ;;
 esac
@@ -49,6 +53,11 @@ if [ -f /var/lib/clock ] && read saved < /var/lib/clock && read now < /dev/rtc &
     echo "$saved" > /dev/rtc
 fi
 [ -d /var/lib ] || mkdir -p /var/lib
+
+# What the kernel and programs report is kept in /var/log, but only on a card that is Pimix's.
+if [ -f /mnt/sd/.pimix ]; then
+    syslogd &
+fi
 
 # The hardware that a user could spy or play tricks with is for root and the group hw, which
 # "adduser NAME hw" puts a user in: the keys as they are pressed, the screen's pixels, sound,

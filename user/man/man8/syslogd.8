@@ -1,0 +1,76 @@
+.Dd December 24, 2026
+.Dt SYSLOGD 8
+.Os Pimix
+.Sh NAME
+.Nm syslogd
+.Nd write the system's messages to the SD card
+.Sh SYNOPSIS
+.Nm
+.Sh DESCRIPTION
+.Nm
+writes what the kernel and programs report to files in
+.Pa /var/log .
+.Pa /etc/rc
+starts it when the card is one that
+.Xr cardsetup 8
+has set up, and it writes to no other card.
+.Pp
+Each line has the date and time, the program and what it said:
+.Dl 2026-12-24 18:02:11 login: ann logged in on ttyS0
+.Pp
+Until the clock has been set the times are those of the last shutdown and what follows.
+.Pp
+Messages are written together every 30 seconds, to spare the card.
+The kernel's and errors are written within a second or two, but not more often than every 10
+seconds.
+What is waiting is written when the system is shut down, and is lost if the power goes off
+without that.
+.Pp
+A file that reaches 256 KB is renamed to end in
+.Pa .old ,
+in place of the one before it, and a new one is begun.
+.Pp
+Programs use
+.Fn syslog
+from
+.In syslog.h ,
+and scripts
+.Xr logger 1 .
+.Sh SIGNALS
+.Bl -tag -width Ds
+.It Dv SIGHUP
+Write what is waiting now.
+.It Dv SIGTERM
+Write it and stop.
+.El
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa /var/log/auth
+Logins, refused passwords and changes to accounts.
+Only root can read it, and only programs that run as root can add to it.
+.It Pa /var/log/kernel
+What
+.Xr dmesg 1
+shows, from every start.
+.It Pa /var/log/messages
+Everything else.
+.It Pa /dev/log
+Where programs leave messages, which wait there until
+.Nm
+reads them.
+It holds 1 KB; the number of messages that did not fit is put in the log.
+.El
+.Sh EXAMPLES
+See what is added as it is written:
+.Dl tail -f /var/log/messages
+.Pp
+Have a script say what it did:
+.Dl logger -t backup copied 12 files
+.Sh SEE ALSO
+.Xr dmesg 1 ,
+.Xr logger 1 ,
+.Xr cardsetup 8
+.Sh BUGS
+A panic of the kernel is not in the log, as nothing can be written after it.
+.Pp
+If the card is put in after the start, or set up by hand, the log begins at the next start.

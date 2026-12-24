@@ -1,4 +1,4 @@
-.Dd December 22, 2026
+.Dd December 24, 2026
 .Dt DMESG 1
 .Os Pimix
 .Sh NAME
@@ -13,6 +13,8 @@ firmware of the keyboard's controller, the SD card it found and the
 programs it had to end.
 The kernel keeps the last 8 KB of its messages, so after a long time
 the first are gone.
+With an SD card that is set up for Pimix, all of them are in
+.Pa /var/log/kernel .
 .Pp
 The same messages are shown on the first terminal and on the serial
 port as they are made.
@@ -30,4 +32,5 @@ Find what the kernel said about the battery:
 .Dl $ dmesg | grep battery
 .Sh SEE ALSO
 .Xr free 1 ,
-.Xr ps 1
+.Xr ps 1 ,
+.Xr syslogd 8

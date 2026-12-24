@@ -25,11 +25,11 @@ fi
 #   nice renice            priorities that a program can set
 #   tftp                   the network
 #   chroot flock           system calls Pimix does not have
-#   cron logger            a system log
+#   cron                   a table of what to run and when
 #   getconf                a header that sbase's own Makefile generates
 #   bc                     its own build step, which makes its parser with yacc
 TOOLS="basename cal cat chgrp chmod chown cksum cmp cols comm cp cut date dc dd dirname du echo
-    ed env expand expr false find fold grep head hostname join kill link ln logname ls
+    ed env expand expr false find fold grep head hostname join kill link ln logger logname ls
     mkdir mkfifo mknod mktemp mv nl nohup od paste pathchk printenv printf pwd readlink rev rm
     rmdir sed seq setsid sleep sort split sponge strings sync tail tar tee test time touch tr true tsort
     tty uname unexpand uniq unlink uudecode uuencode wc which whoami xargs xinstall yes"

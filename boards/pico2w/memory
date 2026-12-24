@@ -8,8 +8,9 @@
 # 8 KB in all for the smallest, such as cat, and 12 KB for most.
 *          6656
 
-# one process that is always there, and 1.6 KB is the most it uses
+# two processes that are always there; 2.1 KB is the most that the first uses, and 0.9 the second
 init       6K
+syslogd    3K
 # 15 KB runs all but the longest scripts; with its data this comes to 32 KB
 sh         26K
 
