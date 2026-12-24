@@ -20,7 +20,7 @@ index 55fe6d1..1780238 100644
  }
  
 diff --git a/src/common-session.c b/src/common-session.c
-index b4ad3a4..1c9a174 100644
+index b4ad3a4..9e48f36 100644
 --- a/src/common-session.c
 +++ b/src/common-session.c
 @@ -276,6 +276,12 @@ void session_loop(void(*loophandler)(void)) {
@@ -42,7 +42,95 @@ index b4ad3a4..1c9a174 100644
  	{
 -		char *passwd_crypt = pw->pw_passwd;
 +		/* Pimix's struct passwd has no password in it */
-+		char *passwd_crypt = NULL;
++		char *passwd_crypt = pimix_password(ses.authstate.pw_name);
  #ifdef HAVE_SHADOW_H
  		/* "x" for the passwd crypt indicates shadow should be used */
  		if (pw->pw_passwd && strcmp(pw->pw_passwd, "x") == 0) {
+diff --git a/src/sshpty.c b/src/sshpty.c
+index 9f12d67..c9c30e9 100644
+--- a/src/sshpty.c
++++ b/src/sshpty.c
+@@ -247,6 +247,8 @@ pty_allocate(int *ptyfd, int *ttyfd, char *namebuf, int namebuflen)
+ void
+ pty_release(const char *tty_name)
+ {
++	/* Pimix gives a terminal to whoever opens its other end */
++	return;
+ 	if (chown(tty_name, (uid_t) 0, (gid_t) 0) < 0
+ 			&& (errno != ENOENT)) {
+ 		dropbear_log(LOG_ERR,
+@@ -347,8 +349,6 @@ pty_change_window_size(int ptyfd, int row, int col,
+ 
+ 	w.ws_row = row;
+ 	w.ws_col = col;
+-	w.ws_xpixel = xpixel;
+-	w.ws_ypixel = ypixel;
+ 	(void) ioctl(ptyfd, TIOCSWINSZ, &w);
+ }
+ 
+@@ -367,7 +367,7 @@ pty_setowner(struct passwd *pw, const char *tty_name)
+ 		mode = S_IRUSR | S_IWUSR | S_IWGRP;
+ 	} else {
+ 		gid = pw->pw_gid;
+-		mode = S_IRUSR | S_IWUSR | S_IWGRP | S_IWOTH;
++		mode = S_IRUSR | S_IWUSR;
+ 	}
+ 
+ 	/*
+diff --git a/src/svr-authpasswd.c b/src/svr-authpasswd.c
+index 83bf59b..c899306 100644
+--- a/src/svr-authpasswd.c
++++ b/src/svr-authpasswd.c
+@@ -65,10 +65,10 @@ void svr_auth_password(int valid_user) {
+ 	}
+ 
+ 	password = buf_getstring(ses.payload, &passwordlen);
+-	if (valid_user && passwordlen <= DROPBEAR_MAX_PASSWORD_LEN) {
++	if (passwordlen <= DROPBEAR_MAX_PASSWORD_LEN) {
+ 		/* the first bytes of passwdcrypt are the salt */
+-		passwdcrypt = ses.authstate.pw_passwd;
+-		testcrypt = crypt(password, passwdcrypt);
++		passwdcrypt = valid_user ? ses.authstate.pw_passwd : NULL;
++		testcrypt = pimix_crypt(password, passwdcrypt);
+ 	}
+ 	m_burn(password, passwordlen);
+ 	m_free(password);
+diff --git a/src/svr-chansession.c b/src/svr-chansession.c
+index 9654918..4e8e6f8 100644
+--- a/src/svr-chansession.c
++++ b/src/svr-chansession.c
+@@ -1066,8 +1066,16 @@ static void execchild(const void *user_data) {
+ 	usershell = m_strdup(get_user_shell());
+ 	run_shell_command(chansess->cmd, ses.maxfd, usershell);
+ 
+-	/* only reached on error */
+-	dropbear_exit("Child failed");
++	/* only reached on error, such as too little memory for the shell; this is
++	still in the server's memory, which exit() would clear away */
++	{
++		const char *why = strerror(errno);
++		write(STDERR_FILENO, usershell, strlen(usershell));
++		write(STDERR_FILENO, ": ", 2);
++		write(STDERR_FILENO, why, strlen(why));
++		write(STDERR_FILENO, "\r\n", 2);
++		_exit(1);
++	}
+ }
+ 
+ /* Set up the general chansession environment, in particular child-exit
+diff --git a/src/svr-session.c b/src/svr-session.c
+index 42f9ea0..c90743d 100644
+--- a/src/svr-session.c
++++ b/src/svr-session.c
+@@ -303,6 +303,11 @@ static void svr_remoteclosed() {
+ static void svr_algos_initialise(void) {
+ 	algo_type *algo;
+ 	for (algo = sshkex; algo->name; algo++) {
++		if ((strcmp(algo->name, "mlkem768x25519-sha256") == 0
++			|| strcmp(algo->name, "diffie-hellman-group14-sha256") == 0)
++			&& pimix_little_memory()) {
++			algo->usable = 0;
++		}
+ #if DROPBEAR_DH_GROUP1 && DROPBEAR_DH_GROUP1_CLIENTONLY
+ 		if (strcmp(algo->name, "diffie-hellman-group1-sha1") == 0) {
+ 			algo->usable = 0;

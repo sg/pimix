@@ -41,5 +41,6 @@ done < "$BOARD/memory"
 ln -s test "$STAGE/bin/["
 # programs that go by what they are called as
 ln -s ssh "$STAGE/bin/dropbearkey"
+ln -s ssh "$STAGE/bin/dropbear"
 ln -s reboot "$STAGE/bin/halt"
 ln -s reboot "$STAGE/bin/poweroff"

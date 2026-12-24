@@ -8,6 +8,7 @@
 #define DROPBEAR_FUZZ 0
 #define DISABLE_ZLIB 1
 #define DISABLE_PAM 1
+#define DISABLE_SYSLOG 1
 
 // there is no record of who is logged in
 #define DISABLE_LASTLOG 1
@@ -58,6 +59,7 @@
 #define HAVE_UINT32_T 1
 #define HAVE_UINT8_T 1
 #define HAVE_UNDERSCORE_STATIC_ASSERT 1
+#define HAVE_SETRESGID 1
 #define HAVE_UNISTD_H 1
 #define HAVE_U_INT16_T 1
 #define HAVE_U_INT32_T 1
@@ -66,5 +68,10 @@
 
 // Pimix does not look up the name of an address, and this is as if there were none.
 #define gethostbyaddr(address, size, family) NULL
+
+// These are in pimix.c.
+char *pimix_password(const char *user);
+char *pimix_crypt(const char *typed, const char *kept);
+int pimix_little_memory(void);
 
 #endif

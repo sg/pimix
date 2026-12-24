@@ -1,18 +1,28 @@
-"""ssh and dropbearkey, against OpenSSH's server on this machine."""
+"""ssh and dropbearkey against OpenSSH's server on this machine, and sshd against its client."""
 
+import contextlib
+import fcntl
 import getpass
 import os
+import pty
 import re
+import select
 import shutil
+import signal
+import socket
+import struct
 import subprocess
 import tempfile
+import termios
 import time
 import unittest
 
+from board import BOARD
 from test_network import PROMPT, NetworkCase, free_port
 
 SSHD = "/usr/sbin/sshd"
 USER = getpass.getuser()
+PASSWORD = "wonder7"
 
 
 @unittest.skipUnless(os.path.exists(SSHD), "needs OpenSSH's sshd")
@@ -144,6 +154,210 @@ class SshTest(NetworkCase):
         self.sim.send("\x03")
         self.sim.expect("(?m)" + PROMPT, timeout=20)
         self.assertEqual(self.command("stty"), modes)
+
+
+@unittest.skipUnless(shutil.which("ssh"), "needs OpenSSH's ssh")
+class SshdTest(NetworkCase):
+    FORWARD = (22,)
+
+    def setUp(self):
+        super().setUp()
+        self.join()
+        self.dir = tempfile.mkdtemp(prefix="pimix-sshd-")
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
+        with open(self.path("ask"), "w") as f:
+            f.write('#!/bin/sh\necho "$ANSWER"\n')
+        os.chmod(self.path("ask"), 0o700)
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", self.path("key")], check=True)
+        with open(self.path("key.pub")) as f:
+            self.public = " ".join(f.read().split()[:2])
+
+    def path(self, name):
+        return os.path.join(self.dir, name)
+
+    def set_password(self, start, password):
+        self.sim.send(start + "\r")
+        for question in ("New password: ", "Again: "):
+            self.sim.expect(question + "$", timeout=20)
+            self.sim.send(password + "\r")
+        self.sim.expect("(?m)" + PROMPT, timeout=30)
+
+    def serve(self, command):
+        self.assertRegex(self.command(command + " &"), r"^\[\d\] \d+\n")
+        time.sleep(0.5)
+
+    def take_key(self, home):
+        self.assertEqual(self.command(f"mkdir -p {home}/.ssh"), "")
+        self.assertEqual(self.command(f"echo '{self.public}' > {home}/.ssh/authorized_keys"), "")
+
+    def start_sshd(self, options=""):
+        # the first start makes the machine's key and shows it, which would get in among the commands
+        self.serve(f"sshd {options} > /tmp/sshd 2>&1")
+        deadline = time.monotonic() + 20
+        while self.command("ls /etc/ssh_host_key 2>/dev/null") != "/etc/ssh_host_key\n":
+            self.assertLess(time.monotonic(), deadline)
+
+    def client(self, user, *options, password=None):
+        """The start of a command line, and the environment it is to have."""
+        line = ["ssh", "-F", "none", "-p", str(self.ports[22]), "-o", "StrictHostKeyChecking=accept-new",
+                "-o", f"UserKnownHostsFile={self.path('known')}", "-o", "NumberOfPasswordPrompts=1",
+                "-o", "IdentityAgent=none", "-o", "IdentitiesOnly=yes"]
+        if password is None:
+            line += ["-i", self.path("key"), "-o", "PreferredAuthentications=publickey"]
+        else:
+            line += ["-o", "PreferredAuthentications=password", "-o", "PubkeyAuthentication=no"]
+        env = dict(os.environ, SSH_ASKPASS=self.path("ask"), SSH_ASKPASS_REQUIRE="force", ANSWER=password or "", TERM="vt100")
+        return line + list(options) + [f"{user}@127.0.0.1"], env
+
+    def run_ssh(self, user, command, *options, password=None, data=b""):
+        line, env = self.client(user, *options, password=password)
+        return subprocess.run(line + [command], env=env, input=data, capture_output=True, timeout=60)
+
+    def refused(self, *args, **kwargs):
+        done = self.run_ssh(*args, **kwargs)
+        self.assertEqual((done.returncode, done.stdout), (255, b""))
+        self.assertIn(b"Permission denied", done.stderr)
+        # it is kept waiting for a while, and takes memory and a place until it ends
+        deadline = time.monotonic() + 20
+        while "dropbear" in self.command("ps"):
+            self.assertLess(time.monotonic(), deadline)
+
+    def test_who_is_let_in(self):
+        self.set_password("adduser bob", PASSWORD)
+        self.start_sshd()
+        self.assertRegex(self.command("ls -l /etc/ssh_host_key"), "^-rw------- +1 root ")
+        self.assertRegex(self.command("cat /tmp/sshd"), r"(?m)^Fingerprint: SHA256:")
+        done = self.run_ssh("bob", "id; pwd; echo $PATH; echo oops >&2; exit 7", password=PASSWORD)
+        self.assertEqual((done.returncode, done.stdout.decode()),
+                         (7, "uid=1000(bob) gid=1000(bob) groups=1000(bob)\n/home/bob\n/bin:/usr/bin\n"), done.stderr)
+        self.assertIn(b"oops\n", done.stderr)
+        # what goes over the network is handled as the user and no longer as root
+        server = re.search(r"(?m)^bob( +\S+){5} +(\d+) .* dropbear$", self.run_ssh("bob", "ps", password=PASSWORD).stdout.decode())
+        # with little memory it must leave some for the shell and what is run in it
+        self.assertTrue(server and (BOARD.memory > 1024 or int(server.group(2)) <= 72), server)
+        self.refused("bob", "id", password="not-the-one")
+        self.refused("nobody", "id", password="")
+        self.refused("mallory", "id", password=PASSWORD)
+        # root has no password, and so is open to whoever holds the PicoCalc and not to the network
+        self.refused("root", "id", password="")
+
+        self.refused("bob", "id")
+        # a file that only root can read is not read for bob
+        self.take_key("/root")
+        self.command("chmod 600 /root/.ssh/authorized_keys; mkdir -p /home/bob/.ssh; chown bob /home/bob/.ssh; "
+                     "ln -s /root/.ssh/authorized_keys /home/bob/.ssh/authorized_keys; chmod 711 /root /root/.ssh")
+        self.refused("bob", "id")
+        self.command("rm /home/bob/.ssh/authorized_keys")
+        self.take_key("/home/bob")
+        self.assertEqual(self.run_ssh("bob", "id -un").stdout, b"bob\n")
+        self.assertEqual(self.run_ssh("root", "id -un").stdout, b"root\n")
+        # nor one that others could have written in
+        self.command("chmod 666 /home/bob/.ssh/authorized_keys")
+        self.refused("bob", "id")
+
+    def test_what_is_turned_off(self):
+        self.set_password("passwd", PASSWORD)
+        self.take_key("/root")
+        self.start_sshd()
+        self.assertEqual(self.run_ssh("root", "id -un", password=PASSWORD).stdout, b"root\n")
+        self.command("kill %1")
+        # the machine is known by the same key after sshd is started again
+        self.start_sshd("-s")
+        self.refused("root", "id", password=PASSWORD)
+        self.assertEqual(self.run_ssh("root", "id -un").stdout, b"root\n")
+        self.command("kill %2")
+        self.start_sshd("-w")
+        self.refused("root", "id")
+        self.refused("root", "id", password=PASSWORD)
+
+    def test_much_data(self):
+        self.take_key("/root")
+        self.start_sshd()
+        data = os.urandom(300000)
+        self.assertEqual(self.run_ssh("root", "cat > /tmp/copy; wc -c < /tmp/copy", data=data).stdout.strip(), b"300000")
+        self.assertEqual(self.run_ssh("root", "cat /tmp/copy").stdout, data)
+
+    def session(self, user, size=(30, 100)):
+        """Logs in at a terminal of the size given; returns the process and the terminal's other end."""
+        master, slave = pty.openpty()
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", *size, 0, 0))
+        line, env = self.client(user)
+        process = subprocess.Popen(line, env=env, stdin=slave, stdout=slave, stderr=slave, start_new_session=True,
+                                   preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0))
+        os.close(slave)
+        self.addCleanup(os.close, master)
+        self.addCleanup(process.wait)
+        self.addCleanup(process.kill)
+        return process, master
+
+    def read_until(self, master, pattern, timeout=30):
+        text, deadline = "", time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if select.select([master], [], [], 0.2)[0]:
+                with contextlib.suppress(OSError):
+                    text += os.read(master, 4096).decode(errors="replace")
+            # without what colours the prompt and asks for the cursor's place
+            plain = re.sub(r"\x1b(\[[0-9;?]*[A-Za-z]|[78])", "", text)
+            if re.search(pattern, plain):
+                return plain
+        self.fail(f"{pattern!r} did not come; this did: {text!r}")
+
+    def test_a_session(self):
+        self.set_password("adduser bob", PASSWORD)
+        self.take_key("/home/bob")
+        self.start_sshd()
+        process, master = self.session("bob")
+        self.assertIn("Welcome to Pimix.\r\n", self.read_until(master, r"/home/bob \$ $"))
+        os.write(master, b"stty size; echo $TERM; tty; ls -l /dev/pts/0\r")
+        self.assertRegex(self.read_until(master, r"crw.*pts/0\r\n(?s:.*)\$ $"),
+                         r"\r\n30 100\r\nvt100\r\n/dev/pts/0\r\ncrw------- +1 bob +bob .* /dev/pts/0\r\n")
+        fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 53, 0, 0))
+        process.send_signal(signal.SIGWINCH)
+        time.sleep(1)
+        os.write(master, b"stty size\r")
+        self.read_until(master, r"\r\n40 53\r\n(?s:.*)\$ $")
+        os.write(master, b"sleep 60\r")
+        time.sleep(1)
+        os.write(master, b"\x03")
+        self.read_until(master, r"\^C\r\n(?s:.*)\$ $")
+        os.write(master, b"exit 5\r")
+        self.assertEqual(process.wait(timeout=20), 5)
+
+        # when a connection drops, what ran on its terminal goes with it
+        process, master = self.session("bob")
+        self.read_until(master, r"/home/bob \$ $")
+        os.write(master, b"sleep 300\r")
+        self.read_until(master, r"sleep 300\r\n")
+        self.assertRegex(self.command("ps"), r"(?m)^bob .* sleep$")
+        process.kill()
+        time.sleep(2)
+        self.assertNotIn("\nbob ", self.command("ps"))
+        # the terminal is its next user's, whoever had it last
+        self.take_key("/root")
+        process, master = self.session("root")
+        self.read_until(master, r"/root # $")
+        os.write(master, b"ls -l /dev/pts/0\r")
+        self.read_until(master, r"crw------- +1 root +root .* /dev/pts/0\r\n")
+
+    def test_too_many(self):
+        self.start_sshd()
+        waiting = []
+        for _ in range(8):
+            conn = socket.create_connection(("127.0.0.1", self.ports[22]), timeout=20)
+            self.addCleanup(conn.close)
+            said = conn.recv(100)
+            if not said.startswith(b"SSH-2.0-"):
+                break
+            waiting.append(conn)
+        self.assertEqual((len(waiting), said), (4 if BOARD.memory > 1024 else 2, b"sshd: too many are connected\r\n"))
+        # and there is memory left to go on working with
+        self.assertEqual(self.command("id -un"), "root\n")
+        for conn in waiting:
+            conn.close()
+        time.sleep(4)
+        conn = socket.create_connection(("127.0.0.1", self.ports[22]), timeout=20)
+        self.assertTrue(conn.recv(100).startswith(b"SSH-2.0-"))
+        conn.close()
 
 
 if __name__ == "__main__":

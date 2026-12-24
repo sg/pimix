@@ -1,0 +1,114 @@
+.Dd December 24, 2026
+.Dt SSHD 8
+.Os Pimix
+.Sh NAME
+.Nm sshd
+.Nd let users log in over an encrypted connection
+.Sh SYNOPSIS
+.Nm
+.Op Fl svw
+.Op Ar port
+.Sh DESCRIPTION
+.Nm
+waits for connections to port 22, or the
+.Ar port
+given, from any address, and lets a user log in with
+.Xr ssh 1
+from here or any other system.
+Nobody who listens on the network can read the password or what follows.
+.Pp
+A user gives their password, or has a key.
+The public half of the key goes on a line of
+.Pa ~/.ssh/authorized_keys ,
+which nobody else may be able to write to, nor to
+.Pa ~/.ssh
+or the home directory.
+.Pp
+An account without a password cannot be entered with one, and that is how
+.Li root
+is until
+.Xr passwd 1
+gives it one.
+A key is enough by itself.
+.Pp
+The first time it is run,
+.Nm
+makes the key that this machine is known by, and shows its fingerprint,
+which is what a client asks about when it first connects.
+.Pp
+The options are:
+.Bl -tag -width Ds
+.It Fl s
+Let users in by key only, and not by password.
+.It Fl v
+Say on standard error who connects and logs in, and who is refused.
+.It Fl w
+Do not let
+.Li root
+in.
+.El
+.Pp
+Up to four connections are served at a time, or two on the Pico 2 W,
+where there is seldom the memory for more than one to run a shell.
+A connection on which nobody has logged in is closed after two minutes,
+and so is one whose other end is gone for three.
+.Pp
+.Nm
+stays in the foreground, so it is started with a
+.Ql &
+after it, or at each start of the system by taking the
+.Ql #
+from its line in
+.Pa /etc/rc.network .
+Those who are logged in stay so when it is killed.
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa /etc/ssh_host_key
+This machine's key.
+Without an SD card that has
+.Pa /etc
+it is lost when the power goes off, and clients will then warn that this
+is another machine.
+.It Pa ~/.ssh/authorized_keys
+The keys that let a user in, one to a line.
+.It Pa /bin/dropbear
+What serves each connection.
+.It Pa /etc/rc.network
+Starts the servers that are to run whenever the network is up.
+.El
+.Sh EXIT STATUS
+.Nm
+runs until it is killed.
+It exits 1 if it cannot wait on the port or make its key, and 2 if the
+arguments are wrong.
+.Sh EXAMPLES
+Give
+.Li root
+a password, and start the server:
+.Bd -literal -offset indent -compact
+passwd
+sshd &
+.Ed
+.Pp
+Then, on another machine, with the address that
+.Xr ifconfig 8
+shows:
+.Dl ssh root@192.168.1.30
+.Dl ssh root@192.168.1.30 'cat > notes.txt' < notes.txt
+.Pp
+Show the fingerprint again:
+.Dl dropbearkey -y -f /etc/ssh_host_key
+.Sh SEE ALSO
+.Xr dropbearkey 1 ,
+.Xr netstat 1 ,
+.Xr passwd 1 ,
+.Xr ssh 1 ,
+.Xr adduser 8 ,
+.Xr telnetd 8
+.Sh AUTHORS
+The server is that of Dropbear, by Matt Johnston and others.
+.Sh BUGS
+.Li scp
+and
+.Li sftp
+do not work with it, and it has no tunnels or forwarding.

@@ -1,6 +1,6 @@
 #!/bin/sh
-# Builds Dropbear's ssh client and its maker of keys for Pimix, as one program that goes by what
-# it is called as: OUT/ssh.
+# Builds Dropbear's ssh client, its server and its maker of keys for Pimix, as one program that
+# goes by what it is called as: OUT/ssh.
 #
 #   user/ssh/build.sh OUT
 set -e
@@ -27,9 +27,9 @@ compile() {
     (cd "$out/$1" && shift && xargs -n 8 -P "$jobs" "$root/tools/pimix-cc" -c $flags "$@")
 }
 
-# those left out are the server, programs that are not built, and tables that other files include
-find "$dropbear/src" -name '*.c' | grep -Ev '/(svr-.*|sshpty|scp|scpmisc|progressmeter|dropbearconvert|keyimport|signkey_ossh)\.c$' |
-    compile src -DDROPBEAR_CLIENT -DDROPBEAR_MULTI -DDBMULTI_dbclient -DDBMULTI_dropbearkey
+# those left out are programs that are not built and tables that other files include
+find "$dropbear/src" -name '*.c' | grep -Ev '/(scp|scpmisc|progressmeter|dropbearconvert|keyimport|signkey_ossh)\.c$' |
+    compile src -DDROPBEAR_CLIENT -DDROPBEAR_SERVER -DDROPBEAR_MULTI -DDBMULTI_dbclient -DDBMULTI_dropbear -DDBMULTI_dropbearkey
 echo "$here/pimix.c" | compile src
 find "$dropbear/libtommath" -maxdepth 1 -name '*.c' | compile math
 find "$dropbear/libtomcrypt/src" -name '*.c' | grep -v 'tab\.c$' | compile crypt -DLTC_SOURCE

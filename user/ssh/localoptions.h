@@ -9,6 +9,25 @@
 #define DROPBEAR_CLI_AGENTFWD 0
 #define DROPBEAR_CLI_NETCAT 0
 #define DROPBEAR_CLI_PROXYCMD 0
+#define DROPBEAR_SVR_LOCALTCPFWD 0
+#define DROPBEAR_SVR_REMOTETCPFWD 0
+#define DROPBEAR_SVR_LOCALSTREAMFWD 0
+#define DROPBEAR_SVR_REMOTESTREAMFWD 0
+#define DROPBEAR_SVR_AGENTFWD 0
+#define DROPBEAR_SFTPSERVER 0
+
+// sshd waits for connections, and starts the server for each
+#define NON_INETD_MODE 0
+// /etc/profile shows it
+#define DO_MOTD 0
+#define DEFAULT_PATH "/bin:/usr/bin"
+#define DEFAULT_ROOT_PATH DEFAULT_PATH
+
+// Few connections are served at a time, so whoever does not log in must not keep one for long,
+// and whoever is guessing passwords is slowed down.
+#define AUTH_TIMEOUT 120
+#define MAX_AUTH_TRIES 6
+#define UNAUTH_CLOSE_DELAY 2
 
 // the quicker code, as a connection takes seconds
 #define DROPBEAR_SMALL_CODE 0

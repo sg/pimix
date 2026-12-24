@@ -9,9 +9,11 @@ wifi up 2> /dev/null || exit 1
 ntpdate pool.ntp.org > /dev/null 2>&1
 
 # Servers that are to run whenever the network is up are started here: remove the # from the
-# ones wanted. telnetd and ftpd ask for a user's password, but it and all that follows cross
-# the network as they were typed, and httpd lets anyone read what is in /var/www, so they are
-# for a network on which everyone is trusted.
+# ones wanted. sshd is the one for a network that others are on too: nobody can listen in.
+# telnetd and ftpd ask for a user's password, but it and all that follows cross the network as
+# they were typed, and httpd lets anyone read what is in /var/www, so they are for a network on
+# which everyone is trusted.
+#sshd &
 #telnetd &
 #ftpd &
 #httpd &
