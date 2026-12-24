@@ -16,6 +16,7 @@
 #include "core/sched.h"
 #include "fs/bootfs.h"
 #include "fs/dev.h"
+#include "fs/logdev.h"
 #include "board.h"
 #include "fs/pipe.h"
 #include "fs/tmpfs.h"
@@ -548,7 +549,7 @@ static void test_devices(void)
     char buf[32];
     int64_t off = 0;
 
-    CHECK(same(names("/dev", 256), "kmsg null zero"));
+    CHECK(same(names("/dev", 256), "kmsg log null zero"));
     CHECK(vfs_stat("/", 1, &root) == 0 && vfs_stat("/dev", 1, &dev) == 0 && vfs_stat("/dev/null", 1, &null) == 0);
     CHECK(root.dev != dev.dev && dev.dev == null.dev);
     CHECK(null.mode == (S_IFCHR | 0666) && null.rdev != 0);
@@ -584,6 +585,56 @@ static void test_devices(void)
     CHECK(vfs_open("/fifo", PIMIX_O_RDONLY, 0) == -ENXIO);
     CHECK(vfs_unlink("/fifo") == 0);
     CHECK(vfs_mknod("/dev/null", S_IFCHR | 0600, 1) == -EEXIST);
+}
+
+static void test_log(void)
+{
+    char buf[LOG_LINE_MAX + 1], big[600];
+    int out = vfs_open("/dev/log", PIMIX_O_WRONLY, 0);
+    int in = vfs_open("/dev/log", PIMIX_O_RDWR | PIMIX_O_NONBLOCK, 0);
+    long n;
+
+    // messages wait for a reader, and there is one reader at a time
+    CHECK(out >= 0 && in >= 0 && vfs_open("/dev/log", PIMIX_O_RDONLY, 0) == -EBUSY);
+    CHECK(vfs_read(in, buf, sizeof buf) == -EAGAIN);
+    CHECK(vfs_write(out, "<38>one", 7) == 7);
+    current_cred.euid = 1000;
+    CHECK(vfs_write(out, "two", 3) == 3);
+    current_cred.euid = 0;
+    CHECK(vfs_read(in, buf, sizeof buf) == 9 && !memcmp(buf, "0 <38>one", 9));
+    // what the reader has no room for goes with the message
+    CHECK(vfs_read(in, buf, 6) == 6 && !memcmp(buf, "1000 t", 6) && vfs_read(in, buf, sizeof buf) == -EAGAIN);
+
+    // the end of a long one is cut off
+    memset(big, 'x', sizeof big);
+    CHECK(vfs_write(out, big, sizeof big) == sizeof big);
+    n = vfs_read(in, buf, sizeof buf);
+    CHECK(n > 200 && n <= LOG_LINE_MAX && buf[n - 1] == 'x');
+
+    // round the end of the queue many times
+    for (int i = 0; i < 100; i++) {
+        CHECK(vfs_write(out, big, 100) == 100 && vfs_write(out, "end", 3) == 3);
+        CHECK(vfs_read(in, buf, sizeof buf) == 102 && vfs_read(in, buf, sizeof buf) == 5 && !memcmp(buf, "0 end", 5));
+    }
+
+    // those there is no room for are counted, after the ones that were kept
+    for (int i = 0; i < 20; i++)
+        CHECK(vfs_write(out, big, 100) == 100);
+    int kept = 0;
+    while ((n = vfs_read(in, buf, sizeof buf)) == 102)
+        kept++;
+    buf[n > 0 ? n : 0] = 0;
+    char note[48];
+    snprintf(note, sizeof note, "0 <44>%d messages were lost", 20 - kept);
+    CHECK(kept > 5 && kept < 20 && !strcmp(buf, note) && vfs_read(in, buf, sizeof buf) == -EAGAIN);
+
+    // another can read once the first has gone, which a writer going does not make so
+    vfs_close(out);
+    CHECK(vfs_open("/dev/log", PIMIX_O_RDONLY, 0) == -EBUSY);
+    vfs_close(in);
+    in = vfs_open("/dev/log", PIMIX_O_RDONLY, 0);
+    CHECK(in >= 0);
+    vfs_close(in);
 }
 
 static void test_descriptors(void)
@@ -1091,7 +1142,7 @@ int main(int argc, char **argv)
     struct mount *root = tmpfs_create();
     CHECK(vfs_mount(root, "/dev") == -ENOENT);
     CHECK(vfs_mount(root, "/") == 0);
-    CHECK(dev_init() == 0);
+    CHECK(dev_init() == 0 && logdev_init() == 0);
     CHECK(vfs_register_fs(&tmpfs_type) == 0);
 
     long blocks_before = blocks_live;
@@ -1104,6 +1155,7 @@ int main(int argc, char **argv)
     test_reading_directories();
     test_working_directory();
     test_devices();
+    test_log();
     test_descriptors();
     test_pipes();
     test_directory_descriptors();

@@ -73,6 +73,16 @@ size_t klog_read(uint32_t *pos, char *buf, size_t n)
     return got;
 }
 
+uint32_t klog_end(void)
+{
+    return (uint32_t)strlen(logged);
+}
+
+void klog_listen(void (*fn)(int now))
+{
+    (void)fn;
+}
+
 int waitq_sleep(struct waitq *q, uint32_t ticks)
 {
     (void)q;

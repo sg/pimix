@@ -26,11 +26,14 @@ void kprintf_wait(void);
 int klog_console_getc(void);
 
 // Has fn called whenever something has been added to the log, which may be from an interrupt
-// handler or with interrupts disabled; for a second place that shows the log. With now set
-// the machine is about to stop, and what is to be shown must be before fn returns.
+// handler or with interrupts disabled, for up to KLOG_LISTENERS of them. With now set the
+// machine is about to stop, and what is to be shown must be before fn returns.
+#define KLOG_LISTENERS 2
 void klog_listen(void (*fn)(int now));
 // Copies up to n bytes of the log from *pos, a count of all the bytes ever logged that starts
 // at 0, moving *pos past them and first past anything the buffer no longer holds.
 size_t klog_read(uint32_t *pos, char *buf, size_t n);
+// The count at which the log ends now.
+uint32_t klog_end(void);
 
 #endif

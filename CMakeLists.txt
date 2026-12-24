@@ -88,6 +88,7 @@ set(PIMIX_PROCESS_SOURCES
     ${CMAKE_SOURCE_DIR}/kernel/drivers/uart_tty.c
     ${CMAKE_SOURCE_DIR}/kernel/fs/bootfs.c
     ${CMAKE_SOURCE_DIR}/kernel/fs/dev.c
+    ${CMAKE_SOURCE_DIR}/kernel/fs/logdev.c
     ${CMAKE_SOURCE_DIR}/kernel/fs/pipe.c
     ${CMAKE_SOURCE_DIR}/kernel/fs/poll.c
     ${CMAKE_SOURCE_DIR}/kernel/fs/ext2.c

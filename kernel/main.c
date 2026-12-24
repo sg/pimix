@@ -27,6 +27,7 @@
 #include "fs/dev.h"
 #include "fs/ext2.h"
 #include "fs/fat.h"
+#include "fs/logdev.h"
 #include "fs/procfs.h"
 #include "fs/tmpfs.h"
 #include "fs/vfs.h"
@@ -64,6 +65,8 @@ static void boot(void *arg)
         err = bootfs_unpack(bootfs_start, (size_t)(bootfs_end - bootfs_start));
     if (!err)
         err = dev_init();
+    if (!err)
+        err = logdev_init();
     if (!err)
         err = proc_init();
     if (!err) {

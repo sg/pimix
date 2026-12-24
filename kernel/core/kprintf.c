@@ -13,7 +13,7 @@ static char log_buf[KLOG_SIZE];
 static uint32_t log_end, console_pos;
 static int waiting;
 
-static void (*listener)(int now);
+static void (*listeners[KLOG_LISTENERS])(int now);
 
 static void klog_write(const char *s, size_t n)
 {
@@ -36,6 +36,11 @@ int klog_console_getc(void)
 void kprintf_wait(void)
 {
     waiting = 1;
+}
+
+uint32_t klog_end(void)
+{
+    return log_end;
 }
 
 size_t klog_read(uint32_t *pos, char *buf, size_t n)
@@ -65,13 +70,17 @@ void kvprintf(const char *fmt, va_list ap)
         uart_console_flush();
     else
         uart_console_kick();
-    if (listener)
-        listener(waiting);
+    for (unsigned i = 0; i < KLOG_LISTENERS && listeners[i]; i++)
+        listeners[i](waiting);
 }
 
 void klog_listen(void (*fn)(int now))
 {
-    listener = fn;
+    unsigned i = 0;
+
+    while (listeners[i])
+        i++;
+    listeners[i] = fn;
 }
 
 void kprintf(const char *fmt, ...)

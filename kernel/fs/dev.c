@@ -6,6 +6,7 @@
 
 #include "core/cred.h"
 #include "core/kprintf.h"
+#include "fs/poll.h"
 #include "fs/tmpfs.h"
 
 #define DEV_MAX 64
@@ -125,7 +126,7 @@ static long zero_read(struct file *f, void *buf, size_t n)
 }
 
 // Reading gives the kernel's messages from the oldest still kept, and ends where they end;
-// writing adds one.
+// writing adds one. poll() waits for there to be more.
 static long kmsg_read(struct file *f, void *buf, size_t n)
 {
     uint32_t pos = (uint32_t)f->offset;
@@ -143,9 +144,20 @@ static long kmsg_write(struct file *f, const void *buf, size_t n)
     return (long)n;
 }
 
+static unsigned kmsg_poll(struct file *f)
+{
+    return ((uint32_t)f->offset != klog_end() ? PIMIX_POLLIN : 0) | PIMIX_POLLOUT;
+}
+
+static void kmsg_grew(int now)
+{
+    if (!now)
+        poll_notify();
+}
+
 static const struct file_ops null_ops = { .read = null_read, .write = discard_write };
 static const struct file_ops zero_ops = { .read = zero_read, .write = discard_write };
-static const struct file_ops kmsg_ops = { .read = kmsg_read, .write = kmsg_write };
+static const struct file_ops kmsg_ops = { .read = kmsg_read, .write = kmsg_write, .poll = kmsg_poll };
 
 int dev_init(void)
 {
@@ -164,5 +176,7 @@ int dev_init(void)
         err = dev_register("zero", &zero_ops, 0666, NULL);
     if (!err)
         err = dev_register("kmsg", &kmsg_ops, 0644, NULL);
+    if (!err)
+        klog_listen(kmsg_grew);
     return err;
 }
