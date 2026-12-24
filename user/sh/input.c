@@ -1,6 +1,7 @@
 // Where commands are read from, one character at a time.
 
 #include <errno.h>
+#include <fcntl.h>
 #include <setjmp.h>
 #include <signal.h>
 #include <stdlib.h>
@@ -94,6 +95,13 @@ ssize_t read_typed(int fd, void *buf, size_t n)
     }
 
     ssize_t got = read(fd, buf, n);
+
+    // a program that was killed, such as ssh, can have left the terminal so that a read does not wait
+    if (got < 0 && errno == EAGAIN) {
+        fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) & ~O_NONBLOCK);
+        got = read(fd, buf, n);
+    }
+
     int err = errno;
 
     reading = 0;

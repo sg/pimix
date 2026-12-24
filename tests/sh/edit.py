@@ -538,6 +538,16 @@ class EditTest(unittest.TestCase):
         sh.run("HOME=/us; cd /usr")
         self.assertEqual(self.line(sh), "\\w /usr>")
 
+    def test_a_terminal_left_without_waiting(self):
+        """As a program such as ssh leaves it when it is killed: a read ends at once if nothing was typed."""
+        program = "import fcntl, os; fcntl.fcntl(0, fcntl.F_SETFL, os.O_RDWR | os.O_NONBLOCK)"
+        sh = self.start(cols=200)
+        for _ in range(2):
+            sh.run(f"{sys.executable} -c '{program}'")
+            time.sleep(0.2)
+            sh.run("echo $((6 * 7))")
+            self.assertEqual(sh.screen.lines()[sh.screen.row - 1], "42")
+
     def test_a_coloured_prompt_on_a_dumb_terminal(self):
         sh = self.start(env={"PS1": r"\e[1;32m\w\e[m $ ", "TERM": "dumb"})
         self.assertEqual(sh.output, b"~ $ ")
