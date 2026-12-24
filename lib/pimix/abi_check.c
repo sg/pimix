@@ -109,7 +109,7 @@ SAME(WCONTINUED);
 SAME(TOSTOP);
 _Static_assert(POSIX_SPAWN_SETPGROUP == PIMIX_SPAWN_SETPGROUP && POSIX_SPAWN_SETSIGDEF == PIMIX_SPAWN_SETSIGDEF &&
                    POSIX_SPAWN_SETSIGMASK == PIMIX_SPAWN_SETSIGMASK && POSIX_SPAWN_SETSID == PIMIX_SPAWN_SETSID &&
-                   POSIX_SPAWN_TCSETPGROUP == PIMIX_SPAWN_TCSETPGRP,
+                   POSIX_SPAWN_TCSETPGROUP == PIMIX_SPAWN_TCSETPGRP && POSIX_SPAWN_SETMEMORY_NP == PIMIX_SPAWN_MEMORY,
                "the spawn flags differ from the kernel's");
 _Static_assert(WIFSTOPPED(0x127f) && WSTOPSIG(0x127f) == 0x12, "a stopped child is reported as the kernel reports it");
 

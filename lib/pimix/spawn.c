@@ -25,6 +25,7 @@ struct __posix_spawnattr {
     sigset_t sigdefault;
     // the terminal to put the new process's group in the foreground of
     int tty_fd;
+    size_t memory;
 };
 
 int posix_spawn_file_actions_init(posix_spawn_file_actions_t *actions)
@@ -147,6 +148,12 @@ int posix_spawnattr_tcsetpgrp_np(posix_spawnattr_t *attr, int fd)
     return 0;
 }
 
+int posix_spawnattr_setmemory_np(posix_spawnattr_t *attr, size_t bytes)
+{
+    (*attr)->memory = bytes;
+    return 0;
+}
+
 int posix_spawnattr_tcgetpgrp_np(const posix_spawnattr_t *restrict attr, int *restrict fd)
 {
     *fd = (*attr)->tty_fd;
@@ -165,6 +172,7 @@ int posix_spawn(pid_t *restrict pid, const char *restrict path, const posix_spaw
         to.sigmask = (uint32_t)(*attr)->sigmask;
         to.sigdefault = (uint32_t)(*attr)->sigdefault;
         to.tty_fd = (*attr)->tty_fd;
+        to.memory = (*attr)->memory;
     }
     long r = __sys_spawn(path, argv, envp, a ? a->action : NULL, a ? a->count : 0, attr && *attr ? &to : NULL);
     if (r < 0)

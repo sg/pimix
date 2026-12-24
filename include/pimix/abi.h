@@ -449,6 +449,9 @@ struct pimix_spawn_action {
 // the new process's group becomes the foreground group of the terminal open as tty_fd in the
 // caller, before the new program runs
 #define PIMIX_SPAWN_TCSETPGRP 0x100
+// The program is given `memory` bytes for heap and stack and not what its file asks for, unless
+// it is a set-user-id or set-group-id program, which must not be made to run out.
+#define PIMIX_SPAWN_MEMORY    0x200
 
 struct pimix_spawn_attr {
     uint32_t flags;
@@ -457,6 +460,7 @@ struct pimix_spawn_attr {
     uint32_t sigmask;
     uint32_t sigdefault;
     int32_t tty_fd;
+    uint32_t memory;
 };
 
 // What poll() is asked about each file and answers; the numbers are Linux's.

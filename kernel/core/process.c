@@ -322,8 +322,9 @@ void process_measure_all(void)
 #define LEFT_FOR_OTHERS (32 * 1024)
 #define ALLOWANCE_LEAST 1024
 
+// `memory`, unless it is 0, takes the place of the allowance in the file.
 static int image_build(const uint8_t *file, size_t size, const char *const argv[], const char *const envp[],
-                       struct image *im)
+                       uint32_t memory, struct image *im)
 {
     struct elf_layout l;
     unsigned argc, envc;
@@ -332,6 +333,10 @@ static int image_build(const uint8_t *file, size_t size, const char *const argv[
     if (elf_inspect(file, size, &l) != 0)
         return -ENOEXEC;
 
+    if (memory) {
+        l.allowance = memory;
+        l.least = 0;
+    }
     // with less, what the program starts from would not fit above its data
     if (l.allowance && l.allowance < ALLOWANCE_LEAST)
         l.allowance = ALLOWANCE_LEAST;
@@ -624,7 +629,7 @@ int process_spawn_image(const char *name, const uint8_t *image, size_t size, con
                         const char *const envp[])
 {
     struct image im;
-    int err = image_build(image, size, argv, envp, &im);
+    int err = image_build(image, size, argv, envp, 0, &im);
 
     if (err)
         return err;
@@ -643,8 +648,8 @@ static const char *base_name(const char *path)
 
 // Loads the program in the file at path. A file that starts with "#!" is a script, and what
 // is loaded is the program its first line gives, with the path of the script as an argument.
-static int image_load(const char *path, const char *const argv[], const char *const envp[], struct image *im,
-                      int depth)
+static int image_load(const char *path, const char *const argv[], const char *const envp[],
+                      uint32_t memory, struct image *im, int depth)
 {
     struct vnode *v;
     size_t size = 0;
@@ -714,12 +719,12 @@ static int image_load(const char *path, const char *const argv[], const char *co
         for (unsigned i = 1; i < argc; i++)
             args[at++] = argv[i];
         args[at] = NULL;
-        err = image_load(interp, args, envp, im, depth + 1);
+        err = image_load(interp, args, envp, memory, im, depth + 1);
         kfree(args);
         return err;
     }
 
-    err = image_build(file, size, argv, envp, im);
+    err = image_build(file, size, argv, envp, file_mode & (S_ISUID | S_ISGID) ? 0 : memory, im);
     // Neither a script nor the program that reads it gets its file's user: whoever runs a
     // script can make its reader do anything.
     if (!err && depth == 0) {
@@ -772,7 +777,7 @@ int process_spawn(const char *path, const char *const argv[], const char *const 
         }
     }
 
-    int err = image_load(path, argv, envp, &im, 0);
+    int err = image_load(path, argv, envp, attr && (attr->flags & PIMIX_SPAWN_MEMORY) ? attr->memory : 0, &im, 0);
     if (!err) {
         err = process_create(base_name(path), &im, plan, attr);
         if (err < 0)
@@ -855,7 +860,7 @@ int process_exec(const char *path, const char *const argv[], const char *const e
     struct image im;
     // the arguments are in the memory about to be given up, so the new image is complete
     // before anything of the old one goes
-    int err = image_load(path, argv, envp, &im, 0);
+    int err = image_load(path, argv, envp, 0, &im, 0);
 
     if (err)
         return err;

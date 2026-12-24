@@ -421,8 +421,39 @@ static void test_broken_pipe(void)
     CHECK(sigaction(SIGKILL, &act, NULL) == -1 && errno == EINVAL);
 }
 
+// Starts this program with so many bytes for heap and stack; returns how many KB of them it
+// found, or -1 if it did not start or was stopped.
+static int room_given(size_t memory)
+{
+    char *args[] = { "spawn", "room", NULL };
+    posix_spawnattr_t attr;
+    int status = -1;
+    pid_t pid;
+
+    CHECK(posix_spawnattr_init(&attr) == 0 && posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETMEMORY_NP) == 0);
+    CHECK(posix_spawnattr_setmemory_np(&attr, memory) == 0);
+    if (posix_spawn(&pid, "/bin/spawn", NULL, &attr, args, environ) != 0 || waitpid(pid, &status, 0) != pid)
+        status = -1;
+    posix_spawnattr_destroy(&attr);
+    return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+}
+
+static void test_memory(void)
+{
+    int little = room_given(16 * 1024), more = room_given(40 * 1024);
+
+    // blocks are given in whole pages of 4 KB
+    CHECK(little >= 15 && little <= 20);
+    CHECK(more >= 39 && more <= 44);
+    CHECK(room_given(1u << 30) == -1);
+    // too little to run in, which is the program's own trouble and nobody else's
+    room_given(1);
+}
+
 int main(int argc, char **argv)
 {
+    if (argc > 1 && strcmp(argv[1], "room") == 0)
+        return (int)(((char *)&argc - (char *)sbrk(0)) / 1024);
     setvbuf(stdout, NULL, _IOLBF, 0);
     if (argc > 1 && strcmp(argv[1], "exec") == 0) {
         char *hello[] = { "renamed", NULL };
@@ -447,6 +478,7 @@ int main(int argc, char **argv)
     test_vfork();
     test_times();
     test_broken_pipe();
+    test_memory();
     printf("spawn: %d failures\n", failures);
     return failures != 0;
 }
