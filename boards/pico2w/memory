@@ -44,6 +44,7 @@ adduser    8K
 grep       8K
 mount      8K
 passwd     8K
+cardsetup  16K
 httpd      5K
 telnetd    5K
 

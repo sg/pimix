@@ -21,6 +21,9 @@ esac
 # before then, so it is always the firmware's. Messages are left to "mount -a", which tries again
 # whatever did not mount here.
 grep -q " /mnt/sd " /proc/mounts || mount /mnt/sd 2> /dev/null
+# While this is still the firmware's /etc, a card without one is offered it, and one that has it
+# is given what this Pimix has changed.
+cardsetup -b
 mount /etc 2> /dev/null
 
 # A /tmp in the mainboard's PSRAM is made afresh, as that holds nothing of use after a power-on.

@@ -87,6 +87,6 @@ case "${1:-build}" in
     image) echo "$BUILD_DIR/$IMAGE.uf2" ;;
     clean) rm -rf "$BUILD_DIR" ;;
     test)  card_tree; tests/host/run.sh; tools_tests; tests/sh/run.sh; python3 -m unittest discover -s tests/sim -v ;;
-    card)  card_tree; tools/mkcard "$BUILD_DIR/card.img" "$BUILD_DIR/card" ;;
+    card)  card_tree; tools/mkcard --system "$BUILD_DIR/user/stage" "$BUILD_DIR/card.img" "$BUILD_DIR/card" ;;
     *)     usage ;;
 esac

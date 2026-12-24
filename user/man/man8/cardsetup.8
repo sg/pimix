@@ -1,0 +1,88 @@
+.Dd December 24, 2026
+.Dt CARDSETUP 8
+.Os Pimix
+.Sh NAME
+.Nm cardsetup
+.Nd have the SD card keep /etc and /root
+.Sh SYNOPSIS
+.Nm
+.Op Fl b
+.Sh DESCRIPTION
+The
+.Pa /etc
+and
+.Pa /root
+in the firmware are put back as they were each time the power has been off.
+.Nm
+copies them to the ext2 partition of the SD card, from where they are used from the next start
+on.
+A directory that the card has already is left as it is.
+Only root can do this.
+.Pp
+With
+.Fl b ,
+as
+.Pa /etc/rc
+runs it at each start, it asks first, on the screen and the serial port at once.
+It asks only about a card that is Pimix's: one with a file
+.Pa .pimix ,
+or with files that only Pimix puts on a card.
+Y or Enter copies what is missing.
+After N it does not ask again, and the firmware's directories are used until
+.Nm
+is run by hand.
+With no answer in 30 seconds the start goes on, and the next one asks again.
+.Ss New firmware
+At each start with an
+.Pa /etc
+on the card, it is compared with the firmware's:
+.Bl -bullet
+.It
+A file that you have not changed is replaced if the firmware has a newer one.
+.It
+One that you have changed stays, and the firmware's is put beside it with
+.Pa .new
+after its name.
+.It
+A file that is new in the firmware is added.
+One that you have removed stays removed.
+.El
+.Pp
+Each of the first two is said once.
+Passwords, accounts, groups and the host name are never replaced once you have changed them.
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa /mnt/sd/.pimix
+What marks the card as Pimix's, in lines of the form
+.Ar key Ns = Ns Ar value .
+.Cm etc
+and
+.Cm root
+are
+.Cm card
+or
+.Cm firmware ,
+for whose is used.
+.Cm version
+is the Pimix that the card was last used with,
+.Cm format
+is how the file is to be read, and
+.Cm created
+is the day the card was made.
+.It Pa /var/lib/pimix/etc
+The files of
+.Pa /etc
+as the firmware last had them, which is how your changes are told from its own.
+.El
+.Sh EXAMPLES
+To go back to the firmware's
+.Pa /etc
+without losing the card's, change
+.Cm etc=card
+to
+.Cm etc=firmware
+in
+.Pa /mnt/sd/.pimix
+and restart.
+.Sh SEE ALSO
+.Xr mount 8

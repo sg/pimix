@@ -1,9 +1,12 @@
 """Makes the SD card images that picocalc-sim is given for a test."""
 
 import os
+import shutil
 import struct
 import subprocess
 import tempfile
+
+from board import BUILD
 
 SECTOR = 512
 # where partitioning tools put the first partition: 1 MB in
@@ -28,10 +31,24 @@ def partitioned(path, megabytes=64, first_megabytes=40):
     return first, second
 
 
-def ext2(path, partition, tree=None, options=()):
+def set_up(tree):
+    """Marks a directory of files for a card as one that Pimix has set up already, so that a
+    start with it asks nothing: its etc and root are used if it has them."""
+    with open(os.path.join(tree, ".pimix"), "w") as f:
+        f.write("format=1\n")
+        for name in ("etc", "root"):
+            f.write(f"{name}={'card' if os.path.isdir(os.path.join(tree, name)) else 'firmware'}\n")
+    shipped = os.path.join(tree, "var", "lib", "pimix", "etc")
+    if os.path.isdir(os.path.join(tree, "etc")) and not os.path.exists(shipped):
+        shutil.copytree(os.path.join(BUILD, "user", "stage", "etc"), shipped)
+
+
+def ext2(path, partition, tree=None, options=(), marked=True):
     """Makes an ext2 file system in a partition of an image, as (first sector, sectors), with
     the files of the directory tree in it if one is given."""
     start, count = partition
+    if tree and marked:
+        set_up(tree)
     command = ["/usr/sbin/mke2fs", "-q", "-F", "-t", "ext2", "-E", f"offset={start * SECTOR}", *options]
     if tree:
         command += ["-d", tree]

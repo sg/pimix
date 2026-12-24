@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Makes an SD card image for Pimix, for picocalc-sim's --card or to copy to a card.
 
-    mkcard [-s MEGABYTES] [-f MEGABYTES] [--label NAME] IMAGE [DIRECTORY]
+    mkcard [-s MEGABYTES] [-f MEGABYTES] [--label NAME] [--system STAGE] IMAGE [DIRECTORY]
 
 The image has a partition table with two partitions: a FAT32 one of -f megabytes (half the
 card unless given), which is where the PicoCalc's boot loader looks for programs and which a
@@ -11,12 +11,16 @@ directories, which Pimix then uses as /home, /root, /usr and /var. As in the arc
 owned by root, and a file that anyone may execute gets mode 755 and any other 644, whatever
 else its mode says here; the directory root gets 700, as root's own home.
 
+STAGE is a directory with what goes into the firmware, such as build/user/stage. With it the card
+also gets the etc there and a root directory, and a file .pimix that has Pimix use them as /etc and /root.
+
 Needs mkfs.fat (dosfstools 4.2 or later) and mke2fs and debugfs (e2fsprogs), which are looked
 for in /usr/sbin and /sbin as well as on PATH. An image is written to a card with, for example,
 "dd if=IMAGE of=/dev/sdX bs=1M conv=fsync", which destroys what the card held.
 """
 
 import argparse
+import datetime
 import os
 import shutil
 import stat
@@ -47,11 +51,32 @@ def run(command):
         fail(f"{os.path.basename(command[0])} failed:\n{done.stdout}{done.stderr}".rstrip())
 
 
+def add_system(stage, tree):
+    """Puts the system's etc and root in the directory, and what says that they are to be used."""
+    shutil.copytree(os.path.join(stage, "etc"), os.path.join(tree, "etc"), dirs_exist_ok=True)
+    # the firmware's is empty
+    os.makedirs(os.path.join(tree, "root"), exist_ok=True)
+    # what cardsetup compares with a later firmware's, to tell its changes from the user's
+    shutil.copytree(os.path.join(stage, "etc"), os.path.join(tree, "var", "lib", "pimix", "etc"), dirs_exist_ok=True)
+    with open(os.path.join(tree, ".pimix"), "w") as f:
+        f.write(f"format=1\ncreated={datetime.date.today()}\netc=card\nroot=card\n")
+
+
+def mode_of(inside, mode):
+    """The mode that a file or directory gets on the card."""
+    if stat.S_ISDIR(mode):
+        return "040700" if inside in ("/root", "/var/lib/pimix/etc") else "040755"
+    if inside.endswith("/etc/shadow"):
+        return "0100600"
+    return "0100755" if mode & 0o111 else "0100644"
+
+
 def main():
     parser = argparse.ArgumentParser(prog="mkcard", description="Makes an SD card image for Pimix.")
     parser.add_argument("-s", "--size", type=int, default=128, metavar="MEGABYTES", help="the size of the card (128)")
     parser.add_argument("-f", "--fat", type=int, metavar="MEGABYTES", help="the size of the FAT32 partition (half the card)")
     parser.add_argument("--label", default="PIMIX", help="the name of the FAT32 partition, and of the ext2 one in small letters")
+    parser.add_argument("--system", metavar="STAGE", help="also put the etc of this directory and a root on the card")
     parser.add_argument("image")
     parser.add_argument("directory", nargs="?", help="what the ext2 partition is to hold")
     args = parser.parse_args()
@@ -62,8 +87,9 @@ def main():
         fail("the FAT32 partition must be 34 MB or more")
     if args.size - fat_megabytes < 3:
         fail("the card must be at least 3 MB larger than its FAT32 partition, and 1 MB more for the partition table")
-    if args.directory and not os.path.isdir(args.directory):
-        fail(f"{args.directory} is not a directory")
+    for directory in (args.directory, args.system):
+        if directory and not os.path.isdir(directory):
+            fail(f"{directory} is not a directory")
 
     sectors = args.size * 2048
     first = (ALIGN, fat_megabytes * 2048)
@@ -91,6 +117,11 @@ def main():
             os.mkdir(os.path.join(tree, "root"))
             os.makedirs(os.path.join(tree, "usr", "bin"))
             os.mkdir(os.path.join(tree, "var"))
+        elif args.system:
+            tree = os.path.join(empty, "card")
+            shutil.copytree(args.directory, tree, symlinks=True)
+        if args.system:
+            add_system(args.system, tree)
         run([tool("mke2fs"), "-q", "-F", "-t", "ext2", "-L", args.label.lower()[:16], "-E",
              f"offset={second[0] * SECTOR},root_owner=0:0", "-d", tree, args.image, f"{second[1] // 2}k"])
         # mke2fs gives each file the owner and mode it has here
@@ -103,10 +134,8 @@ def main():
                 if '"' in inside or "\n" in inside:
                     fail(f"{path}: a name with a quote or a new line in it cannot be put on the card")
                 commands += [f'sif "{inside}" uid 0', f'sif "{inside}" gid 0']
-                if stat.S_ISDIR(mode):
-                    commands.append(f'sif "{inside}" mode {"040700" if inside == "/root" else "040755"}')
-                elif stat.S_ISREG(mode):
-                    commands.append(f'sif "{inside}" mode {"0100755" if mode & 0o111 else "0100644"}')
+                if stat.S_ISDIR(mode) or stat.S_ISREG(mode):
+                    commands.append(f'sif "{inside}" mode {mode_of(inside, mode)}')
         if commands:
             with tempfile.NamedTemporaryFile("w", suffix=".debugfs") as script:
                 script.write("\n".join(commands) + "\n")

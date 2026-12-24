@@ -7,7 +7,8 @@
 //
 // OPTIONS are separated by commas: ro, rw, bind (DEVICE is then a directory, which also
 // appears at DIRECTORY), remount (changes ro or rw of what is mounted at DIRECTORY), and in
-// /etc/fstab noauto and nofail (say nothing if the device or directory is not there).
+// /etc/fstab noauto, nofail (say nothing if the device or directory is not there) and marked
+// (only if the card that the directory is on says in its file .pimix that it is to be used).
 // A line of /etc/fstab is: device, directory, type, options; "auto" as the type has the kind
 // of file system found out.
 
@@ -18,6 +19,8 @@
 #include <sys/mount.h>
 #include <unistd.h>
 
+#include "card.h"
+
 #define FSTAB  "/etc/fstab"
 #define MOUNTS "/proc/mounts"
 
@@ -25,6 +28,7 @@ struct options {
     unsigned long flags;
     int noauto;
     int nofail;
+    int marked;
     // what is left for the file system itself
     char rest[128];
 };
@@ -47,6 +51,8 @@ static void parse_options(const char *text, struct options *o)
             o->noauto = 1;
         else if (strcmp(word, "nofail") == 0)
             o->nofail = 1;
+        else if (strcmp(word, "marked") == 0)
+            o->marked = 1;
         else if (strcmp(word, "defaults") != 0 && strcmp(word, "auto") != 0)
             snprintf(o->rest + strlen(o->rest), sizeof o->rest - strlen(o->rest), "%s%s", o->rest[0] ? "," : "", word);
     }
@@ -85,6 +91,27 @@ static int mounted(const char *device, const char *dir)
     return found;
 }
 
+// Whether the card means a directory at its top, such as /mnt/sd/etc, to take the place of the
+// firmware's. An ext2 partition from some other system may have directories of the same names.
+static int is_meant(const char *directory)
+{
+    const char *name = strrchr(directory, '/');
+    char at[128];
+    struct card card;
+
+    if (!name)
+        return 0;
+    snprintf(at, sizeof at, "%.*s", (int)(name - directory), directory);
+    card_read(at, &card);
+    if (!card.marked)
+        return card_familiar(at);
+    for (int i = 0; i < DIRECTORIES; i++) {
+        if (!strcmp(name + 1, card_directory[i]))
+            return card.whose[i] == CARD;
+    }
+    return 1;
+}
+
 // Mounts the lines of /etc/fstab: all of them, or the one whose device or directory is `only`.
 static int from_fstab(const char *only, const char *extra)
 {
@@ -111,6 +138,13 @@ static int from_fstab(const char *only, const char *extra)
         if (!only && (o.noauto || mounted(device, dir)))
             continue;
         found = 1;
+        if (o.marked && !is_meant(device)) {
+            if (only && access(device, F_OK) == 0) {
+                fprintf(stderr, "mount: %s: the card is not set up for it; see cardsetup\n", device);
+                status = 1;
+            }
+            continue;
+        }
         status |= do_mount(device, dir, type, &o);
     }
     fclose(f);
