@@ -452,7 +452,9 @@ def sounds(path):
             part = samples[2 * start + side:2 * (start + window) + side:2]
             middle = sum(part) / window
             swing.append(max(part) - min(part))
-            rise.append(sum(1 for a, b in zip(part, part[1:]) if a < middle <= b))
+            # the sample before is needed for a rise that falls between two windows
+            before = samples[2 * (start - 1) + side:2 * start + side:2] if start else ()
+            rise.append(sum(1 for a, b in zip(before + part, (before + part)[1:]) if a < middle <= b))
         swings.append(max(swing))
         rises.append(rise)
     loud = max(swings, default=0) / 4
