@@ -13,6 +13,8 @@ mkfs.ext2  128K
 ld         1M
 # the whole of an archive
 ar         1M
+# the largest record a server may send, its certificates and the arithmetic on their keys
+tls        128K
 # the longest line that is searched
 more       64K
 # a page's lines, tables and macros, and the files and macros it is reading within each other

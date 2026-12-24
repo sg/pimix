@@ -224,13 +224,13 @@ add_dependencies(pimix_lib pimix_libc)
 # <variable>. A change to one of the headers builds it again. The file that goes into an image
 # has no symbols; <name>.elf beside it keeps them for a debugger.
 function(pimix_program variable name)
-    cmake_parse_arguments(PARSE_ARGV 2 arg "" "" "HEADERS")
+    cmake_parse_arguments(PARSE_ARGV 2 arg "" "" "HEADERS;OPTIONS")
     set(sources ${arg_UNPARSED_ARGUMENTS})
     set(output ${CMAKE_CURRENT_BINARY_DIR}/programs/${name})
     add_custom_command(OUTPUT ${output}
         COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/programs
         COMMAND ${CMAKE_COMMAND} -E env PIMIX_SYSROOT=${PIMIX_SYSROOT}
-                ${CMAKE_SOURCE_DIR}/tools/pimix-cc -Os -Wall -Wextra -o ${output}.elf ${sources}
+                ${CMAKE_SOURCE_DIR}/tools/pimix-cc -Os -Wall -Wextra ${arg_OPTIONS} -o ${output}.elf ${sources}
         COMMAND arm-none-eabi-strip -o ${output} ${output}.elf
         # the targets as well as their files, because a rule for a file reaches only as far as
         # the directory it was written in, and programs are built from other directories

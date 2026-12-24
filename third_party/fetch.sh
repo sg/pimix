@@ -1,7 +1,7 @@
 #!/bin/sh
 # Clones the third-party sources Pimix builds from, each at a fixed release: picolibc, sbase for
-# the utilities, and the C compiler that runs on Pimix, which is also built to run on this
-# machine, for the parts of it that are compiled with it.
+# the utilities, Mbed TLS for encrypted connections, and the C compiler that runs on Pimix, which
+# is also built to run on this machine, for the parts of it that are compiled with it.
 #
 #   third_party/fetch.sh
 set -e
@@ -26,6 +26,9 @@ fetch picolibc https://github.com/picolibc/picolibc.git 1.8.12 2ae376c6cdf4fef90
 if git -C picolibc apply --check ../patches/picolibc.patch 2>/dev/null; then
     git -C picolibc apply ../patches/picolibc.patch
 fi
+
+# The Pico SDK has a copy too, but an older one, without the latest faults put right.
+fetch mbedtls https://github.com/Mbed-TLS/mbedtls.git v3.6.8 82e69999f91126589a28b70dd75b69fbcabe2711
 
 # picolibc is built with meson; the system's is used when there is one
 if ! command -v meson >/dev/null; then
@@ -70,3 +73,18 @@ if [ ! -x tinycc/armv8m-tcc ] || [ tinycc/source/driver/libtcc.c -nt tinycc/armv
     (cd tinycc && ./configure --enable-cross >/dev/null && make cross >/dev/null)
 fi
 echo "tinycc/armv8m-tcc built"
+
+# The authorities whose word is taken for who a server is, which are those Firefox trusts, as
+# curl's authors publish them.
+authorities=cacert-2026-12-03.pem
+sum=e356a5219f234da64b8589947e3a6f1ed9fc0906358c8d354d804bf3c0ff2f12
+if ! echo "$sum  cacert.pem" | sha256sum --check --status 2>/dev/null; then
+    python3 -c 'import sys, urllib.request as u; open("cacert.pem.new", "wb").write(u.urlopen(sys.argv[1]).read())' \
+        "https://curl.se/ca/$authorities"
+    if ! echo "$sum  cacert.pem.new" | sha256sum --check --status; then
+        echo "$authorities is not the file that was expected" >&2
+        exit 1
+    fi
+    mv cacert.pem.new cacert.pem
+fi
+echo "cacert.pem $authorities"

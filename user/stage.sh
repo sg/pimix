@@ -26,6 +26,9 @@ for item; do
         cp "$item" "$STAGE/bin/"
     fi
 done
+# whose word is taken for who a server is
+mkdir -p "$STAGE/lib/ssl"
+cp "$(dirname "$0")/../third_party/cacert.pem" "$STAGE/lib/ssl/cert.pem"
 CHMEM=$(dirname "$0")/../tools/chmem
 while read -r program size; do
     case "$program" in

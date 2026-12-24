@@ -47,6 +47,8 @@ passwd     8K
 httpd      5K
 telnetd    5K
 
+# the largest record a server may send, its certificates and the arithmetic on their keys
+tls        80K-60K
 # answers with a listing it has made in memory
 ftpd       12K
 # a bit for every block and a byte for every file: 512 MB in blocks of 1 KB, with 20,000 files

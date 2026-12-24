@@ -7,6 +7,24 @@ pimix_program(SH_FILE sh ${SH_SOURCES} HEADERS ${SH_HEADERS})
 pimix_program(INIT_FILE init ${CMAKE_CURRENT_LIST_DIR}/init/init.c)
 pimix_program(KILO_FILE kilo ${CMAKE_CURRENT_LIST_DIR}/kilo/kilo.c)
 
+# Encrypted connections, with Mbed TLS.
+set(MBEDTLS ${CMAKE_SOURCE_DIR}/third_party/mbedtls)
+if(NOT EXISTS ${MBEDTLS}/library/ssl_tls.c)
+    message(FATAL_ERROR "third_party/mbedtls is missing; run third_party/fetch.sh")
+endif()
+file(GLOB MBEDTLS_SOURCES CONFIGURE_DEPENDS ${MBEDTLS}/library/*.c)
+# these are for systems with other ways to reach the network, files and memory
+list(FILTER MBEDTLS_SOURCES EXCLUDE REGEX "/(net_sockets|timing|threading|memory_buffer_alloc|psa_its_file)\\.c$")
+pimix_program(TLS_FILE tls ${CMAKE_CURRENT_LIST_DIR}/tls/tls.c ${MBEDTLS_SOURCES}
+    HEADERS ${CMAKE_CURRENT_LIST_DIR}/tls/config.h ${CMAKE_CURRENT_LIST_DIR}/bin/netutil.h
+    # the quicker code is worth its 18 KB here: a connection takes seconds
+    OPTIONS -O2 -isystem ${MBEDTLS}/include -isystem ${MBEDTLS}/library -I${CMAKE_CURRENT_LIST_DIR}/tls
+            -DMBEDTLS_CONFIG_FILE=<config.h>)
+set(AUTHORITIES ${CMAKE_SOURCE_DIR}/third_party/cacert.pem)
+if(NOT EXISTS ${AUTHORITIES})
+    message(FATAL_ERROR "third_party/cacert.pem is missing; run third_party/fetch.sh")
+endif()
+
 # Pimix's own small programs, each of one source file.
 file(GLOB BIN_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/bin/*.c)
 file(GLOB BIN_HEADERS CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/bin/*.h)
@@ -52,9 +70,9 @@ set(EMPTY_DIRECTORIES --dir dev --dir home --dir mnt/fat --dir mnt/ram --dir mnt
     --mode etc/shadow=600 --mode bin/su=4755 --mode bin/passwd=4755)
 add_custom_command(OUTPUT ${PIMIX_BOOTFS}
     COMMAND ${CMAKE_CURRENT_LIST_DIR}/stage.sh ${STAGE} ${CMAKE_CURRENT_LIST_DIR}/root ${PIMIX_BOARD_DIR}
-            ${SBASE_DIR}/bin ${SH_FILE} ${KILO_FILE} ${INIT_FILE} ${BIN_FILES}
+            ${SBASE_DIR}/bin ${SH_FILE} ${KILO_FILE} ${INIT_FILE} ${TLS_FILE} ${BIN_FILES}
     COMMAND ${CMAKE_SOURCE_DIR}/tools/mkbootfs -o ${PIMIX_BOOTFS} ${EMPTY_DIRECTORIES} ${STAGE}
-    DEPENDS ${SH_FILE} ${KILO_FILE} ${INIT_FILE} ${BIN_FILES} ${SBASE_STAMP} ${ROOT_FILES} ${CMAKE_CURRENT_LIST_DIR}/stage.sh
+    DEPENDS ${SH_FILE} ${KILO_FILE} ${INIT_FILE} ${TLS_FILE} ${AUTHORITIES} ${BIN_FILES} ${SBASE_STAMP} ${ROOT_FILES} ${CMAKE_CURRENT_LIST_DIR}/stage.sh
             ${PIMIX_BOARD_DIR}/memory ${CMAKE_SOURCE_DIR}/tools/chmem ${CMAKE_SOURCE_DIR}/tools/mkbootfs
     VERBATIM)
 add_custom_target(pimix_bootfs DEPENDS ${PIMIX_BOOTFS})

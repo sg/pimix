@@ -1,0 +1,83 @@
+.Dd December 24, 2026
+.Dt TLS 1
+.Os Pimix
+.Sh NAME
+.Nm tls
+.Nd join standard input and output to an encrypted connection
+.Sh SYNOPSIS
+.Nm
+.Op Fl kv
+.Op Fl C Ar file
+.Ar host port
+.Sh DESCRIPTION
+.Nm
+connects to
+.Ar port
+on
+.Ar host
+with TLS, version 1.2 or 1.3, sends what it reads from standard input
+there, and writes what arrives to standard output.
+It is
+.Xr nc 1
+for servers that encrypt;
+.Xr wget 1
+runs it for
+.Li https .
+.Pp
+First the server has to show who it is, which takes a few seconds.
+Its certificate must be for
+.Ar host ,
+be valid today, and be signed by an authority in the list below.
+Otherwise
+.Nm
+says what is wrong and sends nothing.
+As the PicoCalc's clock stops while the power is off, a certificate that
+is said to be too old or too new may mean that the clock is wrong:
+.Xr ntpdate 8
+sets it.
+.Pp
+At the end of its input
+.Nm
+goes on writing what arrives until the server closes the connection.
+.Pp
+The options are:
+.Bl -tag -width Ds
+.It Fl C Ar file
+Trust the authorities in
+.Ar file
+and no others.
+.It Fl k
+Take any certificate.
+What is sent is still encrypted, but may be read by someone who has put
+themselves in the server's place.
+.It Fl v
+Say on standard error which version of TLS and which cipher are used.
+.El
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa /etc/ssl/cert.pem
+The authorities to trust, if there is this file.
+To have a newer list than the firmware's, put the one from
+.Li https://curl.se/ca/cacert.pem
+here, on a card with an
+.Pa etc
+of its own.
+.It Pa /lib/ssl/cert.pem
+The list that comes with Pimix, which is Mozilla's.
+.El
+.Sh EXIT STATUS
+.Nm
+exits 0 when the server ends the connection properly, 1 if there was no
+secure connection or it broke, 2 if the arguments are wrong, and 3 if
+the connection was closed without word from the server that this was the
+end, so that something may be missing.
+.Sh EXAMPLES
+Ask a web server for a page by hand:
+.Bd -literal -offset indent -compact
+printf 'GET / HTTP/1.0\er\enHost: %s\er\en\er\en' \e
+    example.com | tls example.com 443
+.Ed
+.Sh SEE ALSO
+.Xr nc 1 ,
+.Xr wget 1 ,
+.Xr ntpdate 8
