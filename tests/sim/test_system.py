@@ -1,5 +1,6 @@
 """Types at the shell of the whole system, as someone with a terminal on the USB-C port would."""
 
+import hashlib
 import os
 import re
 import time
@@ -256,6 +257,18 @@ class SystemTest(unittest.TestCase):
         self.assertRegex(self.command("jobs"), rf"^\[1\]\+  Running +{IDLE}\n$")
         self.assertEqual(self.command("kill %1; wait %1; echo $?"), "143\n")
         self.assertEqual(self.command("jobs"), "")
+
+    def test_checksums(self):
+        # one program does them all, going by what it is called as
+        for name in ("md5", "sha1", "sha224", "sha256", "sha384", "sha512", "sha512-224", "sha512-256"):
+            try:
+                want = hashlib.new(name.replace("-", "_") if "-" in name else name, b"pimix\n").hexdigest()
+            except ValueError:
+                continue
+            self.assertEqual(self.command(f"echo pimix | {name}sum"), f"{want}  <stdin>\n")
+        self.command("cd /tmp; echo pimix > a; sha256sum a > list")
+        self.assertEqual(self.command("/bin/sha256sum -c list"), "a: OK\n")
+        self.assertEqual(self.command("echo other > a; sha256sum -c list 2>/dev/null"), "a: FAILED\n")
 
     def test_programs_that_use_signals(self):
         # kill as a program of its own has the numbers the shell's has
