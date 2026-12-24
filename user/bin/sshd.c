@@ -1,6 +1,7 @@
 // sshd: waits for ssh connections, and starts Dropbear's server for each.
 
 #include <fcntl.h>
+#include <netinet/tcp.h>
 #include <signal.h>
 #include <spawn.h>
 #include <stdlib.h>
@@ -105,7 +106,10 @@ static void begin(int sock, char **argv, int verbose)
 {
     pid_t *session = place();
     const char *refusal = NULL;
+    int on = 1;
 
+    // so that an answer does not wait until the client has acknowledged what was sent before it
+    setsockopt(sock, IPPROTO_TCP, TCP_NODELAY, &on, sizeof on);
     if (!session) {
         refusal = "sshd: too many are connected\r\n";
     } else {
