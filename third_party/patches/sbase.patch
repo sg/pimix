@@ -733,6 +733,28 @@ index 00ea268..73a72cc 100644
  		;
  
  	return 0;
+diff --git a/tar.c b/tar.c
+index e97662c..24906e3 100644
+--- a/tar.c
++++ b/tar.c
+@@ -280,13 +280,16 @@ unarchive(char *fname, ssize_t l, char b[BLKSIZ])
+ {
+ 	struct header *h = (struct header *)b;
+ 	struct timespec times[2];
++	struct stat st;
+ 	char lname[101], *tmp, *p;
+ 	long mode, major, minor, type, mtime, uid, gid;
+ 	int  fd = -1, lnk = h->type == SYMLINK;
+ 
+ 	if (!mflag && ((mtime = strtol(h->mtime, &p, 8)) < 0 || *p != '\0'))
+ 		eprintf("strtol %s: invalid mtime\n", h->mtime);
+-	if (strcmp(fname, ".") && strcmp(fname, "./") && remove(fname) < 0)
++	/* a directory that is there already may be in use, as a mount point is */
++	if ((h->type != DIRECTORY || lstat(fname, &st) < 0 || !S_ISDIR(st.st_mode)) &&
++	    strcmp(fname, ".") && strcmp(fname, "./") && remove(fname) < 0)
+ 		if (errno != ENOENT) weprintf("remove %s:", fname);
+ 
+ 	tmp = estrdup(fname);
 diff --git a/touch.c b/touch.c
 index 637a7d5..aac8af7 100644
 --- a/touch.c
