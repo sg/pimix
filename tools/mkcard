@@ -9,7 +9,7 @@ PC reads, and an ext2 one that takes the rest, which Pimix mounts at /mnt/sd. Th
 DIRECTORY go into the ext2 partition; without one it gets empty home, root, usr/bin and var
 directories, which Pimix then uses as /home, /root, /usr and /var. As in the archive mkbootfs makes, everything is
 owned by root, and a file that anyone may execute gets mode 755 and any other 644, whatever
-else its mode says here; the directory root gets 700, as root's own home.
+else its mode says here; the directory root gets 700, as root's home.
 
 STAGE is a directory with what goes into the firmware, such as build/user/stage. With it the card
 also gets the etc there and a root directory, and a file .pimix that has Pimix use them as /etc and /root.
@@ -56,6 +56,7 @@ def add_system(stage, tree):
     shutil.copytree(os.path.join(stage, "etc"), os.path.join(tree, "etc"), dirs_exist_ok=True)
     # the firmware's is empty
     os.makedirs(os.path.join(tree, "root"), exist_ok=True)
+    os.makedirs(os.path.join(tree, "var", "log"), exist_ok=True)
     # what cardsetup compares with a later firmware's, to tell its changes from the user's
     shutil.copytree(os.path.join(stage, "etc"), os.path.join(tree, "var", "lib", "pimix", "etc"), dirs_exist_ok=True)
     with open(os.path.join(tree, ".pimix"), "w") as f:
