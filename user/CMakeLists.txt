@@ -25,6 +25,22 @@ if(NOT EXISTS ${AUTHORITIES})
     message(FATAL_ERROR "third_party/cacert.pem is missing; run third_party/fetch.sh")
 endif()
 
+# Dropbear's ssh client and its maker of keys, as one program.
+set(DROPBEAR ${CMAKE_SOURCE_DIR}/third_party/dropbear)
+if(NOT EXISTS ${DROPBEAR}/src/cli-main.c)
+    message(FATAL_ERROR "third_party/dropbear is missing; run third_party/fetch.sh")
+endif()
+file(GLOB_RECURSE DROPBEAR_SOURCES CONFIGURE_DEPENDS ${DROPBEAR}/src/*.[ch] ${DROPBEAR}/libtom*/*.[ch])
+file(GLOB_RECURSE SSH_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/ssh/*)
+set(SSH_DIR ${CMAKE_CURRENT_BINARY_DIR}/ssh)
+set(SSH_PROGRAM ${SSH_DIR}/ssh)
+add_custom_command(OUTPUT ${SSH_PROGRAM}
+    COMMAND ${CMAKE_COMMAND} -E env PIMIX_SYSROOT=${PIMIX_SYSROOT} ${CMAKE_CURRENT_LIST_DIR}/ssh/build.sh ${SSH_DIR}
+    DEPENDS ${DROPBEAR_SOURCES} ${SSH_SOURCES} pimix_lib pimix_libc ${PIMIX_SYSROOT}/lib/libpimix.a
+            ${PIMIX_SYSROOT}/lib/libc.a ${CMAKE_SOURCE_DIR}/tools/pimix-cc
+    COMMENT "Building ssh for Pimix"
+    VERBATIM)
+
 # Pimix's own small programs, each of one source file.
 file(GLOB BIN_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/bin/*.c)
 file(GLOB BIN_HEADERS CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/bin/*.h)
@@ -70,9 +86,9 @@ set(EMPTY_DIRECTORIES --dir dev --dir home --dir mnt/fat --dir mnt/ram --dir mnt
     --mode etc/shadow=600 --mode bin/su=4755 --mode bin/passwd=4755)
 add_custom_command(OUTPUT ${PIMIX_BOOTFS}
     COMMAND ${CMAKE_CURRENT_LIST_DIR}/stage.sh ${STAGE} ${CMAKE_CURRENT_LIST_DIR}/root ${PIMIX_BOARD_DIR}
-            ${SBASE_DIR}/bin ${SH_FILE} ${KILO_FILE} ${INIT_FILE} ${TLS_FILE} ${BIN_FILES}
+            ${SBASE_DIR}/bin ${SH_FILE} ${KILO_FILE} ${INIT_FILE} ${TLS_FILE} ${SSH_PROGRAM} ${BIN_FILES}
     COMMAND ${CMAKE_SOURCE_DIR}/tools/mkbootfs -o ${PIMIX_BOOTFS} ${EMPTY_DIRECTORIES} ${STAGE}
-    DEPENDS ${SH_FILE} ${KILO_FILE} ${INIT_FILE} ${TLS_FILE} ${AUTHORITIES} ${BIN_FILES} ${SBASE_STAMP} ${ROOT_FILES} ${CMAKE_CURRENT_LIST_DIR}/stage.sh
+    DEPENDS ${SH_FILE} ${KILO_FILE} ${INIT_FILE} ${TLS_FILE} ${AUTHORITIES} ${SSH_PROGRAM} ${BIN_FILES} ${SBASE_STAMP} ${ROOT_FILES} ${CMAKE_CURRENT_LIST_DIR}/stage.sh
             ${PIMIX_BOARD_DIR}/memory ${CMAKE_SOURCE_DIR}/tools/chmem ${CMAKE_SOURCE_DIR}/tools/mkbootfs
     VERBATIM)
 add_custom_target(pimix_bootfs DEPENDS ${PIMIX_BOOTFS})

@@ -1,0 +1,68 @@
+.Dd December 24, 2026
+.Dt DROPBEARKEY 1
+.Os Pimix
+.Sh NAME
+.Nm dropbearkey
+.Nd make a key for ssh
+.Sh SYNOPSIS
+.Nm
+.Fl f Ar file
+.Op Fl t Ar type
+.Op Fl s Ar bits
+.Op Fl C Ar comment
+.Nm
+.Fl y
+.Fl f Ar file
+.Sh DESCRIPTION
+With a key,
+.Xr ssh 1
+can log in to a machine without a password.
+.Nm
+makes one, puts it in
+.Ar file ,
+and shows its public half, which it also puts in a file with
+.Pa .pub
+after the name.
+Add the line in that file to
+.Pa ~/.ssh/authorized_keys
+on the machine you want to log in to.
+.Pp
+The
+.Ar file
+is the secret half.
+Anyone who has it, or the card it is on, can log in as you, as it is not
+protected by a password.
+.Pp
+The options are:
+.Bl -tag -width Ds
+.It Fl C Ar comment
+What to put at the end of the public half, to know it by.
+.It Fl f Ar file
+Where the key goes.
+.Xr ssh 1
+looks for it in
+.Pa ~/.ssh/id_dropbear .
+.It Fl s Ar bits
+The size of the key, for the types that have several.
+.It Fl t Ar type
+.Li ecdsa ,
+which it is without this option,
+.Li ed25519
+or
+.Li rsa .
+The first two take a second or two, and
+.Li rsa
+many minutes.
+.It Fl y
+Show the public half of a key there already is.
+.El
+.Sh EXAMPLES
+Make a key, and have another machine take it:
+.Bd -literal -offset indent -compact
+mkdir -p ~/.ssh
+dropbearkey -f ~/.ssh/id_dropbear
+ssh ann@192.168.1.20 'cat >> .ssh/authorized_keys' \e
+    < ~/.ssh/id_dropbear.pub
+.Ed
+.Sh SEE ALSO
+.Xr ssh 1

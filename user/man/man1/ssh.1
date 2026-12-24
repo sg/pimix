@@ -1,0 +1,92 @@
+.Dd December 24, 2026
+.Dt SSH 1
+.Os Pimix
+.Sh NAME
+.Nm ssh
+.Nd log in to another machine
+.Sh SYNOPSIS
+.Nm
+.Op Fl NTVty
+.Op Fl i Ar key
+.Op Fl K Ar seconds
+.Op Fl p Ar port
+.Oo Ar user Ns @ Oc Ns Ar host
+.Op Ar command ...
+.Sh DESCRIPTION
+.Nm
+opens a shell on
+.Ar host ,
+or runs a
+.Ar command
+there, over an encrypted connection.
+Without a
+.Ar user
+the name is the one you have on Pimix, which is often
+.Li root .
+.Pp
+The first time you connect to a machine,
+.Nm
+shows the fingerprint of its key and asks whether to go on.
+After that it remembers the key, and refuses to connect if it is ever
+another one.
+That means either that the machine was set up again, or that something
+is pretending to be it.
+If you know it is the first, delete the machine's line from
+.Pa ~/.ssh/known_hosts .
+.Pp
+You are let in by a password, which is asked for, or by a key that
+.Xr dropbearkey 1
+makes.
+Connecting takes a few seconds.
+.Pp
+The options are:
+.Bl -tag -width Ds
+.It Fl i Ar key
+Use the key in this file.
+.It Fl K Ar seconds
+Send something this often, for networks that drop a quiet connection.
+.It Fl N
+Do not run anything.
+.It Fl p Ar port
+Connect to this port and not to 22.
+.It Fl T
+Do not ask for a terminal there.
+.It Fl t
+Ask for one even with a
+.Ar command ,
+which programs that use the whole screen need.
+.It Fl V
+Say which version this is.
+.It Fl y
+Take a machine's key without asking if it is not known.
+.El
+.Pp
+During a session every key goes to the other machine, Ctrl-C too.
+If it stops answering, press Enter and type
+.Li ~\&.
+to end the connection.
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa ~/.ssh/id_dropbear
+Your key.
+.It Pa ~/.ssh/known_hosts
+The keys of the machines you have connected to.
+.El
+.Sh EXIT STATUS
+That of the shell or
+.Ar command
+on the other machine, or 1 if there was no connection.
+.Sh EXAMPLES
+.Dl ssh ann@192.168.1.20
+.Dl ssh ann@example.com df -h
+.Dl ssh ann@example.com 'cat notes.txt' > notes.txt
+.Sh SEE ALSO
+.Xr dropbearkey 1 ,
+.Xr telnet 1
+.Sh AUTHORS
+This is the client of Dropbear, by Matt Johnston and others.
+.Sh BUGS
+It cannot go into the background, and has no tunnels or forwarding.
+The keys of OpenSSH's
+.Li ssh-keygen
+cannot be used.

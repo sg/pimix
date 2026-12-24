@@ -1,0 +1,48 @@
+diff --git a/src/cli-chansession.c b/src/cli-chansession.c
+index 55fe6d1..1780238 100644
+--- a/src/cli-chansession.c
++++ b/src/cli-chansession.c
+@@ -233,14 +233,12 @@ static void put_winsize() {
+ 		/* Some sane defaults */
+ 		ws.ws_row = 25;
+ 		ws.ws_col = 80;
+-		ws.ws_xpixel = 0;
+-		ws.ws_ypixel = 0;
+ 	}
+ 
+ 	buf_putint(ses.writepayload, ws.ws_col); /* Cols */
+ 	buf_putint(ses.writepayload, ws.ws_row); /* Rows */
+-	buf_putint(ses.writepayload, ws.ws_xpixel); /* Width */
+-	buf_putint(ses.writepayload, ws.ws_ypixel); /* Height */
++	buf_putint(ses.writepayload, 0); /* Width */
++	buf_putint(ses.writepayload, 0); /* Height */
+ 
+ }
+ 
+diff --git a/src/common-session.c b/src/common-session.c
+index b4ad3a4..1c9a174 100644
+--- a/src/common-session.c
++++ b/src/common-session.c
+@@ -276,6 +276,12 @@ void session_loop(void(*loophandler)(void)) {
+ 			}
+ 		}
+ 
++		/* the last channel may have been closed since the loop handler
++		looked, and then there may be nothing to wake select() again */
++		if (IS_DROPBEAR_CLIENT && ses.chancount < 1) {
++			loophandler();
++		}
++
+ 	} /* for(;;) */
+ 	
+ 	/* Not reached */
+@@ -670,7 +676,8 @@ void fill_passwd(const char* username) {
+ 	ses.authstate.pw_dir = m_strdup(pw->pw_dir);
+ 	ses.authstate.pw_shell = m_strdup(pw->pw_shell);
+ 	{
+-		char *passwd_crypt = pw->pw_passwd;
++		/* Pimix's struct passwd has no password in it */
++		char *passwd_crypt = NULL;
+ #ifdef HAVE_SHADOW_H
+ 		/* "x" for the passwd crypt indicates shadow should be used */
+ 		if (pw->pw_passwd && strcmp(pw->pw_passwd, "x") == 0) {

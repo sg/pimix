@@ -39,6 +39,7 @@ while read -r program size; do
 done < "$BOARD/memory"
 # made here because CMake cannot carry a file called [ in a list of dependencies
 ln -s test "$STAGE/bin/["
-# one program that goes by what it is called as
+# programs that go by what they are called as
+ln -s ssh "$STAGE/bin/dropbearkey"
 ln -s reboot "$STAGE/bin/halt"
 ln -s reboot "$STAGE/bin/poweroff"

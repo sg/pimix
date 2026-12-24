@@ -1,0 +1,7 @@
+#ifndef PIMIX_SSH_NETINET_IP_H
+#define PIMIX_SSH_NETINET_IP_H
+
+#define IPTOS_LOWDELAY 0x10
+#define IPTOS_THROUGHPUT 0x08
+
+#endif
