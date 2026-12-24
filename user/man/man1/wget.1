@@ -1,4 +1,4 @@
-.Dd December 22, 2026
+.Dd December 24, 2026
 .Dt WGET 1
 .Os Pimix
 .Sh NAME
@@ -8,6 +8,7 @@
 .Nm
 .Op Fl q
 .Op Fl O Ar file
+.Op Fl -no-check-certificate
 .Ar url
 .Sh DESCRIPTION
 .Nm
@@ -26,8 +27,15 @@ is
 .Li http:// Ns Ar host Ns Oo : Ns Ar port Oc Ns Ar path ,
 where the
 .Li http://
-may be left out, and the port is 80 if not given.
-HTTPS is not supported.
+may be left out, and the port is 80 if not given; or the same with
+.Li https:// ,
+for which it is 443.
+For those
+.Nm
+runs
+.Xr tls 1 ,
+which encrypts the connection, and says why if it does not accept the
+server's certificate.
 When the server sends
 .Nm
 on to another address, it follows, up to five times.
@@ -42,6 +50,12 @@ or with
 to standard output.
 .It Fl q
 Do not say how many bytes the file had.
+.It Fl -no-check-certificate
+Fetch from an
+.Li https
+server whatever its certificate says.
+The connection is encrypted, but may be with someone else than the
+server that was asked for.
 .El
 .Sh EXIT STATUS
 .Nm
@@ -57,4 +71,5 @@ Read a page without keeping it:
 .Sh SEE ALSO
 .Xr ftp 1 ,
 .Xr nc 1 ,
+.Xr tls 1 ,
 .Xr httpd 8

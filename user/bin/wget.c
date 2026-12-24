@@ -1,49 +1,62 @@
-// wget: fetches a file from a web server.
+// wget: fetches a file from a web server, for https through the program tls.
 
 #include <fcntl.h>
+#include <getopt.h>
+#include <spawn.h>
 #include <stdlib.h>
 #include <strings.h>
+#include <sys/wait.h>
 
 #include "netutil.h"
 
 #define REDIRECTS 5
 
-static int quiet;
+// what tls exits with when the server ended the connection without the mark that it was whole
+#define UNMARKED_END 3
+
+extern char **environ;
+
+static int quiet, unchecked;
+
+struct address {
+    int secure;
+    char *host, *port, *path;
+};
 
 static int usage(void)
 {
-    fprintf(stderr, "usage: wget [-q] [-O FILE] http://HOST[:PORT]/PATH      -O - writes to the standard output\n");
+    fprintf(stderr, "usage: wget [-q] [-O FILE] [--no-check-certificate] URL\n"
+                    "URL is http://HOST[:PORT]/PATH, or the same with https; -O - writes to the standard output\n");
     return 2;
 }
 
 // Splits a URL in place; 0, or -1 after saying why it cannot be fetched.
-static int split(char *url, char **host, char **port, char **path)
+static int split(char *url, struct address *a)
 {
-    static char root[] = "/", http[] = "80";
+    static char root[] = "/", http[] = "80", https[] = "443";
     char *slash, *colon;
 
-    if (!strncasecmp(url, "https://", 8)) {
-        fprintf(stderr, "wget: https is not supported: %s\n", url);
-        return -1;
-    }
-    if (!strncasecmp(url, "http://", 7))
+    a->secure = !strncasecmp(url, "https://", 8);
+    if (a->secure)
+        url += 8;
+    else if (!strncasecmp(url, "http://", 7))
         url += 7;
-    *host = url;
+    a->host = url;
     slash = strchr(url, '/');
-    *path = root;
+    a->path = root;
     if (slash) {
         // the host is cut off where the path began, so the path is kept a byte further on
         memmove(slash + 1, slash, strlen(slash) + 1);
         *slash = 0;
-        *path = slash + 1;
+        a->path = slash + 1;
     }
     colon = strchr(url, ':');
-    *port = http;
+    a->port = a->secure ? https : http;
     if (colon) {
         *colon = 0;
-        *port = colon + 1;
+        a->port = colon + 1;
     }
-    if (!**host) {
+    if (!*a->host) {
         fprintf(stderr, "wget: no host in the address\n");
         return -1;
     }
@@ -71,28 +84,94 @@ static long long copy(FILE *from, int to, long long n)
     return done;
 }
 
-// Fetches one address. Returns 0 when the file has been written, 1 on failure, or 2 with
-// `next` filled in when the server names another address to fetch instead.
-static int fetch(char *url, const char *output, char *next, size_t next_size)
+// Starts tls joined to two pipes, and puts the request in the one it reads. Returns what it
+// writes the answer to, or -1 after saying why.
+static int ask_securely(const struct address *a, const char *request, size_t size, pid_t *tls)
 {
-    char *host, *port, *path, line[512];
-    int sock, status = 0, chunked = 0, out;
-    long long length = -1, done = 0;
-    FILE *in;
+    char *argv[] = { "tls", a->host, a->port, NULL, NULL };
+    posix_spawn_file_actions_t actions;
+    int in[2], out[2], err;
 
-    if (split(url, &host, &port, &path) < 0)
-        return 1;
-    sock = net_connect("wget", host, port);
-    if (sock < 0)
-        return 1;
-    // the older version of the protocol, in which the server closes the connection at the
-    // end of the file
-    dprintf(sock, "GET %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: wget (Pimix)\r\nConnection: close\r\n\r\n", path, host);
-    in = fdopen(sock, "r");
-    if (!in || !fgets(line, sizeof line, in) || sscanf(line, "HTTP/%*s %d", &status) != 1) {
-        fprintf(stderr, "wget: %s did not answer as a web server does\n", host);
-        return 1;
+    if (unchecked) {
+        argv[1] = "-k";
+        argv[2] = a->host;
+        argv[3] = a->port;
     }
+    if (pipe(in) < 0) {
+        perror("wget");
+        return -1;
+    }
+    if (pipe(out) < 0) {
+        perror("wget");
+        close(in[0]);
+        close(in[1]);
+        return -1;
+    }
+    // This is less than a pipe holds, and there is no tls yet that could end before reading it.
+    err = write_all(in[1], request, size) < 0 ? errno : 0;
+    if (!err) {
+        posix_spawn_file_actions_init(&actions);
+        posix_spawn_file_actions_adddup2(&actions, in[0], 0);
+        posix_spawn_file_actions_adddup2(&actions, out[1], 1);
+        for (int i = 0; i < 2; i++) {
+            posix_spawn_file_actions_addclose(&actions, in[i]);
+            posix_spawn_file_actions_addclose(&actions, out[i]);
+        }
+        err = posix_spawnp(tls, "tls", &actions, NULL, argv, environ);
+        posix_spawn_file_actions_destroy(&actions);
+    }
+    close(in[0]);
+    close(in[1]);
+    close(out[1]);
+    if (err) {
+        fprintf(stderr, "wget: tls: %s\n", strerror(err));
+        close(out[0]);
+        return -1;
+    }
+    return out[0];
+}
+
+// Makes a whole address in `next` of the one a server sent on to, which may leave out what is
+// the same as in the address it was asked for. Returns 0, or -1 after saying why.
+static int complete(const struct address *a, char *next, size_t next_size)
+{
+    const char *scheme = a->secure ? "https" : "http";
+    char server[300];
+    int n, dir = (int)strcspn(a->path, "?");
+
+    if (strstr(next, "://"))
+        return 0;
+    // the directory ends at the last slash before any question mark
+    while (dir > 1 && a->path[dir - 1] != '/')
+        dir--;
+    // One that begins with two slashes lacks only the scheme, one with a single slash is a path
+    // on the same server, and any other is a path from the directory of the one fetched.
+    if (next[0] == '/' && next[1] == '/')
+        n = snprintf(server, sizeof server, "%s:", scheme);
+    else if (next[0] == '/')
+        n = snprintf(server, sizeof server, "%s://%s:%s", scheme, a->host, a->port);
+    else
+        n = snprintf(server, sizeof server, "%s://%s:%s%.*s", scheme, a->host, a->port, dir, a->path);
+    if (n < 0 || (size_t)n >= sizeof server || (size_t)n + strlen(next) >= next_size) {
+        fprintf(stderr, "wget: the address the server sends on to is too long\n");
+        return -1;
+    }
+    memmove(next + n, next, strlen(next) + 1);
+    memcpy(next, server, (size_t)n);
+    return 0;
+}
+
+// Reads a server's answer and writes the file. Returns 0 when it has been written, 1 on failure,
+// 2 with `next` filled in when the server names another address to fetch instead, or -1 when
+// there was no answer. `unmarked` is set if only the connection's end says where the file ends.
+static int receive(FILE *in, const struct address *a, const char *output, char *next, size_t next_size, int *unmarked)
+{
+    char line[512];
+    int status = 0, chunked = 0, cut_off = 0, out;
+    long long length = -1, done = 0;
+
+    if (!fgets(line, sizeof line, in) || sscanf(line, "HTTP/%*s %d", &status) != 1)
+        return -1;
     next[0] = 0;
     while (fgets(line, sizeof line, in) && line[0] != '\r' && line[0] != '\n') {
         line[strcspn(line, "\r\n")] = 0;
@@ -103,76 +182,55 @@ static int fetch(char *url, const char *output, char *next, size_t next_size)
         else if (!strncasecmp(line, "Location:", 9))
             snprintf(next, next_size, "%s", line + 9 + strspn(line + 9, " \t"));
     }
-    if (status >= 300 && status < 400 && next[0]) {
-        // An address without "http://" is relative: one that begins with two slashes lacks only
-        // the scheme, one with a single slash is a path on the same server, and any other is a
-        // path from the directory of the one fetched.
-        if (!strstr(next, "://")) {
-            char server[300];
-            int n, dir = (int)strcspn(path, "?");
-
-            // the directory ends at the last slash before any question mark
-            while (dir > 1 && path[dir - 1] != '/')
-                dir--;
-            if (next[0] == '/' && next[1] == '/')
-                n = snprintf(server, sizeof server, "http:");
-            else if (next[0] == '/')
-                n = snprintf(server, sizeof server, "http://%s:%s", host, port);
-            else
-                n = snprintf(server, sizeof server, "http://%s:%s%.*s", host, port, dir, path);
-            if (n < 0 || (size_t)n >= sizeof server || (size_t)n + strlen(next) >= next_size) {
-                fprintf(stderr, "wget: the address the server sends on to is too long\n");
-                fclose(in);
-                return 1;
-            }
-            memmove(next + n, next, strlen(next) + 1);
-            memcpy(next, server, (size_t)n);
-        }
-        fclose(in);
-        return 2;
-    }
+    if (status >= 300 && status < 400 && next[0])
+        return complete(a, next, next_size) < 0 ? 1 : 2;
     if (status != 200) {
-        fprintf(stderr, "wget: %s: the server answered %d\n", path, status);
-        fclose(in);
+        fprintf(stderr, "wget: %s: the server answered %d\n", a->path, status);
         return 1;
     }
 
     if (!output) {
-        const char *name = strrchr(path, '/') + 1;
+        const char *name = strrchr(a->path, '/') + 1;
 
         output = *name && !strchr(name, '?') ? name : "index.html";
     }
     out = strcmp(output, "-") ? open(output, O_WRONLY | O_CREAT | O_TRUNC, 0644) : 1;
     if (out < 0) {
         fprintf(stderr, "wget: %s: %s\n", output, strerror(errno));
-        fclose(in);
         return 1;
     }
     if (chunked) {
         // each piece is its length in hexadecimal on a line, the bytes, and an empty line
-        while (fgets(line, sizeof line, in)) {
-            long long piece = strtoll(line, NULL, 16), got;
+        for (;;) {
+            long long piece, got;
 
+            cut_off = !fgets(line, sizeof line, in);
+            piece = cut_off ? 0 : strtoll(line, NULL, 16);
             if (piece <= 0)
                 break;
             got = copy(in, out, piece);
             if (got < 0)
                 return 1;
             done += got;
-            if (got < piece || !fgets(line, sizeof line, in))
+            cut_off = got < piece || !fgets(line, sizeof line, in);
+            if (cut_off)
                 break;
         }
     } else {
         done = copy(in, out, length);
         if (done < 0)
             return 1;
+        *unmarked = length < 0;
     }
-    fclose(in);
     if (out != 1 && close(out) < 0) {
         fprintf(stderr, "wget: %s: %s\n", output, strerror(errno));
         return 1;
     }
-    if (length >= 0 && done < length) {
+    if (cut_off) {
+        fprintf(stderr, "wget: the connection closed after %lld bytes, before the end of the file\n", done);
+        return 1;
+    }
+    if (length >= 0 && !chunked && done < length) {
         fprintf(stderr, "wget: the connection closed after %lld of %lld bytes\n", done, length);
         return 1;
     }
@@ -181,14 +239,71 @@ static int fetch(char *url, const char *output, char *next, size_t next_size)
     return 0;
 }
 
+// Fetches one address; returns as receive() does, except that it has said why if there was no
+// answer and returns 1.
+static int fetch(char *url, const char *output, char *next, size_t next_size)
+{
+    // room for the longest address that is taken, and the rest
+    char request[700];
+    struct address a;
+    int fd, size, result, unmarked = 0, status = 0;
+    pid_t tls = 0;
+    FILE *in;
+
+    if (split(url, &a) < 0)
+        return 1;
+    // the older version of the protocol, in which the server closes the connection at the
+    // end of the file
+    size = snprintf(request, sizeof request, "GET %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: wget (Pimix)\r\nConnection: close\r\n\r\n",
+                    a.path, a.host);
+    if (size < 0 || (size_t)size >= sizeof request) {
+        fprintf(stderr, "wget: the address is too long\n");
+        return 1;
+    }
+    if (a.secure) {
+        fd = ask_securely(&a, request, (size_t)size, &tls);
+    } else {
+        fd = net_connect("wget", a.host, a.port);
+        if (fd >= 0)
+            write_all(fd, request, (size_t)size);
+    }
+    if (fd < 0)
+        return 1;
+    in = fdopen(fd, "r");
+    result = in ? receive(in, &a, output, next, next_size, &unmarked) : -1;
+    if (in)
+        fclose(in);
+    else
+        close(fd);
+    if (tls) {
+        while (waitpid(tls, &status, 0) < 0 && errno == EINTR)
+            ;
+        status = WIFEXITED(status) ? WEXITSTATUS(status) : 0;
+    }
+    if (result < 0) {
+        // tls has said what went wrong with the connection
+        if (status != 1)
+            fprintf(stderr, "wget: %s did not answer as a web server does\n", a.host);
+        return 1;
+    }
+    if (result == 0 && unmarked && status == 1)
+        return 1;
+    if (result == 0 && unmarked && status == UNMARKED_END)
+        fprintf(stderr, "wget: %s did not mark the end of the file, so some of it may be missing\n", a.host);
+    return result;
+}
+
 int main(int argc, char **argv)
 {
+    static const struct option names[] = { { "no-check-certificate", no_argument, &unchecked, 1 }, { 0 } };
     static char url[600], next[600];
     const char *output = NULL;
     int opt, result = 2;
 
-    while ((opt = getopt(argc, argv, "qO:")) != -1) {
+    while ((opt = getopt_long(argc, argv, "qO:", names, NULL)) != -1) {
         switch (opt) {
+        case 0:
+            break;
         case 'q':
             quiet = 1;
             break;

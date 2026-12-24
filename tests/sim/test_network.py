@@ -5,6 +5,7 @@ connection from Pimix to 10.0.2.2 reaches a server here, and --forward lets a cl
 reach a server on Pimix.
 """
 
+import contextlib
 import ftplib
 import http.server
 import io
@@ -12,7 +13,9 @@ import os
 import re
 import shutil
 import socket
+import ssl
 import struct
+import subprocess
 import tempfile
 import threading
 import time
@@ -449,8 +452,177 @@ class Web(http.server.SimpleHTTPRequestHandler):
             self.send_response(302)
             self.send_header("Location", "hello.txt")
             self.end_headers()
+        elif self.path.startswith("/to?"):
+            self.send_response(302)
+            self.send_header("Location", self.path[4:])
+            self.end_headers()
+        elif self.path == "/pieces/cut":
+            self.send_response(200)
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            self.wfile.write(b"5\r\nhello\r\n")
         else:
             super().do_GET()
+
+
+@unittest.skipUnless(shutil.which("openssl"), "openssl is not installed")
+class SecureTest(NetworkCase):
+    """tls and wget's https, with servers on this machine whose certificates are made here."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.dir = tempfile.mkdtemp(prefix="pimix-tls-")
+        cls.web = os.path.join(cls.dir, "web")
+        os.makedirs(os.path.join(cls.web, "sub"))
+        for name, text in (("hello.txt", "hello from outside\n"), ("sub/hello.txt", "hello from below\n")):
+            with open(os.path.join(cls.web, name), "w") as f:
+                f.write(text)
+        cls.data = os.urandom(200000)
+        with open(os.path.join(cls.web, "big.bin"), "wb") as f:
+            f.write(cls.data)
+        curve = ("ec", "-pkeyopt", "ec_paramgen_curve:P-256")
+        for kind, key in (("ec", curve), ("rsa", ("rsa:2048",))):
+            cls.certificate(f"{kind}-root", key, None, "basicConstraints=critical,CA:TRUE")
+            cls.certificate(f"{kind}-middle", key, f"{kind}-root", "basicConstraints=critical,CA:TRUE")
+            cls.certificate(kind, key, f"{kind}-middle", "subjectAltName=IP:10.0.2.2")
+        cls.certificate("other", curve, "ec-middle", "subjectAltName=DNS:other.example")
+        # the authorities of both, in the web server's files for Pimix to fetch
+        with open(os.path.join(cls.web, "roots.pem"), "w") as roots:
+            for kind in ("ec", "rsa"):
+                with open(os.path.join(cls.dir, f"{kind}-root.pem")) as f:
+                    roots.write(f"# {kind}\n{f.read()}")
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.dir, ignore_errors=True)
+
+    @classmethod
+    def certificate(cls, name, key, issuer, extension):
+        """Makes NAME.pem, valid for two years from now, and its key in NAME.key."""
+        def openssl(*args):
+            subprocess.run(("openssl",) + args, cwd=cls.dir, check=True, capture_output=True)
+
+        openssl("req", "-newkey", *key, "-nodes", "-keyout", f"{name}.key", "-out", f"{name}.csr", "-subj", f"/O=Pimix/CN={name}")
+        with open(os.path.join(cls.dir, f"{name}.ext"), "w") as f:
+            f.write(extension + "\n")
+        signer = ("-CA", f"{issuer}.pem", "-CAkey", f"{issuer}.key", "-CAcreateserial") if issuer else ("-signkey", f"{name}.key")
+        openssl("x509", "-req", "-in", f"{name}.csr", "-days", "730", "-extfile", f"{name}.ext", "-out", f"{name}.pem", *signer)
+
+    def context(self, name, version=None):
+        chain = os.path.join(self.dir, f"{name}-chain.pem")
+        with open(chain, "w") as out:
+            for part in (name, "rsa-middle" if name == "rsa" else "ec-middle"):
+                with open(os.path.join(self.dir, f"{part}.pem")) as f:
+                    out.write(f.read())
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(chain, os.path.join(self.dir, f"{name}.key"))
+        if version:
+            context.minimum_version = context.maximum_version = version
+        return context
+
+    def serve_web(self, context=None):
+        """Starts a web server; returns its port."""
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), lambda *a: Web(*a, directory=self.web))
+        if context:
+            server.socket = context.wrap_socket(server.socket, server_side=True)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        return server.server_address[1]
+
+    def serve_one(self, context, talk):
+        """Calls talk() with the first connection that is made to the port returned."""
+        listener = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(listener.close)
+
+        def run():
+            with contextlib.suppress(OSError):
+                raw, _ = listener.accept()
+                with context.wrap_socket(raw, server_side=True) as connection:
+                    talk(connection)
+
+        threading.Thread(target=run, daemon=True).start()
+        return listener.getsockname()[1]
+
+    def set_clock(self, days=0):
+        self.assertEqual(self.command(f"echo {int(time.time()) + 3600 + days * 86400} > /dev/rtc"), "")
+
+    def trust(self):
+        """Has Pimix trust the authorities made here, and its clock right."""
+        self.join()
+        self.set_clock()
+        self.assertEqual(self.command(f"mkdir -p /etc/ssl; wget -q -O /etc/ssl/cert.pem http://10.0.2.2:{self.serve_web()}/roots.pem"), "")
+
+    def test_https(self):
+        self.trust()
+        for name, version in (("ec", ssl.TLSVersion.TLSv1_3), ("rsa", ssl.TLSVersion.TLSv1_2), ("rsa", ssl.TLSVersion.TLSv1_3),
+                              ("ec", ssl.TLSVersion.TLSv1_2)):
+            with self.subTest(key=name, version=version.name):
+                there = f"https://10.0.2.2:{self.serve_web(self.context(name, version))}"
+                self.assertEqual(self.command(f"cd /tmp; wget {there}/big.bin; cksum < big.bin; cd"),
+                                 f"big.bin: 200000 bytes\n{cksum(self.data)} {len(self.data)}\n")
+        self.assertEqual(self.command(f"wget -q -O - {there}/moved"), "hello from outside\n")
+        self.assertEqual(self.command(f"wget -q -O - '{there}/sub/moved?from=/x'"), "hello from below\n")
+        self.assertEqual(self.command(f"wget {there}/nothing; echo $?"), "wget: /nothing: the server answered 404\n1\n")
+        # from a server that does not encrypt to one that does
+        self.assertEqual(self.command(f"wget -q -O - 'http://10.0.2.2:{self.serve_web()}/to?{there}/hello.txt'"), "hello from outside\n")
+        self.assertRegex(self.command("wget https://10.0.2.2:1/x; echo $?"), r"^tls: 10.0.2.2 port 1: Connection refused\n1\n$")
+        self.assertEqual(self.command("ps | grep -c '[t]ls'"), "0\n")
+
+    def test_certificates_that_are_refused(self):
+        self.trust()
+        right, other = (f"https://10.0.2.2:{self.serve_web(self.context(name))}/hello.txt" for name in ("ec", "other"))
+        self.assertEqual(self.command(f"wget -q -O - {other}; echo $?"), "tls: 10.0.2.2: the certificate is for another name\n1\n")
+        self.assertEqual(self.command(f"wget -q --no-check-certificate -O - {other}"), "hello from outside\n")
+        for days, said in ((-400, "is not valid until"), (800, "expired on")):
+            self.set_clock(days)
+            self.assertRegex(self.command(f"wget -q -O - {right}; echo $?"),
+                             rf"^tls: 10\.0\.2\.2: the certificate {said} 20\d\d-\d\d-\d\d, and the clock here says "
+                             r"20\d\d-\d\d-\d\d \(ntpdate sets it\)\n1\n$")
+        self.set_clock()
+        self.assertEqual(self.command(f"wget -q -O - {right}"), "hello from outside\n")
+        # with the firmware's list, which does not have the authority made here
+        self.assertEqual(self.command(f"rm /etc/ssl/cert.pem; wget -q -O - {right}; echo $?"),
+                         "tls: 10.0.2.2: the certificate is not signed by an authority in /lib/ssl/cert.pem\n1\n")
+        self.assertEqual(self.command("tls -C /nothing 10.0.2.2 443; echo $?"), "tls: /nothing: No such file or directory\n1\n")
+        self.assertEqual(self.command(f"tls 10.0.2.2 {self.serve_web()} < /dev/null; echo $?"),
+                         "tls: 10.0.2.2: this port does not use TLS\n1\n")
+
+    def test_talking_through_tls(self):
+        self.trust()
+
+        def talk(connection):
+            with connection.makefile("rb") as lines:
+                for line in lines:
+                    connection.sendall(b"heard " + line)
+                    if line == b"bye\n":
+                        connection.unwrap()
+                        return
+
+        # with 1.3 the server sends something of its own first, which tls must not wait to see the rest of
+        for version in (ssl.TLSVersion.TLSv1_3, ssl.TLSVersion.TLSv1_2):
+            with self.subTest(version=version.name):
+                self.sim.send(f"tls -v 10.0.2.2 {self.serve_one(self.context('ec', version), talk)}\r")
+                self.sim.expect(rf"{version.name.replace('_', '.')}, TLS\S+, certificate checked\n", timeout=30)
+                for line in ("one", "two", "bye"):
+                    self.sim.send(line + "\r")
+                    self.sim.expect(rf"(?m)^heard {line}\n", timeout=20)
+                self.sim.expect("(?m)" + PROMPT, timeout=20)
+        self.assertEqual(self.command("echo $?"), "0\n")
+
+    def test_an_answer_that_is_cut_off(self):
+        self.trust()
+
+        def talk(connection):
+            connection.recv(1000)
+            connection.sendall(b"HTTP/1.0 200 OK\r\n\r\nhalf a file\n")
+
+        self.assertEqual(self.command(f"wget -O - https://10.0.2.2:{self.serve_one(self.context('ec'), talk)}/x; echo $?"),
+                         "half a file\nwget: 10.0.2.2 did not mark the end of the file, so some of it may be missing\n0\n")
+        self.assertEqual(self.command(f"echo | tls 10.0.2.2 {self.serve_one(self.context('ec'), talk)} | tail -n 1; "
+                                      f"tls 10.0.2.2 {self.serve_one(self.context('ec'), lambda c: None)} < /dev/null; echo $?"),
+                         "half a file\n3\n")
+        self.assertEqual(self.command(f"wget -q -O - http://10.0.2.2:{self.serve_web()}/pieces/cut; echo $?"),
+                         "hellowget: the connection closed after 5 bytes, before the end of the file\n1\n")
 
 
 class WebTest(NetworkCase):
@@ -488,7 +660,6 @@ class WebTest(NetworkCase):
         self.assertEqual(self.command(f"wget -q -O - '{there}/sub/moved?from=/x'"), "hello from below\n")
         self.assertEqual(self.command(f"wget {there}/nothing; echo $?"), "wget: /nothing: the server answered 404\n1\n")
         self.assertRegex(self.command("wget http://10.0.2.2:1/x; echo $?"), r"^wget: 10.0.2.2 port 1: Connection refused\n1\n$")
-        self.assertEqual(self.command("wget https://10.0.2.2/x"), "wget: https is not supported: https://10.0.2.2/x\n")
         self.sim.send("halt\r")
         self.sim.expect(r"The system has stopped\.\n")
         self.sim.close()
