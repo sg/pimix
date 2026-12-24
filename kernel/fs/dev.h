@@ -20,6 +20,8 @@ int dev_register_block(const char *name, const struct file_ops *ops, uint32_t mo
 // What the driver registered with the device that v is the node of, or NULL if the device
 // is not one of those with these operations.
 void *dev_data(const struct vnode *v, const struct file_ops *ops);
+// Gives a device to the user and group that the running process acts as, and to nobody else.
+int dev_give(const char *name);
 // Points a file that has just been opened on a device node at the device's driver.
 int dev_open(struct vnode *v, struct file *f);
 

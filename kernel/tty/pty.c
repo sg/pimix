@@ -110,6 +110,11 @@ static int master_open(struct file *f)
         char name[sizeof p->tty.name];
 
         memcpy(name, p->tty.name, sizeof name);
+        // its last user may have had it, and must not be able to read what the next one types
+        int err = dev_give(name);
+
+        if (err)
+            return err;
         tty_init(&p->tty, &slave_driver, p);
         memcpy(p->tty.name, name, sizeof name);
         p->head = p->used = 0;

@@ -9,7 +9,6 @@
 #include <signal.h>
 #include <spawn.h>
 #include <stdlib.h>
-#include <sys/stat.h>
 #include <sys/wait.h>
 
 #include "netutil.h"
@@ -185,9 +184,6 @@ static void begin(int sock)
     char *environment[] = { "PATH=/bin:/usr/bin", "TERM=vt100", NULL };
     int err;
 
-    // the terminal may have been left as its last user's
-    if (chown(terminal, 0, 0) < 0 || chmod(terminal, 0620) < 0)
-        perror(terminal);
     posix_spawn_file_actions_init(&actions);
     posix_spawnattr_init(&attr);
     // opened by the shell itself, as the leader of a new session, the terminal becomes the

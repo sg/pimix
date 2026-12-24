@@ -4,6 +4,7 @@
 #include <string.h>
 #include <sys/stat.h>
 
+#include "core/cred.h"
 #include "core/kprintf.h"
 #include "fs/tmpfs.h"
 
@@ -72,6 +73,24 @@ void *dev_data(const struct vnode *v, const struct file_ops *ops)
     if (v->rdev == 0 || v->rdev > device_count || devices[v->rdev - 1].ops != ops)
         return NULL;
     return devices[v->rdev - 1].data;
+}
+
+int dev_give(const char *name)
+{
+    char path[5 + PIMIX_NAME_MAX + 1] = "/dev/";
+    struct vnode *v;
+
+    strncat(path, name, PIMIX_NAME_MAX);
+
+    int err = vfs_lookup(path, 1, &v);
+
+    if (err)
+        return err;
+    v->uid = cred_current()->euid;
+    v->gid = cred_current()->egid;
+    v->mode = (v->mode & S_IFMT) | S_IRUSR | S_IWUSR;
+    vnode_put(v);
+    return 0;
 }
 
 int dev_open(struct vnode *v, struct file *f)
