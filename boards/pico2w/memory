@@ -49,6 +49,8 @@ telnetd    5K
 
 # the largest record a server may send, its certificates and the arithmetic on their keys
 tls        80K-60K
+# what has been said in all its windows: 16 KB of it, or 8 when there is less room
+irc        32K-20K
 # answers with a listing it has made in memory
 ftpd       12K
 # a bit for every block and a byte for every file: 512 MB in blocks of 1 KB, with 20,000 files

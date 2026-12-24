@@ -568,6 +568,37 @@ class SecureTest(NetworkCase):
         self.assertRegex(self.command("wget https://10.0.2.2:1/x; echo $?"), r"^tls: 10.0.2.2 port 1: Connection refused\n1\n$")
         self.assertEqual(self.command("ps | grep -c '[t]ls'"), "0\n")
 
+    def test_irc(self):
+        heard = []
+
+        def talk(connection):
+            lines = connection.makefile("rb")
+
+            def until(start):
+                while not heard or not heard[-1].startswith(start):
+                    line = lines.readline()
+                    if not line:
+                        return
+                    heard.append(line.decode().rstrip())
+
+            until("USER")
+            connection.sendall(b":srv 001 ann :Welcome\r\n")
+            until("JOIN")
+            connection.sendall(b":ann!a@h JOIN #pico\r\n:bob!b@h PRIVMSG #pico :hello ann\r\n")
+            until("QUIT")
+
+        self.trust()
+        port = self.serve_one(self.context("ec"), talk)
+        self.sim.send(f"irc -n ann 10.0.2.2:{port} pico\r")
+        self.sim.expect("hello ann", timeout=60)
+        self.sim.send("hi bob\r")
+        self.sim.expect(r"<ann> \S*hi bob", timeout=20)
+        self.sim.send("/quit\r")
+        # the prompt comes after the codes that clear the screen
+        self.sim.expect(r"\x1b\[2J\x1b\[H/\S* # $", timeout=20)
+        self.assertEqual(heard, ["NICK ann", "USER ann 0 * :ann", "JOIN #pico", "PRIVMSG #pico :hi bob", "QUIT :Bye"])
+        self.assertEqual(self.command("echo back"), "back\n")
+
     def test_certificates_that_are_refused(self):
         self.trust()
         right, other = (f"https://10.0.2.2:{self.serve_web(self.context(name))}/hello.txt" for name in ("ec", "other"))

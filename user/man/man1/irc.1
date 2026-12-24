@@ -1,0 +1,121 @@
+.Dd December 24, 2026
+.Dt IRC 1
+.Os Pimix
+.Sh NAME
+.Nm irc
+.Nd talk on Internet Relay Chat
+.Sh SYNOPSIS
+.Nm
+.Op Fl kp
+.Op Fl n Ar nick
+.Ar server Ns Op : Ns Ar port
+.Op Ar channel ...
+.Sh DESCRIPTION
+.Nm
+connects to a chat
+.Ar server
+and joins the
+.Ar channels ,
+whose
+.Sq #
+may be left out, as the shell takes it for a comment.
+Each channel, and each person who writes to you, gets a window.
+The first window is the server's.
+.Pp
+The top line has the channel and its topic.
+The bar near the bottom lists the windows: a
+.Sq +
+marks one where something new was said, and a
+.Sq \&!
+one where it was said to you.
+Type on the last line, and press Enter to send.
+.Pp
+The connection is encrypted, and made by
+.Xr tls 1 ,
+which checks who the server is.
+If it is lost,
+.Nm
+connects again and goes back to the channels.
+.Pp
+That someone joins or leaves is shown only if they have said something.
+.Pp
+Others on the server can usually see the address or host name that you
+connect from.
+.Pp
+The options are:
+.Bl -tag -width Ds
+.It Fl k
+Take any certificate from the server.
+.It Fl n Ar nick
+The nickname to use.
+Without it,
+.Ev IRCNICK
+is used, or
+.Nm
+asks.
+.It Fl p
+Do not encrypt.
+The port is then 6667 and not 6697, if none is given.
+.El
+.Sh COMMANDS
+.Bl -tag -width Ds
+.It Li /join Ar channel Op Ar key
+Talk in a channel.
+.It Li /part Op Ar window
+Leave this window, or another.
+.It Li /msg Ar nick Op Ar text
+Talk to one person.
+.It Li /me Ar text
+Say what you are doing.
+.It Li /nick Ar name
+Change your nickname.
+.It Li /names
+Show who is in the channel.
+.It Li /topic Op Ar text
+Show or set the channel's topic.
+.It Li /whois Ar nick
+Show who someone is.
+.It Li /connect
+Connect again.
+.It Li /raw Ar text
+Send a line to the server as it is.
+.It Li /help
+List the commands and keys.
+.It Li /quit Op Ar text
+Leave.
+.El
+.Pp
+To say something that begins with a slash, type two.
+.Sh KEYS
+.Bl -tag -width Ds
+.It Ctrl-N , Ctrl-P
+The next and the previous window.
+.It Alt-1 to Alt-9
+The window with that number.
+.It Page Up , Page Down
+Scroll through what was said.
+.It Up , Down
+Bring back what you typed before.
+.It Tab
+Complete a nickname; again for another that fits.
+.It F1
+Help.
+.El
+.Pp
+Ctrl-A, Ctrl-E, Ctrl-K, Ctrl-U and Ctrl-W edit as they do in
+.Xr sh 1 .
+.Sh ENVIRONMENT
+.Bl -tag -width IRCPASS
+.It Ev IRCNICK
+Your nickname.
+.It Ev IRCPASS
+A password to send to the server.
+.El
+.Sh EXAMPLES
+.Dl irc irc.libera.chat picocalc
+.Sh SEE ALSO
+.Xr nc 1 ,
+.Xr tls 1
+.Sh BUGS
+The oldest lines are dropped when memory for them runs out.
+Characters that take two columns on a serial terminal are counted as one.
