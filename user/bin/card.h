@@ -2,7 +2,7 @@
 // KEY=VALUE:
 //
 //   format=1         how to read the rest, and what else to expect on the card
-//   version=TEXT     the Pimix that last put files of its own on the card
+//   version=TEXT     the Pimix that last used the card
 //   created=DATE     when the card was made
 //   etc=WHOSE        whose /etc is used: "card" for the card's or "firmware" for the one in memory
 //   root=WHOSE       the same for /root

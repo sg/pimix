@@ -4,7 +4,7 @@
 //   cardsetup -b    what /etc/rc runs before the card's /etc is mounted: asks first, and only about
 //                   a card that is Pimix's
 //
-// /etc is still the firmware's own when /etc/rc runs this, which is what makes it possible to tell
+// /etc is still the firmware's when /etc/rc runs this, which is what makes it possible to tell
 // what a newer firmware has changed.
 
 #include <dirent.h>
@@ -164,7 +164,7 @@ static int copy_directory(int which)
     snprintf(to, sizeof to, AT "/%s.part", card_directory[which]);
     snprintf(name, sizeof name, AT "/%s", card_directory[which]);
     remove_tree(to);
-    // root's own files are nobody else's to read
+    // nobody else may read root's files
     if (copy_tree(from, to) == 0 && (which != ROOT || chmod(to, 0700) == 0)) {
         sync();
         if (rename(to, name) == 0)

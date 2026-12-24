@@ -1,8 +1,8 @@
 # What "mount -a" mounts when the system starts: device, directory, type, options.
 # The SD card's second partition holds /usr, /home, /var and, if it has them, /root and /etc; its first
 # is the FAT partition that a PC and the boot loader read. /etc/rc mounts the lines for
-# /mnt/sd and /etc first, from the firmware's copy of this file, and when the card has an etc
-# of its own, "mount -a" then follows the card's copy. "marked" is for what is used only if the
+# /mnt/sd and /etc first, from the firmware's copy of this file, and when the card has an
+# etc, "mount -a" then follows the card's copy. "marked" is for what is used only if the
 # card's file .pimix says so.
 /dev/sd0p2    /mnt/sd   auto  nofail
 /dev/sd0p1    /mnt/fat  auto  nofail

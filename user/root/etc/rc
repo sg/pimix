@@ -16,7 +16,7 @@ case "$(dd if=$card bs=1 skip=1080 count=2 2>/dev/null | od -A n -t x1)" in
     ;;
 esac
 
-# A card with an etc directory of its own has it put in place of this /etc before anything else
+# A card with an etc directory has it put in place of this /etc before anything else
 # is read from /etc, so that "mount -a" follows the card's fstab. This file has been open since
 # before then, so it is always the firmware's. Messages are left to "mount -a", which tries again
 # whatever did not mount here.

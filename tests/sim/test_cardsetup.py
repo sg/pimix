@@ -1,4 +1,4 @@
-"""What a start does about a card's own /etc and /root, and cardsetup, which sees to them."""
+"""What a start does about a card's /etc and /root, and cardsetup, which sees to them."""
 
 import os
 import re
