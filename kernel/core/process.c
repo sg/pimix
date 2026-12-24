@@ -320,6 +320,7 @@ void process_measure_all(void)
 #endif
 
 #define LEFT_FOR_OTHERS (32 * 1024)
+#define ALLOWANCE_LEAST 1024
 
 static int image_build(const uint8_t *file, size_t size, const char *const argv[], const char *const envp[],
                        struct image *im)
@@ -330,6 +331,12 @@ static int image_build(const uint8_t *file, size_t size, const char *const argv[
     memset(im, 0, sizeof *im);
     if (elf_inspect(file, size, &l) != 0)
         return -ENOEXEC;
+
+    // with less, what the program starts from would not fit above its data
+    if (l.allowance && l.allowance < ALLOWANCE_LEAST)
+        l.allowance = ALLOWANCE_LEAST;
+    if (l.least && l.least < ALLOWANCE_LEAST)
+        l.least = ALLOWANCE_LEAST;
 
     size_t strings = vector_bytes(argv, &argc) + vector_bytes(envp, &envc);
     size_t args = ((strings + 3) & ~(size_t)3) + (argc + envc + 2) * sizeof(uint32_t);
