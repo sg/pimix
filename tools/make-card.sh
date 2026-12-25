@@ -102,6 +102,10 @@ disk | loop) ;;
 part) fail "$device is one partition; give the whole card, which is /dev/$(lsblk -dnro PKNAME "$device")" ;;
 *) fail "$device is not a card ($kind)" ;;
 esac
+# the kernel makes no devices for the partitions of an image file that was attached without -P
+if [ "$kind" = loop ] && [ "$(cat "/sys/block/$short/loop/partscan")" = 0 ]; then
+    fail "$device was attached without its partitions; run losetup -d $device, then losetup -fP --show IMAGE"
+fi
 
 # Anything in use for more than files that a desktop has opened is part of a running system.
 for type in $(lsblk -nro TYPE "$device"); do
