@@ -827,6 +827,8 @@ class ClockTest(NetworkCase):
                          "2030-01-02 03:04:05 UTC from 10.0.2.2\n2026\n")
         self.assertEqual(self.command(f"ntpdate -p {port} 10.0.2.2; date '+%Y-%m-%d %H:%M'"),
                          "2030-01-02 03:04:05 UTC from 10.0.2.2, and the clock is set\n2030-01-02 03:04\n")
+        # 03:04:05 or the second after it
+        self.assertRegex(self.command("cat /var/lib/clock"), r"^189355344[56]\n$")
         self.assertEqual(self.command(f"ntpdate -p {free_port()} 10.0.2.2; echo $?", timeout=120),
                          "ntpdate: 10.0.2.2 does not answer\n1\n")
 

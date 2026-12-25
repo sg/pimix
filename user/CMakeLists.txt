@@ -4,7 +4,7 @@
 file(GLOB SH_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/sh/*.c)
 file(GLOB SH_HEADERS CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/sh/*.h)
 pimix_program(SH_FILE sh ${SH_SOURCES} HEADERS ${SH_HEADERS})
-pimix_program(INIT_FILE init ${CMAKE_CURRENT_LIST_DIR}/init/init.c)
+pimix_program(INIT_FILE init ${CMAKE_CURRENT_LIST_DIR}/init/init.c HEADERS ${CMAKE_CURRENT_LIST_DIR}/bin/clockfile.h)
 pimix_program(KILO_FILE kilo ${CMAKE_CURRENT_LIST_DIR}/kilo/kilo.c)
 
 # Encrypted connections, with Mbed TLS.

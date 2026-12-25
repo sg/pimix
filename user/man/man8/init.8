@@ -128,7 +128,9 @@ and
 .Pa /dev/tty0
 are used.
 .It Pa /var/lib/clock
-The time when the system was last stopped.
+The time, in seconds since 1970, saved when the system stops, every hour
+while it runs, and by
+.Xr ntpdate 8 .
 The PicoCalc has no clock that runs without power.
 .El
 .Sh EXAMPLES

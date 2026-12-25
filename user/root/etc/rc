@@ -45,10 +45,10 @@ if [ -f /etc/hostname ] && read name < /etc/hostname; then
     hostname "$name"
 fi
 
-# The PicoCalc has no clock that runs without power. When the system is shut down, init leaves
-# the time in this file, and a clock that is behind it is put forward to it: after the power
-# has been off the time is then wrong by as long as it was off, and never earlier than files
-# already written.
+# The PicoCalc has no clock that runs without power. Init leaves the time in this
+# file every hour and when the system is shut down, and ntpdate when it sets the clock. A clock
+# that is behind it is put forward to it: after a shutdown the time is then wrong by as long as
+# the power was off, and after a loss of power by up to an hour more.
 if [ -f /var/lib/clock ] && read saved < /var/lib/clock && read now < /dev/rtc && [ "$saved" -gt "$now" ]; then
     echo "$saved" > /dev/rtc
 fi

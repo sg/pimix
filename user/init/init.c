@@ -23,10 +23,11 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "../bin/clockfile.h"
+
 #define SHELL "/bin/sh"
 #define TTYS  "/etc/ttys"
 #define LOGIN "/bin/login"
-#define CLOCK_FILE "/var/lib/clock"
 
 #define TERMINALS 8
 // a shell that ends sooner than the first of these, in seconds, is not started again for
@@ -35,6 +36,8 @@
 #define HOLD_OFF   10
 // how long programs are given to end, in tenths of a second, before they are made to
 #define GRACE 30
+// how often the time is saved, in seconds, for a start after the power was cut off
+#define SAVE_EVERY 3600
 
 struct terminal {
     char device[5 + 16];
@@ -177,18 +180,6 @@ static int all_ended(int tenths)
     }
 }
 
-// The PicoCalc has no clock that runs without power. The time is left where /etc/rc finds it
-// at the next start, so that the clock then starts from no earlier than now.
-static void save_time(void)
-{
-    FILE *f = fopen(CLOCK_FILE, "w");
-
-    if (f) {
-        fprintf(f, "%lld\n", (long long)time(NULL));
-        fclose(f);
-    }
-}
-
 // Run as the handler of the signals that stop the machine, and never returns: nothing init
 // was in the middle of matters any more.
 static void stop(int sig)
@@ -281,7 +272,8 @@ static void catch_signals(void)
     for (size_t i = 0; i < sizeof stops / sizeof stops[0]; i++)
         sigaction(stops[i], &action, NULL);
 
-    // these are only there to end a wait: the alarm so that a terminal held back gets its shell
+    // these are only there to end a wait: the alarm so that a terminal held back gets its shell, or
+    // the time is saved
     action.sa_handler = nothing;
     sigaction(SIGALRM, &action, NULL);
     sigaction(SIGCHLD, &action, NULL);
@@ -304,9 +296,18 @@ int main(void)
         if (terminals[i].waits)
             await(&terminals[i], 0);
 
+    time_t save_at = now() + SAVE_EVERY;
+
     for (;;) {
-        time_t t = now(), next = 0;
+        time_t t = now();
         int looking = 0;
+
+        if (t >= save_at) {
+            save_time();
+            save_at = t + SAVE_EVERY;
+        }
+
+        time_t next = save_at;
 
         for (int i = 0; i < nterminals; i++) {
             struct terminal *term = &terminals[i];
@@ -329,10 +330,10 @@ int main(void)
                 term->shell = 0;
                 term->not_before = t + HOLD_OFF;
             }
-            if (!next || term->not_before < next)
+            if (term->not_before < next)
                 next = term->not_before;
         }
-        alarm(next ? (unsigned)(next - t) : 0);
+        alarm((unsigned)(next - t));
 
         pid_t ended = waitpid(-1, NULL, looking ? WNOHANG : 0);
 

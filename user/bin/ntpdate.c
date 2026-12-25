@@ -6,6 +6,7 @@
 #include <syslog.h>
 #include <time.h>
 
+#include "clockfile.h"
 #include "netutil.h"
 
 // Seconds from 1900, where the protocol's time starts, to 1970, where the system's does.
@@ -76,6 +77,7 @@ int main(int argc, char **argv)
                 perror("ntpdate: setting the clock");
                 return 1;
             }
+            save_time();
             openlog("ntpdate", 0, LOG_DAEMON);
             syslog(LOG_NOTICE, "the clock is set from %s, by %+lld seconds", inet_ntoa(to.sin_addr),
                    (long long)(t.tv_sec - was.tv_sec));

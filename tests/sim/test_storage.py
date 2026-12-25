@@ -328,6 +328,24 @@ class Ext2Test(CardCase):
         self.assertEqual(ext2_state(self.image, self.second), "clean")
 
 
+class ClockTest(CardCase):
+    def test_the_time_after_the_power_is_cut_off(self):
+        tree = os.path.join(self.dir, "tree")
+        os.makedirs(os.path.join(tree, "var"))
+        ext2(self.image, self.second, tree)
+        self.start(self.image)
+        self.command("echo 2000000000 > /dev/rtc")
+        self.assertEqual(self.command("sleep 3000; cat /var/lib/clock"), "cat: open /var/lib/clock: No such file or directory\n")
+        self.command("sleep 700", timeout=60)
+        saved = int(self.command("cat /var/lib/clock"))
+        self.assertAlmostEqual(saved, 2000003600, delta=60)
+        # another hour, and what is saved then reaches the card by itself
+        self.command("sleep 3600", timeout=60)
+        self.sim.close()
+        self.start(self.image)
+        self.assertAlmostEqual(int(self.command("date +%s")), saved + 3600, delta=60)
+
+
 class FatTest(CardCase):
     def setUp(self):
         super().setUp()

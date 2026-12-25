@@ -25,9 +25,11 @@ it.
 Only root may set the clock.
 .Pp
 The PicoCalc has no clock that runs with the power off.
-When the system is shut down the time is saved in
-.Pa /var/lib/clock ,
-and at the next start a clock that is behind that time is put forward to
+The time is saved in
+.Pa /var/lib/clock
+when
+.Nm
+sets the clock, every hour, and when the system is shut down, and at the next start a clock that is behind that time is put forward to
 it.
 When a network is joined at startup,
 .Pa /etc/rc.network
@@ -51,7 +53,7 @@ Runs
 .Nm
 when the system starts with a network to join.
 .It Pa /var/lib/clock
-The time when the system was last shut down.
+The time that was last saved, in seconds since 1970.
 .El
 .Sh EXIT STATUS
 .Ex -std
