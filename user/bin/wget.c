@@ -2,6 +2,7 @@
 
 #include <fcntl.h>
 #include <getopt.h>
+#include <signal.h>
 #include <spawn.h>
 #include <stdlib.h>
 #include <strings.h>
@@ -10,6 +11,10 @@
 #include "netutil.h"
 
 #define REDIRECTS 5
+// the longest address that is taken: those that GitHub sends on to for a file have 1000 characters
+#define ADDRESS 2000
+// files from this size on have it shown how much of them has come
+#define LARGE (1024 * 1024)
 
 // what tls exits with when the server ended the connection without the mark that it was whole
 #define UNMARKED_END 3
@@ -63,11 +68,27 @@ static int split(char *url, struct address *a)
     return 0;
 }
 
+// Reads a line, passing over what there is no room for. Returns 0 at the end of the file, 1 if the
+// line is whole and 2 if it is not.
+static int read_line(FILE *in, char *line, int size)
+{
+    int c;
+
+    if (!fgets(line, size, in))
+        return 0;
+    if (strchr(line, '\n'))
+        return 1;
+    while ((c = getc(in)) != EOF && c != '\n')
+        ;
+    return 2;
+}
+
 // Copies n bytes, or all there is if n is negative; returns how many, or -1.
-static long long copy(FILE *from, int to, long long n)
+static long long copy(FILE *from, int to, long long n, int show)
 {
     static char buf[4096];
     long long done = 0;
+    int shown = -1;
 
     while (n < 0 || done < n) {
         size_t want = n < 0 || n - done > (long long)sizeof buf ? sizeof buf : (size_t)(n - done);
@@ -80,7 +101,13 @@ static long long copy(FILE *from, int to, long long n)
             return -1;
         }
         done += (long long)got;
+        if (show && (int)(done * 100 / n) != shown) {
+            shown = (int)(done * 100 / n);
+            fprintf(stderr, "\r%d%%", shown);
+        }
     }
+    if (show)
+        fprintf(stderr, "\r\033[K");
     return done;
 }
 
@@ -107,20 +134,22 @@ static int ask_securely(const struct address *a, const char *request, size_t siz
         close(in[1]);
         return -1;
     }
-    // This is less than a pipe holds, and there is no tls yet that could end before reading it.
-    err = write_all(in[1], request, size) < 0 ? errno : 0;
-    if (!err) {
-        posix_spawn_file_actions_init(&actions);
-        posix_spawn_file_actions_adddup2(&actions, in[0], 0);
-        posix_spawn_file_actions_adddup2(&actions, out[1], 1);
-        for (int i = 0; i < 2; i++) {
-            posix_spawn_file_actions_addclose(&actions, in[i]);
-            posix_spawn_file_actions_addclose(&actions, out[i]);
-        }
-        err = posix_spawnp(tls, "tls", &actions, NULL, argv, environ);
-        posix_spawn_file_actions_destroy(&actions);
+    posix_spawn_file_actions_init(&actions);
+    posix_spawn_file_actions_adddup2(&actions, in[0], 0);
+    posix_spawn_file_actions_adddup2(&actions, out[1], 1);
+    for (int i = 0; i < 2; i++) {
+        posix_spawn_file_actions_addclose(&actions, in[i]);
+        posix_spawn_file_actions_addclose(&actions, out[i]);
     }
+    err = posix_spawnp(tls, "tls", &actions, NULL, argv, environ);
+    posix_spawn_file_actions_destroy(&actions);
     close(in[0]);
+    if (!err) {
+        // a tls that cannot connect ends without reading this, and has said why
+        signal(SIGPIPE, SIG_IGN);
+        write_all(in[1], request, size);
+        signal(SIGPIPE, SIG_DFL);
+    }
     close(in[1]);
     close(out[1]);
     if (err) {
@@ -166,21 +195,28 @@ static int complete(const struct address *a, char *next, size_t next_size)
 // there was no answer. `unmarked` is set if only the connection's end says where the file ends.
 static int receive(FILE *in, const struct address *a, const char *output, char *next, size_t next_size, int *unmarked)
 {
-    char line[512];
-    int status = 0, chunked = 0, cut_off = 0, out;
+    static char line[ADDRESS + 100];
+    int whole, status = 0, chunked = 0, cut_off = 0, out;
     long long length = -1, done = 0;
 
-    if (!fgets(line, sizeof line, in) || sscanf(line, "HTTP/%*s %d", &status) != 1)
+    if (!read_line(in, line, sizeof line) || sscanf(line, "HTTP/%*s %d", &status) != 1)
         return -1;
     next[0] = 0;
-    while (fgets(line, sizeof line, in) && line[0] != '\r' && line[0] != '\n') {
+    while ((whole = read_line(in, line, sizeof line)) && line[0] != '\r' && line[0] != '\n') {
         line[strcspn(line, "\r\n")] = 0;
         if (!strncasecmp(line, "Content-Length:", 15))
             length = atoll(line + 15);
         else if (!strncasecmp(line, "Transfer-Encoding:", 18) && strstr(line + 18, "chunked"))
             chunked = 1;
-        else if (!strncasecmp(line, "Location:", 9))
-            snprintf(next, next_size, "%s", line + 9 + strspn(line + 9, " \t"));
+        else if (!strncasecmp(line, "Location:", 9)) {
+            const char *to = line + 9 + strspn(line + 9, " \t");
+
+            if (whole == 2 || strlen(to) >= next_size) {
+                fprintf(stderr, "wget: the address the server sends on to is too long\n");
+                return 1;
+            }
+            strcpy(next, to);
+        }
     }
     if (status >= 300 && status < 400 && next[0])
         return complete(a, next, next_size) < 0 ? 1 : 2;
@@ -208,7 +244,7 @@ static int receive(FILE *in, const struct address *a, const char *output, char *
             piece = cut_off ? 0 : strtoll(line, NULL, 16);
             if (piece <= 0)
                 break;
-            got = copy(in, out, piece);
+            got = copy(in, out, piece, 0);
             if (got < 0)
                 return 1;
             done += got;
@@ -217,7 +253,7 @@ static int receive(FILE *in, const struct address *a, const char *output, char *
                 break;
         }
     } else {
-        done = copy(in, out, length);
+        done = copy(in, out, length, !quiet && out != 1 && length >= LARGE && isatty(2));
         if (done < 0)
             return 1;
         *unmarked = length < 0;
@@ -244,7 +280,7 @@ static int receive(FILE *in, const struct address *a, const char *output, char *
 static int fetch(char *url, const char *output, char *next, size_t next_size)
 {
     // room for the longest address that is taken, and the rest
-    char request[700];
+    static char request[ADDRESS + 200];
     struct address a;
     int fd, size, result, unmarked = 0, status = 0;
     pid_t tls = 0;
@@ -296,7 +332,7 @@ static int fetch(char *url, const char *output, char *next, size_t next_size)
 int main(int argc, char **argv)
 {
     static const struct option names[] = { { "no-check-certificate", no_argument, &unchecked, 1 }, { 0 } };
-    static char url[600], next[600];
+    static char url[ADDRESS + 100], next[ADDRESS + 100];
     const char *output = NULL;
     int opt, result = 2;
 
@@ -314,7 +350,7 @@ int main(int argc, char **argv)
             return usage();
         }
     }
-    if (argc - optind != 1 || strlen(argv[optind]) > 500)
+    if (argc - optind != 1 || strlen(argv[optind]) > ADDRESS)
         return usage();
     strcpy(url, argv[optind]);
     for (int i = 0; i <= REDIRECTS && result == 2; i++) {

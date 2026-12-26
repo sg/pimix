@@ -1,4 +1,4 @@
-.Dd December 24, 2026
+.Dd December 26, 2026
 .Dt WGET 1
 .Os Pimix
 .Sh NAME
@@ -20,6 +20,8 @@ last part of the URL's path, or as
 if that is empty or has a question mark in it.
 When it is done it says on standard error how many bytes the file had,
 unless the file went to standard output.
+For a file of 1 MB or more it shows on a terminal meanwhile how much of it
+has come.
 .Pp
 The
 .Ar url
@@ -49,7 +51,7 @@ or with
 .Fl O Cm - ,
 to standard output.
 .It Fl q
-Do not say how many bytes the file had.
+Say nothing but what went wrong.
 .It Fl -no-check-certificate
 Fetch from an
 .Li https

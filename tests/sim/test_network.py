@@ -452,6 +452,16 @@ class Web(http.server.SimpleHTTPRequestHandler):
             self.send_response(302)
             self.send_header("Location", "hello.txt")
             self.end_headers()
+        elif self.path == "/far":
+            # as long as GitHub's for a file of a release, after a header longer than any line that is kept
+            self.send_response(302)
+            self.send_header("Content-Security-Policy", "x" * 4200)
+            self.send_header("Location", "/hello.txt?" + "y" * 1200)
+            self.end_headers()
+        elif self.path == "/too-far":
+            self.send_response(302)
+            self.send_header("Location", "/hello.txt?" + "y" * 3000)
+            self.end_headers()
         elif self.path.startswith("/to?"):
             self.send_response(302)
             self.send_header("Location", self.path[4:])
@@ -562,6 +572,9 @@ class SecureTest(NetworkCase):
                                  f"big.bin: 200000 bytes\n{cksum(self.data)} {len(self.data)}\n")
         self.assertEqual(self.command(f"wget -q -O - {there}/moved"), "hello from outside\n")
         self.assertEqual(self.command(f"wget -q -O - '{there}/sub/moved?from=/x'"), "hello from below\n")
+        self.assertEqual(self.command(f"wget -q -O - {there}/far"), "hello from outside\n")
+        self.assertEqual(self.command(f"wget -q -O - {there}/too-far; echo $?"),
+                         "wget: the address the server sends on to is too long\n1\n")
         self.assertEqual(self.command(f"wget {there}/nothing; echo $?"), "wget: /nothing: the server answered 404\n1\n")
         # from a server that does not encrypt to one that does
         self.assertEqual(self.command(f"wget -q -O - 'http://10.0.2.2:{self.serve_web()}/to?{there}/hello.txt'"), "hello from outside\n")
