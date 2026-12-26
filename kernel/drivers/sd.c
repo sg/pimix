@@ -54,7 +54,9 @@
 #define TOKEN_MANY_STOP  0xfd
 
 #define READ_TIMEOUT_MS  300
-#define WRITE_TIMEOUT_MS 1000
+// The standard allows half a second, but in a long run of writes some cards take more than one, and
+// what cannot be written is lost.
+#define WRITE_TIMEOUT_MS 5000
 #define START_TIMEOUT_MS 2000
 // how long the card is asked again and again without another task being let in between
 #define SPIN_US          300
@@ -73,13 +75,16 @@ static int dma_tx, dma_rx;
 // what DMA sends while it only receives, and where what it receives goes while it only
 // sends; both in SRAM, where reading and writing them does not wait on the flash
 static uint8_t ones = 0xff, sink;
-// Blocks are received here rather than straight into the pool, which can be PSRAM, where a write
-// can wait on the flash long enough for the SPI's eight-byte receive FIFO to overflow.
+// Blocks are received here because the pool can be PSRAM, where a write can wait on the flash long
+// enough for the SPI's eight-byte receive FIFO to overflow, and sent from here because another task
+// may change a block in the cache after its CRC was worked out.
 static uint8_t bounce[SECTOR_SIZE];
 // a card of more than 2 GB numbers its blocks; a smaller one of the first kind counts bytes
 static uint8_t block_addressed;
 static uint8_t crc_on;
 static uint8_t attached;
+// the card was not started again after an error, so how it is addressed is not known
+static uint8_t stale;
 
 static uint32_t start_card(const char **why, const char **kind);
 
@@ -317,12 +322,13 @@ static int write_sectors(uint32_t sector, uint32_t count, const uint8_t *buf)
     if (answer)
         err = -EIO;
     for (uint32_t i = 0; !err && i < count; i++) {
-        const uint8_t *block = buf + i * SECTOR_SIZE;
-        uint16_t crc = crc_on ? crc16(block, SECTOR_SIZE) : 0xffff;
+        uint16_t crc;
 
+        memcpy(bounce, buf + i * SECTOR_SIZE, SECTOR_SIZE);
+        crc = crc_on ? crc16(bounce, SECTOR_SIZE) : 0xffff;
         exchange(0xff);
         exchange(count > 1 ? TOKEN_MANY_BLOCK : TOKEN_BLOCK);
-        err = exchange_block(block, NULL, SECTOR_SIZE);
+        err = exchange_block(bounce, NULL, SECTOR_SIZE);
         if (err)
             break;
         exchange((uint8_t)(crc >> 8));
@@ -354,10 +360,14 @@ static int write_sectors(uint32_t sector, uint32_t count, const uint8_t *buf)
 static int restart(void)
 {
     const char *why, *kind;
-    int same = start_card(&why, &kind) == card.sectors;
 
+    // a card that is still busy does not hear that it is to start
     deselect();
-    return same;
+    gpio_put(PIN_CS, 0);
+    wait_ready(WRITE_TIMEOUT_MS);
+    stale = start_card(&why, &kind) != card.sectors;
+    deselect();
+    return !stale;
 }
 
 static const char *why_failed(int err)
@@ -372,8 +382,10 @@ static int sd_read(struct blockdev *dev, uint32_t sector, uint32_t count, void *
     (void)dev;
     mutex_lock(&lock);
     for (int tries = 0; attached && err && tries < ATTEMPTS; tries++) {
-        if (tries && !restart())
-            break;
+        if ((tries || stale) && !restart()) {
+            err = -EIO;
+            continue;
+        }
         err = read_sectors(sector, count, buf);
     }
     mutex_unlock(&lock);
@@ -391,8 +403,10 @@ static int sd_write(struct blockdev *dev, uint32_t sector, uint32_t count, const
     (void)dev;
     mutex_lock(&lock);
     for (int tries = 0; attached && err && tries < ATTEMPTS; tries++) {
-        if (tries && !restart())
-            break;
+        if ((tries || stale) && !restart()) {
+            err = -EIO;
+            continue;
+        }
         err = write_sectors(sector, count, buf);
     }
     mutex_unlock(&lock);
@@ -504,6 +518,7 @@ static void attach(void)
     if (!sectors)
         deselect();
     attached = sectors != 0;
+    stale = 0;
     mutex_unlock(&lock);
     if (!sectors) {
         kprintf("sd0: the card %s\n", why);
