@@ -11,7 +11,7 @@ import unittest
 
 from cards import SECTOR, check_ext2, check_fat, ext2, ext2_file, ext2_state, fat, have_dosfstools, partitioned
 from board import BUILD
-from simulator import REPO, UF2, Simulator
+from simulator import REPO, SIM, UF2, Simulator
 
 # to be searched for with (?m)
 PROMPT = r"^/\S* # $"
@@ -25,9 +25,9 @@ class CardCase(unittest.TestCase):
         self.image = os.path.join(self.dir, "card.img")
         self.first, self.second = partitioned(self.image)
 
-    def start(self, card, keyboard=False):
+    def start(self, card, keyboard=False, args=()):
         # --fast for the reason given in test_system.py
-        self.sim = Simulator(UF2, card=card, terminal=True, keyboard=keyboard, args=("--fast",))
+        self.sim = Simulator(UF2, card=card, terminal=True, keyboard=keyboard, args=("--fast", *args))
         self.addCleanup(self.sim.close)
         return self.sim.expect(r"(?ms)(.*)" + PROMPT, timeout=20).group(1)
 
@@ -326,6 +326,29 @@ class Ext2Test(CardCase):
         self.sim.close()
         self.check_card()
         self.assertEqual(ext2_state(self.image, self.second), "clean")
+
+
+class SlowCardTest(CardCase):
+    """A card that stops for a while to put its flash in order, as real ones do in a long run of writes."""
+
+    def test_a_card_that_is_busy_for_long(self):
+        if "--card-busy" not in subprocess.run([SIM, "--help"], capture_output=True, text=True).stdout:
+            self.skipTest("picocalc-sim is too old to have --card-busy")
+        data = random.Random(1).randbytes(150001)
+        tree = os.path.join(self.dir, "tree")
+        os.makedirs(tree)
+        with open(os.path.join(tree, "data"), "wb") as f:
+            f.write(data)
+        ext2(self.image, self.second, tree)
+        # an odd count has the pauses begin at every place in the eight blocks that are written together
+        self.start(self.image, args=("--card-busy", "2500:37"))
+        self.assertEqual(self.command("cp /mnt/sd/data /mnt/sd/copy; echo $?; umount /mnt/sd; echo $?", timeout=90), "0\n0\n")
+        self.assertEqual(self.command("dmesg | grep -c -e lost -e 'sd0: error'"), "0\n")
+        self.assertGreater(self.sim.log.count("SD card: busy for 2500 ms"), 5)
+        self.sim.close()
+        self.assertEqual(ext2_file(self.image, self.second, "/copy"), data)
+        status, said = check_ext2(self.image, self.second)
+        self.assertEqual(status, 0, said)
 
 
 class ClockTest(CardCase):
