@@ -734,10 +734,39 @@ index 00ea268..73a72cc 100644
  
  	return 0;
 diff --git a/tar.c b/tar.c
-index e97662c..24906e3 100644
+index e97662c..3501a1c 100644
 --- a/tar.c
 +++ b/tar.c
-@@ -280,13 +280,16 @@ unarchive(char *fname, ssize_t l, char b[BLKSIZ])
+@@ -150,15 +150,21 @@ static ssize_t
+ eread(int fd, void *buf, size_t n)
+ {
+ 	ssize_t r;
++	size_t got = 0;
+ 
+-again:
+-	r = read(fd, buf, n);
+-	if (r < 0) {
+-		if (errno == EINTR)
+-			goto again;
+-		eprintf("read:");
++	/* a pipe gives what there is, which can be less than a block */
++	while (got < n) {
++		r = read(fd, (char *)buf + got, n - got);
++		if (r < 0) {
++			if (errno == EINTR)
++				continue;
++			eprintf("read:");
++		}
++		if (!r)
++			break;
++		got += r;
+ 	}
+-	return r;
++	return got;
+ }
+ 
+ static ssize_t
+@@ -280,13 +286,16 @@ unarchive(char *fname, ssize_t l, char b[BLKSIZ])
  {
  	struct header *h = (struct header *)b;
  	struct timespec times[2];
@@ -755,6 +784,21 @@ index e97662c..24906e3 100644
  		if (errno != ENOENT) weprintf("remove %s:", fname);
  
  	tmp = estrdup(fname);
+@@ -346,9 +355,11 @@ unarchive(char *fname, ssize_t l, char b[BLKSIZ])
+ 		eprintf("strtol %s: invalid gid\n", h->gid);
+ 
+ 	if (fd != -1) {
+-		for (; l > 0; l -= BLKSIZ)
+-			if (eread(tarfd, b, BLKSIZ) > 0)
+-				ewrite(fd, b, MIN(l, BLKSIZ));
++		for (; l > 0; l -= BLKSIZ) {
++			if (eread(tarfd, b, BLKSIZ) != BLKSIZ)
++				eprintf("%s: the archive ends in the middle of it\n", fname);
++			ewrite(fd, b, MIN(l, BLKSIZ));
++		}
+ 		close(fd);
+ 	}
+ 
 diff --git a/touch.c b/touch.c
 index 637a7d5..aac8af7 100644
 --- a/touch.c
