@@ -28,10 +28,13 @@ There is also a build for the Raspberry Pi Pico 2W. It has only been tested on
 
 ## Installing
 
+Ready-made files are on the [releases page](https://github.com/sg/pimix/releases). The commands below use
+the paths of a build from source.
+
 ### 1. The firmware
 
 It's recommended to use pelrun's [UF2 Loader](https://github.com/pelrun/uf2loader), and just copy
-`build/pimix-pims2w.uf2` to the SD card's `pico2-apps` directory.
+`build/pimix-pim2w.uf2` to the SD card's `pico2-apps` directory.
 
 Otherwise, to flash it directly, hold down the BOOT button on the Pico board while you plug its USB
 port into your computer, and copy `build/pimix-pim2w.uf2` to the drive that appears. To update later,
