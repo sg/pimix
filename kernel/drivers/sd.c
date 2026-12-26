@@ -364,7 +364,13 @@ static int restart(void)
     // a card that is still busy does not hear that it is to start
     deselect();
     gpio_put(PIN_CS, 0);
-    wait_ready(WRITE_TIMEOUT_MS);
+    // One that was left in the middle of writing several blocks takes everything but this for the
+    // next block, and any other card takes it for nothing.
+    if (wait_ready(WRITE_TIMEOUT_MS)) {
+        exchange(TOKEN_MANY_STOP);
+        exchange(0xff);
+        wait_ready(WRITE_TIMEOUT_MS);
+    }
     stale = start_card(&why, &kind) != card.sectors;
     deselect();
     return !stale;
