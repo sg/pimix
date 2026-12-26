@@ -54,8 +54,11 @@ files in `/usr`, and leaves yours alone. On Windows or macOS, write `build/card.
 Raspberry Pi Imager or balenaEtcher instead. That erases everything, so copy the uf2loader's files back
 afterwards.
 
-To update without taking the card out, copy `build/pimix-pim2w-update.tar` to `/home` with `scp` or
-FTP, run `tar -C / -xf /home/pimix-pim2w-update.tar && poweroff`, and start the new UF2 from the
+To update on the PicoCalc, run `pimix-update` as root with WiFi joined. It installs the latest release
+from GitHub, and keeps the old UF2 in case the new one doesn't load.
+
+To install a build of your own the same way, copy `build/pimix-pim2w-update.tar` to `/home` with `scp`
+or FTP, run `tar -C / -xf /home/pimix-pim2w-update.tar && poweroff`, and start the new UF2 from the
 uf2loader.
 
 The card has an MBR partition table with two partitions:
