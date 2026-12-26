@@ -78,7 +78,7 @@ add_custom_command(OUTPUT ${SBASE_STAMP}
 set(STAGE ${CMAKE_CURRENT_BINARY_DIR}/stage)
 # files under a board's own root/ take the place of those under root/ here
 file(GLOB_RECURSE ROOT_FILES CONFIGURE_DEPENDS LIST_DIRECTORIES true ${CMAKE_CURRENT_LIST_DIR}/root/*
-    ${PIMIX_BOARD_DIR}/root/*)
+    ${PIMIX_BOARD_DIR}/root/* ${CMAKE_CURRENT_LIST_DIR}/scripts/*)
 set(PIMIX_BOOTFS ${CMAKE_CURRENT_BINARY_DIR}/bootfs.img)
 # git keeps no empty directories, so these are made when the archive is
 set(EMPTY_DIRECTORIES --dir dev --dir home --dir mnt/fat --dir mnt/ram --dir mnt/sd --dir proc=555 --dir root=700 --dir tmp=1777
@@ -90,7 +90,7 @@ add_custom_command(OUTPUT ${PIMIX_BOOTFS}
             ${SBASE_DIR}/bin ${SH_FILE} ${KILO_FILE} ${INIT_FILE} ${TLS_FILE} ${SSH_PROGRAMS} ${BIN_FILES}
     COMMAND ${CMAKE_SOURCE_DIR}/tools/mkbootfs -o ${PIMIX_BOOTFS} ${EMPTY_DIRECTORIES} ${STAGE}
     DEPENDS ${SH_FILE} ${KILO_FILE} ${INIT_FILE} ${TLS_FILE} ${AUTHORITIES} ${SSH_PROGRAMS} ${BIN_FILES} ${SBASE_STAMP} ${ROOT_FILES} ${CMAKE_CURRENT_LIST_DIR}/stage.sh
-            ${CMAKE_CURRENT_LIST_DIR}/on-card ${PIMIX_BOARD_DIR}/memory ${CMAKE_SOURCE_DIR}/tools/chmem ${CMAKE_SOURCE_DIR}/tools/mkbootfs
+            ${CMAKE_CURRENT_LIST_DIR}/on-card ${PIMIX_BOARD_DIR}/memory ${PIMIX_BOARD_DIR}/board.cmake ${CMAKE_SOURCE_DIR}/tools/chmem ${CMAKE_SOURCE_DIR}/tools/mkbootfs
     VERBATIM)
 add_custom_target(pimix_bootfs DEPENDS ${PIMIX_BOOTFS})
 set(PIMIX_BOOTFS ${PIMIX_BOOTFS} PARENT_SCOPE)

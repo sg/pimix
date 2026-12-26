@@ -38,6 +38,10 @@ while read -r program size; do
     *) "$CHMEM" "$size" "$STAGE/bin/$program" > /dev/null ;;
     esac
 done < "$BOARD/memory"
+# after chmem, which takes only programs
+cp "$(dirname "$0")"/scripts/* "$STAGE/bin/"
+# which of a release's files are for this board
+sed -n 's/^set(PIMIX_IMAGE \(.*\))/\1/p' "$BOARD/board.cmake" > "$STAGE/lib/image"
 while read -r program; do
     case "$program" in
     '' | '#'*) ;;

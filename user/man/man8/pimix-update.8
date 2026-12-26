@@ -1,0 +1,79 @@
+.Dd December 26, 2026
+.Dt PIMIX-UPDATE 8
+.Os Pimix
+.Sh NAME
+.Nm pimix-update
+.Nd install the latest release of Pimix
+.Sh SYNOPSIS
+.Nm
+.Op Fl c
+.Sh DESCRIPTION
+.Nm
+asks GitHub for the latest release of Pimix.
+If it is newer than the one that is running, it says so and offers to
+install it on the SD card.
+Only root can do that, with a network joined, the clock set and both of
+the card's partitions mounted.
+.Pp
+It downloads the release's update archive to the card, for which 24 MB have to
+be free on the ext2 partition and 8 on the FAT32 one, and checks it against the release's SHA-256 sums.
+Then it
+.Bl -bullet
+.It
+writes the new UF2 to
+.Pa /mnt/fat/pico2-apps
+and reads it back from the card to check it.
+The one that was there stays, with
+.Pa -old
+in its name;
+.It
+replaces Pimix's files in
+.Pa /usr .
+Those that the new release no longer has are removed if they are in
+.Pa /var/lib/pimix/files .
+Yours stay.
+.El
+.Pp
+The new release runs once its UF2 has been loaded: switch the PicoCalc off,
+hold F1 while switching it on, and choose the UF2 in the uf2loader.
+Until then the old one runs, with the new files in
+.Pa /usr .
+At its first start the new one brings
+.Pa /etc
+up to date, as
+.Xr cardsetup 8
+says.
+.Pp
+Without the uf2loader, install the release's UF2 from a computer, after
+.Ic reboot -b .
+.Pp
+The options are:
+.Bl -tag -width Ds
+.It Fl c
+Only say whether there is a newer release.
+.El
+.Sh ENVIRONMENT
+.Bl -tag -width Ds
+.It Ev PIMIX_LATEST
+Where to ask for the latest release, for a copy of Pimix that has other releases.
+.It Ev PIMIX_FILES
+Where the releases' files are, each in a directory with the release's name.
+.El
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa /lib/image
+What the files for this board are called, without their endings.
+.It Pa /var/lib/pimix/files
+What Pimix has put in
+.Pa /usr .
+.El
+.Sh EXIT STATUS
+.Nm
+exits 0 if the release was installed, there is nothing newer or the offer was
+turned down, 1 if something went wrong, and 2 if the arguments are wrong.
+.Sh SEE ALSO
+.Xr tar 1 ,
+.Xr wget 1 ,
+.Xr cardsetup 8 ,
+.Xr ntpdate 8 ,
+.Xr reboot 8

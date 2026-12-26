@@ -1,0 +1,149 @@
+#!/bin/sh
+# Brings the SD card up to date with the latest release of Pimix on GitHub.
+#
+#   pimix-update       offers to fetch and install a newer release
+#   pimix-update -c    only says whether there is one
+
+# a test or someone's copy of Pimix may have its releases elsewhere
+latest_from=${PIMIX_LATEST:-https://api.github.com/repos/sg/pimix/releases/latest}
+files_from=${PIMIX_FILES:-https://github.com/sg/pimix/releases/download}
+notes_at=https://github.com/sg/pimix/releases/tag
+
+card=/mnt/sd
+fat=/mnt/fat
+apps=$fat/pico2-apps
+kept=$card/var/lib/pimix
+work=$kept/update
+list=$kept/files
+answer=/tmp/pimix-update.$$
+image=$(cat /lib/image)
+new=$apps/$image.new
+
+fail() {
+    echo "pimix-update: $1" >&2
+    exit 1
+}
+
+clean() {
+    rm -f "$answer"
+    if [ -n "$working" ]; then
+        rm -rf "$work"
+        rm -f "$new"
+    fi
+}
+
+agreed() {
+    printf '%s [y/N] ' "$1"
+    read -r reply || reply=
+    case "$reply" in
+    [yY]*) return 0 ;;
+    esac
+    return 1
+}
+
+# v1.2.3 as a number that can be compared, and 0 for a build that no release was made of
+number() {
+    case "$1" in
+    v[0-9]*) echo "$1" | sed 's/^v//; s/[^0-9.].*//; s/\./ /g' | {
+        read -r major minor patch
+        echo $((major * 1000000 + ${minor:-0} * 1000 + ${patch:-0}))
+    } ;;
+    *) echo 0 ;;
+    esac
+}
+
+# running out halfway would leave some of /usr new, some old and some missing
+has_room() {
+    free=$(($(df "$1" | tail -n 1 | tr -s ' ' | cut -d ' ' -f 4) / 1024))
+    [ $free -ge "$2" ] || fail "this needs $2 MB free on $1, and there are $free; nothing was changed"
+}
+
+sum_is() {
+    [ "$(sha256sum < "$1" | cut -d ' ' -f 1)" = "$2" ]
+}
+
+sum_of() {
+    sed -n "s/^\([0-9a-f]\{64\}\)  $1\$/\1/p" "$work/sums"
+}
+
+check_only=
+case "$#$1" in
+0) ;;
+1-c) check_only=1 ;;
+*) echo "usage: pimix-update [-c]" >&2; exit 2 ;;
+esac
+
+working=
+trap clean EXIT
+trap 'exit 1' HUP INT TERM
+
+running=$(uname -r)
+wget -q -O "$answer" "$latest_from" || fail "cannot find out what the latest release is"
+latest=$(tr ',' '\n' < "$answer" | sed -n 's/.*"tag_name": *"\(v[0-9][0-9A-Za-z.-]*\)".*/\1/p' | head -n 1)
+rm -f "$answer"
+[ -n "$latest" ] || fail "the answer about the latest release was not understood"
+
+if [ "$(number "$latest")" -le "$(number "$running")" ]; then
+    echo "This is Pimix $running, and the latest release is $latest: there is nothing newer."
+    exit 0
+fi
+echo "Pimix $latest is available. This is $running."
+echo "What is new: $notes_at/$latest"
+[ -z "$check_only" ] || exit 0
+
+[ "$(id -u)" = 0 ] || fail "only root can install it"
+for place in $card $fat; do
+    grep -q " $place [^ ]* rw" /proc/mounts || fail "$place has to be mounted, and not read-only"
+done
+has_room $card 24
+has_room $fat 8
+agreed "Download it (14 MB) and install it on the card?" || exit 0
+
+archive=$image-update.tar
+working=1
+rm -rf "$work"
+mkdir -p "$work" "$apps" || fail "there is no place on the card to work in"
+echo "Downloading, which takes a few minutes..."
+wget -q -O "$work/sums" "$files_from/$latest/sha256sums.txt" || fail "nothing was changed"
+wget -O "$work/$archive" "$files_from/$latest/$archive" || fail "nothing was changed"
+echo "Checking..."
+sum_is "$work/$archive" "$(sum_of "$archive")" || fail "the download is damaged; nothing was changed"
+
+echo "Installing..."
+# The UF2 is written beside the one there is, and read back from the card before it takes its place:
+# a boot loader that is given a damaged one leaves the PicoCalc with nothing to start.
+tar -C "$work" -xf "$work/$archive" "mnt/fat/pico2-apps/$image.uf2" &&
+    cp "$work/mnt/fat/pico2-apps/$image.uf2" "$new" && rm -r "$work/mnt" && sync || fail "the new UF2 could not be written; nothing was changed"
+# without this it could be the kernel's memory that is read
+if umount $fat 2> /dev/null; then
+    mount $fat || fail "$fat could not be mounted again; nothing was changed"
+fi
+sum_is "$new" "$(sum_of "$image.uf2")" || fail "the new UF2 is damaged on the card; nothing was changed"
+
+tar -tf "$work/$archive" | sed -n 's|^mnt/sd/\(usr/.*\)|\1|p' | sort > "$work/files"
+tar -C / -xf "$work/$archive" mnt/sd/usr || fail "not all of /usr could be written; run pimix-update again"
+if [ -f "$list" ]; then
+    # what an earlier Pimix put there and this one no longer has
+    grep -vxF -f "$work/files" "$list" | while read -r old; do
+        case "$old" in
+        *..*) ;;
+        usr/*) rm -f "$card/$old" ;;
+        esac
+    done
+fi
+cp "$work/files" "$list"
+
+# one that is the same already came from a run before this, and the one from before that is worth keeping
+if [ -f "$apps/$image.uf2" ] && ! cmp -s "$apps/$image.uf2" "$new"; then
+    mv -f "$apps/$image.uf2" "$apps/$image-old.uf2" || fail "the old UF2 could not be put aside; run pimix-update again"
+fi
+mv -f "$new" "$apps/$image.uf2" || fail "the new UF2 is $new, and could not be renamed"
+rm -rf "$work"
+sync
+
+echo
+echo "Pimix $latest is on the card, as $image.uf2 in pico2-apps."
+echo "To start it, switch off, hold F1 while switching on, and choose it in the uf2loader."
+echo "If it does not load, $image-old.uf2 is the one from before."
+agreed "Switch off now?" && poweroff
+exit 0
