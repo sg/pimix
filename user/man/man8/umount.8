@@ -39,6 +39,9 @@ the last mounted first.
 .El
 .Sh EXIT STATUS
 .Ex -std
+It is also 1 if the file system was taken off but something written to it
+could not be put on the card, which the message says.
+It is then checked when the system next starts.
 .Sh EXAMPLES
 Take everything on the card off before taking the card out; the shell's
 directory must not be on it:

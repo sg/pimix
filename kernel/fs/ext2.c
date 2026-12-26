@@ -169,6 +169,8 @@ struct ext2_fs {
     uint8_t has_filetype;
     // found marked as cleanly unmounted, which is what it is marked as again when it is
     uint8_t was_clean;
+    // the device's count of lost writes when this last became writable
+    uint32_t lost_before;
     uint8_t errors;
     // has features that allow reading by code that does not know them, and not writing
     uint8_t read_only_features;
@@ -1645,6 +1647,11 @@ static void super_write(struct ext2_fs *fs, int clean)
                 clean = 0;
         }
     }
+    // It is not clean if anything was lost, which is known only when all has been written.
+    if (clean) {
+        bcache_sync(fs->dev);
+        clean = fs->dev->lost_writes == fs->lost_before;
+    }
     if (buf_get(fs->dev, SUPER_SECTOR, 2, BUF_READ, &b))
         return;
     sb = (struct ext2_super *)b.data;
@@ -1667,6 +1674,7 @@ static void begin_writing(struct ext2_fs *fs)
     struct buf b;
     struct ext2_super *sb;
 
+    fs->lost_before = fs->dev->lost_writes;
     if (buf_get(fs->dev, SUPER_SECTOR, 2, BUF_READ, &b))
         return;
     sb = (struct ext2_super *)b.data;

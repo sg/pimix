@@ -110,12 +110,15 @@ echo "Checking..."
 sum_is "$work/$archive" "$(sum_of "$archive")" || fail "the download is damaged; nothing was changed"
 
 echo "Installing..."
+# so that what was lost before, which this reports, is not taken for a part of the update
+sync
 # The UF2 is written beside the one there is, and read back from the card before it takes its place:
 # a boot loader that is given a damaged one leaves the PicoCalc with nothing to start.
 tar -C "$work" -xf "$work/$archive" "mnt/fat/pico2-apps/$image.uf2" &&
     cp "$work/mnt/fat/pico2-apps/$image.uf2" "$new" && rm -r "$work/mnt" && sync || fail "the new UF2 could not be written; nothing was changed"
 # without this it could be the kernel's memory that is read
-if umount $fat 2> /dev/null; then
+umount $fat 2> /dev/null
+if ! grep -q " $fat " /proc/mounts; then
     mount $fat || fail "$fat could not be mounted again; nothing was changed"
 fi
 sum_is "$new" "$(sum_of "$image.uf2")" || fail "the new UF2 is damaged on the card; nothing was changed"
@@ -139,7 +142,7 @@ if [ -f "$apps/$image.uf2" ] && ! cmp -s "$apps/$image.uf2" "$new"; then
 fi
 mv -f "$new" "$apps/$image.uf2" || fail "the new UF2 is $new, and could not be renamed"
 rm -rf "$work"
-sync
+sync || fail "not all of it could be written; run pimix-update again"
 
 echo
 echo "Pimix $latest is on the card, as $image.uf2 in pico2-apps."

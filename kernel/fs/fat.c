@@ -72,6 +72,8 @@ struct fat_fs {
     // found marked as put away in good order, which is what it is marked as again when it is
     uint8_t was_clean;
     uint8_t errors;
+    // the device's count of lost writes when this last became writable
+    uint32_t lost_before;
     uint32_t sectors_per_cluster;
     uint32_t cluster_bytes;
     uint32_t fat_start;
@@ -1824,6 +1826,7 @@ static void begin_writing(struct fat_fs *fs)
 {
     int clean = 1;
 
+    fs->lost_before = fs->dev->lost_writes;
     clean_bit(fs, 0, &clean);
     fs->was_clean = (uint8_t)clean;
     if (!clean) {
@@ -1847,7 +1850,9 @@ static void end_writing(struct fat_fs *fs)
     if (fs->info_sector && fs->free_clusters == UNKNOWN && !fs->errors)
         count_free(fs);
     info_write(fs);
-    if (fs->was_clean && !fs->errors)
+    // It is not clean if anything was lost, which is known only when all has been written.
+    bcache_sync(fs->dev);
+    if (fs->was_clean && !fs->errors && fs->dev->lost_writes == fs->lost_before)
         clean_bit(fs, 1, &clean);
 }
 

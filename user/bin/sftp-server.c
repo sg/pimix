@@ -49,6 +49,7 @@ struct attributes {
 static struct handle {
     int fd;
     int append;
+    int writing;
     DIR *dir;
     int used;
 } handles[HANDLES];
@@ -314,6 +315,7 @@ static void open_file(uint32_t id, const char *path, uint32_t how, const struct 
         return;
     }
     h->append = (how & TO_APPEND) != 0;
+    h->writing = (how & TO_WRITE) != 0;
     h->dir = NULL;
     send_handle(id, h);
 }
@@ -334,8 +336,19 @@ static void open_directory(uint32_t id, const char *path)
 
 static int close_handle(struct handle *h)
 {
+    int err = 0, reason;
+
     h->used = 0;
-    return h->dir ? closedir(h->dir) : close(h->fd);
+    if (h->dir)
+        return closedir(h->dir);
+    // a client takes a good answer to mean that the file has arrived, so it has to be on the card
+    if (h->writing)
+        err = fsync(h->fd);
+    reason = errno;
+    if (close(h->fd) < 0)
+        return -1;
+    errno = reason;
+    return err;
 }
 
 static void read_file(uint32_t id, const struct handle *h, uint64_t offset, uint32_t len)

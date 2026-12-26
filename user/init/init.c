@@ -204,7 +204,7 @@ static void stop(int sig)
         all_ended(GRACE);
     }
     save_time();
-    sync();
+    // which writes out what is waiting, and says so if it cannot
     reboot(how);
     say("reboot", strerror(errno));
     for (;;)

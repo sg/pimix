@@ -30,6 +30,10 @@ static int unmount(const char *dir)
 {
     if (umount(dir) == 0)
         return 0;
+    if (errno == EIO) {
+        fprintf(stderr, "umount: %s: not all that was written there has reached the device (see dmesg)\n", dir);
+        return 1;
+    }
     fprintf(stderr, "umount: %s: %s\n", dir, errno == EINVAL ? "nothing is mounted there" : strerror(errno));
     return 1;
 }

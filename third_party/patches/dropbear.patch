@@ -47,7 +47,7 @@ index b4ad3a4..9e48f36 100644
  		/* "x" for the passwd crypt indicates shadow should be used */
  		if (pw->pw_passwd && strcmp(pw->pw_passwd, "x") == 0) {
 diff --git a/src/scp.c b/src/scp.c
-index 25190f1..bf7420e 100644
+index 25190f1..c9cb621 100644
 --- a/src/scp.c
 +++ b/src/scp.c
 @@ -453,7 +453,8 @@ main(int argc, char **argv)
@@ -82,7 +82,19 @@ index 25190f1..bf7420e 100644
  	char **patterns = NULL;
  	size_t n, npatterns = 0;
  	struct timeval tv[2];
-@@ -1476,15 +1481,18 @@ run_err(const char *fmt,...)
+@@ -1385,6 +1390,11 @@ bad:			run_err("%s: %s", np, strerror(errno));
+ 					wrerr = DISPLAYED;
+ 				}
+ 		}
++		/* the sender is told that it is done, so it has to be on the card */
++		if (wrerr == NO && fsync(ofd) == -1 && errno != EINVAL) {
++			wrerr = YES;
++			wrerrno = errno;
++		}
+ 		if (close(ofd) == -1) {
+ 			wrerr = YES;
+ 			wrerrno = errno;
+@@ -1476,15 +1486,18 @@ run_err(const char *fmt,...)
  	char buf[1000];
  
  	++errs;

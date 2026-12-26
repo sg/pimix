@@ -96,6 +96,8 @@ struct mount {
     const struct mount_ops *ops;
     // NULL for a file system that is not on a device
     struct blockdev *bdev;
+    // the device's count of lost writes that have been reported by sync or umount
+    uint32_t lost_told;
     // for a directory mounted a second time somewhere else (PIMIX_MS_BIND), the file system
     // the directory belongs to; root is then that directory, and ops is NULL
     struct mount *bound;
@@ -155,6 +157,8 @@ struct file {
     uint64_t offset;
     uint32_t flags;
     uint32_t refs;
+    // the device's count of lost writes when the file was opened, or last reported one
+    uint32_t lost_told;
 };
 
 // What a process carries of the file system.
@@ -181,11 +185,12 @@ int vfs_mount_at(const char *source, const char *target, const char *type, uint3
 int vfs_umount(const char *target);
 int vfs_statfs(const char *path, struct pimix_statfs *st);
 // Has every file system put what it holds into the block cache, and the cache written.
+// -EIO also for what could not be written since the last call, by whichever task it was tried.
 int vfs_sync(void);
 int vfs_fsync(int fd);
 // For when the machine is about to stop: every file system is made one that cannot be
 // written, which leaves each on its device as unmounting it would, whatever still uses it.
-void vfs_shutdown(void);
+int vfs_shutdown(void);
 // Calls fn for each mount, from the root onwards.
 void vfs_each_mount(void (*fn)(const struct mount *m, void *arg), void *arg);
 

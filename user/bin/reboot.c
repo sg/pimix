@@ -35,7 +35,6 @@ int main(int argc, char *argv[])
     }
 
     if (force) {
-        sync();
         reboot(how);
     } else {
         // the signals init takes each of these to be asked by

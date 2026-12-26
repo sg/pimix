@@ -492,8 +492,7 @@ SYSCALL(mknodat)
 
 SYSCALL(sync)
 {
-    vfs_sync();
-    return 0;
+    return vfs_sync();
 }
 
 SYSCALL(fsync)
@@ -726,13 +725,19 @@ SYSCALL(uname)
     return 0;
 }
 
+// long enough to read what the kernel said was lost, before the screen goes dark
+#define LOST_SECONDS 10u
+
 SYSCALL(reboot)
 {
     if (a0 > PIMIX_REBOOT_BOOTSEL)
         return -EINVAL;
     if (!cred_root())
         return -EPERM;
-    vfs_shutdown();
+    if (vfs_shutdown()) {
+        kprintf("Not all that was written has reached the card. Going on in %u seconds.\n", LOST_SECONDS);
+        ksleep_ms(LOST_SECONDS * 1000);
+    }
 #if PIMIX_MEASURE
     process_measure_all();
 #endif

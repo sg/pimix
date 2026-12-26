@@ -177,6 +177,9 @@ static void transfer(const char *path, int storing, int appending)
         return;
     }
     err = storing ? copy(data, file) : copy(file, data);
+    // the client is told that it is done, so it has to be on the card
+    if (!err && storing)
+        err = fsync(file);
     if (close(file) < 0)
         err = -1;
     close(data);

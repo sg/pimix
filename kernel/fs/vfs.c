@@ -467,6 +467,26 @@ static int device_in_use(const struct blockdev *dev)
     return 0;
 }
 
+// Whether a file system's device has lost writes that were not reported yet, which they then are.
+static int mount_lost(struct mount *m)
+{
+    if (!m->bdev || m->lost_told == m->bdev->lost_writes)
+        return 0;
+    m->lost_told = m->bdev->lost_writes;
+    return -EIO;
+}
+
+static int all_mounts_lost(void)
+{
+    int err = 0;
+
+    for (struct list *at = mounts.next; at != &mounts; at = at->next) {
+        if (mount_lost(list_entry(at, struct mount, link)))
+            err = -EIO;
+    }
+    return err;
+}
+
 static int remount(struct mount *m, uint32_t flags)
 {
     uint32_t ro = flags & PIMIX_MS_RDONLY;
@@ -495,6 +515,7 @@ static int mount_fs(const char *source, const char *type, uint32_t flags, const 
     const struct fs_type *t = NULL;
     struct blockdev *dev = NULL;
     struct vnode *src;
+    uint32_t lost = 0;
     int err = 0;
 
     if (type && strcmp(type, "auto") == 0)
@@ -528,6 +549,7 @@ static int mount_fs(const char *source, const char *type, uint32_t flags, const 
             return err;
         }
         bcache_forget(dev);
+        lost = dev->lost_writes;
     }
     if (t) {
         err = t->mount(dev, flags, options, out);
@@ -547,6 +569,7 @@ static int mount_fs(const char *source, const char *type, uint32_t flags, const 
         return err;
     }
     (*out)->bdev = dev;
+    (*out)->lost_told = lost;
     (*out)->flags = flags & PIMIX_MS_RDONLY;
     (*out)->type = t->name;
     return 0;
@@ -609,6 +632,7 @@ int vfs_umount(const char *target)
     struct vnode *v, *covers;
     struct mount *m, *parent;
     struct blockdev *dev;
+    uint32_t lost;
     char *path;
     int err = cred_root() ? walk_via(PIMIX_AT_FDCWD, target, WALK_FOLLOW, &v, NULL, NULL, &m) : -EPERM;
 
@@ -629,6 +653,7 @@ int vfs_umount(const char *target)
     parent = m->parent;
     dev = m->bdev;
     path = m->target;
+    lost = m->lost_told;
     covers->covered_by = NULL;
     list_del(&m->link);
     mounts_changed++;
@@ -645,6 +670,8 @@ int vfs_umount(const char *target)
     }
     if (dev) {
         err = bcache_sync(dev);
+        if (dev->lost_writes != lost)
+            err = -EIO;
         dev->mounted = 0;
         blockdev_put(dev);
     }
@@ -699,13 +726,16 @@ int vfs_sync(void)
             break;
     }
     err = bcache_sync(NULL);
+    if (all_mounts_lost())
+        err = -EIO;
     return first ? first : err;
 }
 
-void vfs_shutdown(void)
+int vfs_shutdown(void)
 {
     struct list *at;
     uint32_t changed;
+    int err;
 
     for (int tries = 0; tries < 8; tries++) {
         changed = mounts_changed;
@@ -718,7 +748,32 @@ void vfs_shutdown(void)
         if (changed == mounts_changed)
             break;
     }
-    bcache_sync(NULL);
+    err = bcache_sync(NULL);
+    return all_mounts_lost() ? -EIO : err;
+}
+
+// The device that what is written to a file ends up on, or NULL if it stays in memory.
+static struct blockdev *device_under(const struct file *f)
+{
+    struct vnode *v = f->vnode;
+
+    if (!v)
+        return NULL;
+    if (S_ISBLK(v->mode))
+        return blockdev_of(v);
+    return S_ISREG(v->mode) || S_ISDIR(v->mode) ? v->mount->bdev : NULL;
+}
+
+// Whether that device has lost writes since the file was opened or this last said so. They may
+// have been of another file: the cache does not know whose sectors it holds.
+static int file_lost(struct file *f)
+{
+    struct blockdev *dev = device_under(f);
+
+    if (!dev || f->lost_told == dev->lost_writes)
+        return 0;
+    f->lost_told = dev->lost_writes;
+    return -EIO;
 }
 
 int vfs_fsync(int fd)
@@ -734,7 +789,10 @@ int vfs_fsync(int fd)
     if (S_ISBLK(f->vnode->mode)) {
         struct blockdev *dev = blockdev_of(f->vnode);
 
-        return dev ? bcache_sync(dev) : -EINVAL;
+        if (!dev)
+            return -EINVAL;
+        err = bcache_sync(dev);
+        return file_lost(f) ? -EIO : err;
     }
     m = f->vnode->mount;
     m->users++;
@@ -742,6 +800,8 @@ int vfs_fsync(int fd)
         err = m->ops->sync(m);
     if (m->bdev)
         err2 = bcache_sync(m->bdev);
+    if (file_lost(f))
+        err2 = -EIO;
     m->users--;
     return err ? err : err2;
 }
@@ -761,10 +821,15 @@ struct file *file_alloc(const struct file_ops *ops, struct vnode *v, uint32_t fl
     struct file *f = kzalloc(sizeof *f);
 
     if (f) {
+        struct blockdev *dev;
+
         f->ops = ops;
         f->vnode = v;
         f->flags = flags;
         f->refs = 1;
+        dev = device_under(f);
+        if (dev)
+            f->lost_told = dev->lost_writes;
     }
     return f;
 }
@@ -1015,8 +1080,14 @@ int vfs_close(int fd)
         return -EBADF;
     c->fd[fd] = NULL;
     c->cloexec &= ~(1u << fd);
+
+    struct blockdev *dev = writable(f) ? device_under(f) : NULL;
+    int err = dev ? file_lost(f) : 0;
+    uint32_t lost = f->lost_told;
+
+    // a device writes what is waiting for it when it is closed, and may fail to only then
     file_put(f);
-    return 0;
+    return dev && dev->lost_writes != lost ? -EIO : err;
 }
 
 long vfs_read(int fd, void *buf, size_t n)
@@ -1032,8 +1103,13 @@ long vfs_write(int fd, const void *buf, size_t n)
 {
     struct file *f = fd_file(fd);
 
+    int err;
+
     if (!f || !writable(f))
         return -EBADF;
+    err = file_lost(f);
+    if (err)
+        return err;
     return f->ops->write ? f->ops->write(f, buf, n) : -EINVAL;
 }
 
@@ -1065,9 +1141,13 @@ long vfs_pwrite(int fd, const void *buf, size_t n, uint64_t offset)
 {
     struct file *f = fd_file(fd);
     struct vnode *v = positioned(f);
+    int err;
 
     if (!f || !writable(f))
         return -EBADF;
+    err = file_lost(f);
+    if (err)
+        return err;
     if (f->ops->size) {
         uint64_t saved = f->offset;
         f->offset = offset;

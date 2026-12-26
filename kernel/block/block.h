@@ -38,6 +38,9 @@ struct blockdev {
     // counts the times the medium has changed, so that what was opened or mounted on one card
     // is not carried out on the next
     uint32_t generation;
+    // counts the writes that failed after the programs that asked for them had been told that all
+    // was well: whoever is to be told compares it with what it was
+    uint32_t lost_writes;
     uint8_t type;
     uint8_t readonly;
     uint8_t mounted;

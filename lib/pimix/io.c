@@ -119,3 +119,8 @@ void sync(void)
 {
     __sys_sync();
 }
+
+int sync_all(void)
+{
+    return (int)__result(__sys_sync());
+}

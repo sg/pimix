@@ -46,6 +46,9 @@ or any other program being told.
 What is waiting is still written to the card first, but a program in
 the middle of writing a file is cut short.
 .El
+.Pp
+If something that was written could not be put on the card, the kernel says
+what, and waits 10 seconds before it goes on so that this can be read.
 .Sh EXIT STATUS
 Each exits 0 once
 .Xr init 8

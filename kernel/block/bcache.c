@@ -124,6 +124,8 @@ static int write_piece(struct bpiece *p, uint8_t mask)
         err = blockdev_write(dev, p->index * BCACHE_PIECE_SECTORS + from, to - from, p->data + from * SECTOR_SIZE);
         mask &= (uint8_t)~run_mask(from, to);
     }
+    if (err)
+        dev->lost_writes++;
     // What could not be written is given up, and not tried again every few seconds for ever.
     if (err && dev->sectors)
         kprintf("%s: sectors from %u could not be written (error %d) and are lost\n", dev->name,
@@ -314,6 +316,8 @@ unsigned bcache_drop(struct blockdev *dev)
 
         if (!belongs(p, dev))
             continue;
+        if (p->dirty)
+            p->dev->lost_writes++;
         for (uint8_t d = p->dirty; d; d &= (uint8_t)(d - 1))
             lost++;
         unhash(p);
