@@ -4,7 +4,7 @@ Pimix is a Unix-like operating system for the [PicoCalc](https://www.clockworkpi
 a Pimoroni Pico Plus 2W board (RP2350B, 16 MB flash, 8 MB PSRAM). It has a preemptive kernel with
 protected processes, virtual terminals, users and permissions, ext2 and FAT file systems, and a
 TCP/IP network stack. On top of that it has a POSIX-style shell, about 150 commands, manual
-pages, the kilo editor, SSH, and a C compiler that runs on the device.
+pages, the kilo text editor, SSH, and a C compiler that runs on the device.
 
 If you know your way around a Linux terminal, most of it will be familiar. This page covers how to
 install it and where it differs. On the device, `man COMMAND` has the details.
@@ -30,11 +30,12 @@ There is also a build for the Raspberry Pi Pico 2W. It has only been tested on
 
 ### 1. The firmware
 
-Hold down the BOOT button on the Pico board while you plug its USB port into your computer, and copy
-`build/pimix-pim2w.uf2` to the drive that appears. To update later, `reboot -b` gets you back to that
-drive without the button.
+It's recommended to use pelrun's [UF2 Loader](https://github.com/pelrun/uf2loader), and just copy
+`build/pimix-pims2w.uf2` to the SD card's `pico2-apps` directory.
 
-If you use the uf2loader, put the UF2 in the card's `pico2-apps` directory instead.
+Otherwise, to flash it directly, hold down the BOOT button on the Pico board while you plug its USB
+port into your computer, and copy `build/pimix-pim2w.uf2` to the drive that appears. To update later,
+`reboot -b` gets you back to that drive without having to push the BOOT button.
 
 ### 2. The SD card
 
@@ -45,7 +46,7 @@ card:
 sudo tools/make-card.sh /dev/sdX
 ```
 
-After building a new version, `sudo tools/make-card.sh --update /dev/sdX` replaces the UF2 and Pimix's
+Later, when updating to a new release, `sudo tools/make-card.sh --update /dev/sdX` replaces the UF2 and Pimix's
 files in `/usr`, and leaves yours alone. On Windows or macOS, write `build/card.img` to the card with
 Raspberry Pi Imager or balenaEtcher instead. That erases everything, so copy the uf2loader's files back
 afterwards.
@@ -97,15 +98,14 @@ A serial line can't report the size of your window, so set it with `stty rows 40
 
 `/bin/sh` was written for Pimix. It has job control, functions, here-documents, arithmetic and
 aliases, along with line editing, a history that is saved, Ctrl+R search and Tab completion.
-`getopts`, `ulimit` and `!` history expansion are missing.
+`getopts`, `ulimit` and `!` history expansion haven't been implemented.
 
 The core utilities are [sbase](https://core.suckless.org/sbase/)'s, so expect the POSIX options and few
 of GNU's. Some of the less common commands, such as `ed` and `make`, are in `/usr/bin` on the card.
 `man -k WORD` searches the manual pages. For looking at the system there are `ps`, `free`,
 `df`, `dmesg`, `netstat` and `/proc`.
 
-Logs are kept in `/var/log` on the card: `kernel`, `messages`, and `auth` for logins, which only root
-can read.
+Logs are kept in `/var/log` on the card: `kernel`, `messages`, and `auth` for logins.
 
 ## Networking
 
@@ -140,23 +140,33 @@ scp notes.txt root@ADDRESS:/home
 - **`root` has no password** to begin with, and the console starts a root shell without asking. An
   account without a password can't log in with one over the network. Set one with `passwd`, and add
   users with `adduser NAME`.
-- **The WiFi key is stored as plain text** in `/etc/wifi.conf`. Only root can read it, but so can anyone
-  who puts the card in another computer.
-- **Telnet and FTP are not encrypted**, passwords included. Use `ssh` and `sshd` on a network you don't
+- **The WiFi key is stored as plain text** in `/etc/wifi.conf` on the SD card. Only root can read it,
+  but so can anyone who puts the card in another computer.
+- **Telnet and FTP network traffic is not encrypted**, including login passwords. Use `ssh` and `sshd` on a network you don't
   trust.
 
 ## Shutting down
 
-Use `poweroff` or the power key, and `umount` before you take the card out of a running system. Writes
-reach the card within about five seconds, or at once with `sync`. After a power cut, `fsck.ext2` repairs
-the ext2 partition at the next boot, but files that were being written can be lost.
+Use `poweroff` or a *quick* press of the power key which will flush writes and unmount file systems
+before powering off. Do not use a long hold of the power button as this will cut power to
+the device unceremoniously and the file systems will not have time to unmount cleanly. On a running
+system that you don't want to shut down, use `umount` on mounted file systems before you take the card out.
+Disk writes are initially cached in memory and get flushed to the card within about five seconds, or
+immediately if you run the `sync` command. After a power cut where the ext2 file system didn't get a
+chance to unmount cleanly, `fsck.ext2` will attempt to repair the ext2 partition at the next boot,
+but files that were being written can be lost. Pimix doesn't currently have `fsck.fat` so if the FAT32
+partition isn't cleanly unmounted you'll need to repair it on a PC.
 
-The clock stops while the power is off. At boot it continues from the time of the last shutdown, until
-`ntpdate` or `date` corrects it.
+## The clock
+
+Since the PicoCalc doesn't have an RTC, the clock stops while the power is off. At boot it continues
+from the last time stamp that was recorded in /var/lib/clock, until `ntpdate` or `date` corrects it. Pimix updates the
+time stamp in /var/lib/clock every hour and every time `ntpupdate` runs. The intent is to prevent
+files from being created with a time stamp earlier relative to existing files on the system. 
 
 ## The hardware
 
-Devices are files in `/dev`, so shell scripts can use them:
+Devices are files in `/dev`, so the can be interacted with on the command line or in shell scripts:
 
 ```sh
 gpio 4 1                # sets pin 4 of the header high
