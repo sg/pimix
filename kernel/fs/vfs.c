@@ -701,23 +701,28 @@ int vfs_statfs(const char *path, struct pimix_statfs *st)
     return err;
 }
 
-int vfs_sync(void)
+// Has every file system that can be written do what it does for a sync, or for a tick.
+static int each_writable(int tick)
 {
     int first = 0, err;
     uint32_t changed;
     struct list *at;
 
-    // a file system's own sync sleeps, and the list may be another one when it comes back, in
-    // which case the loop starts again; nothing is lost by a file system being done twice
+    // this sleeps, and the list may be another one when it comes back, in which case the loop starts
+    // again; nothing is lost by a file system being done twice
     for (int tries = 0; tries < 8; tries++) {
         changed = mounts_changed;
         for (at = mounts.next; at != &mounts && changed == mounts_changed; at = at->next) {
             struct mount *m = list_entry(at, struct mount, link);
 
-            if (m->bound || !m->ops || !m->ops->sync || (m->flags & PIMIX_MS_RDONLY))
+            if (m->bound || !m->ops || (m->flags & PIMIX_MS_RDONLY) || (tick ? !m->ops->tick : !m->ops->sync))
                 continue;
             m->users++;
-            err = m->ops->sync(m);
+            err = 0;
+            if (tick)
+                m->ops->tick(m);
+            else
+                err = m->ops->sync(m);
             m->users--;
             if (err && !first)
                 first = err;
@@ -725,10 +730,21 @@ int vfs_sync(void)
         if (changed == mounts_changed)
             break;
     }
-    err = bcache_sync(NULL);
+    return first;
+}
+
+int vfs_sync(void)
+{
+    int first = each_writable(0), err = bcache_sync(NULL);
+
     if (all_mounts_lost())
         err = -EIO;
     return first ? first : err;
+}
+
+void vfs_tick(void)
+{
+    each_writable(1);
 }
 
 int vfs_shutdown(void)

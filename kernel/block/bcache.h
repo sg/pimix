@@ -18,6 +18,9 @@
 #define BUF_READ 1
 // For buf_dirty: the sectors hold a file system's own records and not a file's contents.
 #define BUF_META 1
+// With BUF_META: they are not to be written to the device, nor given up, until bcache_release(), since
+// a journal must have them first. Whoever holds sectors sees to it that most pieces hold none.
+#define BUF_HELD 2
 
 struct bpiece;
 
@@ -42,6 +45,17 @@ void buf_set_checked(struct buf *b);
 // contents and then file systems' records, each from the lowest sector upwards. Returns the
 // first error.
 int bcache_sync(struct blockdev *dev);
+// The first half of that alone: files' contents.
+int bcache_sync_contents(struct blockdev *dev);
+// The number of pieces with sectors marked BUF_HELD, for one device or for all of them if dev is NULL.
+unsigned bcache_held(const struct blockdev *dev);
+// Finds the first `count` sectors marked BUF_HELD that begin at a multiple of count and not before
+// *sector, which is set to where they are; 0 if there are none.
+int bcache_next_held(struct blockdev *dev, uint32_t *sector, unsigned count, struct buf *b);
+// Lets the sectors marked BUF_HELD be written from now on.
+void bcache_release(struct blockdev *dev);
+// Forgets them instead, so that what was last written is read again.
+void bcache_discard_held(struct blockdev *dev);
 // Forgets everything held for a device, written or not, and returns the number of sectors
 // that were still to be written.
 unsigned bcache_drop(struct blockdev *dev);
@@ -49,8 +63,8 @@ unsigned bcache_drop(struct blockdev *dev);
 // device and its partitions are held as separate things, and each new use of one must see
 // what an earlier use of another wrote.
 void bcache_forget(struct blockdev *dev);
-// Starts the task that writes what is waiting every few seconds.
-void bcache_start(void);
+// Starts the task that every few seconds calls `first` and then writes what is waiting.
+void bcache_start(void (*first)(void));
 
 // Copies through the cache at any byte offset, for raw access to a device.
 long bcache_read(struct blockdev *dev, uint64_t offset, void *buf, size_t n);

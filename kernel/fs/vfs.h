@@ -77,6 +77,8 @@ struct mount_ops {
     // Puts everything the file system holds in memory of its own into the block cache, which
     // the caller then has written to the device.
     int (*sync)(struct mount *m);
+    // Called every few seconds, just before the block cache writes what it holds.
+    void (*tick)(struct mount *m);
     // Called when nothing of the file system is in use but its root, and that only by the
     // mount: does what sync does and then frees everything, the mount included.
     void (*unmount)(struct mount *m);
@@ -187,6 +189,7 @@ int vfs_statfs(const char *path, struct pimix_statfs *st);
 // Has every file system put what it holds into the block cache, and the cache written.
 // -EIO also for what could not be written since the last call, by whichever task it was tried.
 int vfs_sync(void);
+void vfs_tick(void);
 int vfs_fsync(int fd);
 // For when the machine is about to stop: every file system is made one that cannot be
 // written, which leaves each on its device as unmounting it would, whatever still uses it.

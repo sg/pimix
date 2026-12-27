@@ -106,7 +106,7 @@ static void boot(void *arg)
     if (err)
         kprintf("sd0: the SD card cannot be used: error %d\n", -err);
     else
-        bcache_start();
+        bcache_start(vfs_tick);
     err = gpio_dev_init();
     if (!err)
         err = adc_dev_init();

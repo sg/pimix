@@ -32,6 +32,8 @@ struct bpiece {
     uint8_t valid;
     uint8_t dirty;
     uint8_t meta;
+    // of the newer ones, those that may not be written yet
+    uint8_t held;
     // found by a file system to agree with their checksum
     uint8_t checked;
     // being read or written, which only one task does to a piece at a time
@@ -43,6 +45,7 @@ static struct list lru;
 static struct bpiece *hash[HASH_SIZE];
 static struct waitq changed = WAITQ_INIT(changed);
 static uint8_t started;
+static void (*before_flush)(void);
 
 static unsigned hash_of(const struct blockdev *dev, uint32_t index)
 {
@@ -66,7 +69,7 @@ static void unhash(struct bpiece *p)
         at = &(*at)->hash_next;
     *at = p->hash_next;
     p->dev = NULL;
-    p->valid = p->dirty = p->meta = p->checked = 0;
+    p->valid = p->dirty = p->meta = p->held = p->checked = 0;
 }
 
 // Sleeps until some piece is no longer busy or pinned.
@@ -111,16 +114,18 @@ static int write_piece(struct bpiece *p, uint8_t mask)
     struct blockdev *dev = p->dev;
     int err = 0;
     unsigned from = 0, to = 0;
+    uint8_t records;
 
     while (p->busy)
         wait();
     if (p->dev != dev)
         return 0;
-    mask &= p->dirty;
+    mask &= p->dirty & (uint8_t)~p->held;
     p->busy = 1;
     // cleared before the write, so that a change made while the device is busy with this one
     // is written again
     p->dirty &= (uint8_t)~mask;
+    records = p->meta & mask;
     p->meta &= (uint8_t)~mask;
     while (!err && next_run(mask, &from, &to)) {
         err = blockdev_write(dev, p->index * BCACHE_PIECE_SECTORS + from, to - from, p->data + from * SECTOR_SIZE);
@@ -128,6 +133,8 @@ static int write_piece(struct bpiece *p, uint8_t mask)
     }
     if (err)
         dev->lost_writes++;
+    if (err && records)
+        dev->lost_records++;
     // What could not be written is given up, and not tried again every few seconds for ever.
     if (err && dev->sectors)
         kprintf("%s: sectors from %u could not be written (error %d) and are lost\n", dev->name,
@@ -147,7 +154,7 @@ static int piece_for(struct blockdev *dev, uint32_t index, struct bpiece **out)
         if (!p) {
             for (at = lru.next; at != &lru; at = at->next) {
                 p = list_entry(at, struct bpiece, lru);
-                if (!p->pins && !p->busy)
+                if (!p->pins && !p->busy && !p->held)
                     break;
             }
             if (at == &lru) {
@@ -244,6 +251,8 @@ void buf_dirty(struct buf *b, int flags)
     p->dirty |= b->mask;
     if (flags & BUF_META) {
         p->meta |= b->mask;
+        if (flags & BUF_HELD)
+            p->held |= b->mask;
     } else {
         p->meta &= (uint8_t)~b->mask;
         p->checked &= (uint8_t)~b->mask;
@@ -286,7 +295,7 @@ static int sync_pass(struct blockdev *dev, int meta)
 
         for (unsigned i = 0; i < BCACHE_PIECES; i++) {
             struct bpiece *p = &pieces[i];
-            uint8_t mask = meta ? p->dirty & p->meta : p->dirty & (uint8_t)~p->meta;
+            uint8_t mask = meta ? p->dirty & p->meta & (uint8_t)~p->held : p->dirty & (uint8_t)~p->meta;
 
             if (!belongs(p, dev) || !mask)
                 continue;
@@ -310,17 +319,87 @@ static int sync_pass(struct blockdev *dev, int meta)
     }
 }
 
+// A write that another task had begun counts as waiting until it is done.
+static void wait_for_writes(const struct blockdev *dev)
+{
+    for (unsigned i = 0; i < BCACHE_PIECES; i++) {
+        while (belongs(&pieces[i], dev) && pieces[i].busy)
+            wait();
+    }
+}
+
 int bcache_sync(struct blockdev *dev)
 {
     int err = sync_pass(dev, 0);
     int err2 = sync_pass(dev, 1);
 
-    // a write that another task had begun counts as waiting until it is done
-    for (unsigned i = 0; i < BCACHE_PIECES; i++) {
-        while (belongs(&pieces[i], dev) && pieces[i].busy)
-            wait();
-    }
+    wait_for_writes(dev);
     return err ? err : err2;
+}
+
+int bcache_sync_contents(struct blockdev *dev)
+{
+    int err = sync_pass(dev, 0);
+
+    wait_for_writes(dev);
+    return err;
+}
+
+unsigned bcache_held(const struct blockdev *dev)
+{
+    unsigned count = 0;
+
+    for (unsigned i = 0; i < BCACHE_PIECES; i++)
+        count += pieces[i].held && (!dev || pieces[i].dev == dev);
+    return count;
+}
+
+int bcache_next_held(struct blockdev *dev, uint32_t *sector, unsigned count, struct buf *b)
+{
+    uint32_t best = UINT32_MAX;
+
+    for (unsigned i = 0; i < BCACHE_PIECES; i++) {
+        const struct bpiece *p = &pieces[i];
+
+        if (!p->held || p->dev != dev)
+            continue;
+        for (unsigned at = 0; at < BCACHE_PIECE_SECTORS; at += count) {
+            uint32_t place = p->index * BCACHE_PIECE_SECTORS + at;
+
+            if ((p->held & run_mask(at, at + count)) && place >= *sector && place < best)
+                best = place;
+        }
+    }
+    if (best == UINT32_MAX)
+        return 0;
+    *sector = best;
+    // it is in memory, so this neither sleeps nor fails
+    return buf_get(dev, best, count, BUF_READ, b) == 0;
+}
+
+void bcache_release(struct blockdev *dev)
+{
+    for (unsigned i = 0; i < BCACHE_PIECES; i++) {
+        if (pieces[i].dev == dev)
+            pieces[i].held = 0;
+    }
+    waitq_wake_all(&changed);
+}
+
+void bcache_discard_held(struct blockdev *dev)
+{
+    for (unsigned i = 0; i < BCACHE_PIECES; i++) {
+        struct bpiece *p = &pieces[i];
+
+        if (p->dev != dev)
+            continue;
+        p->valid &= (uint8_t)~p->held;
+        p->dirty &= (uint8_t)~p->held;
+        p->meta &= (uint8_t)~p->held;
+        p->checked &= (uint8_t)~p->held;
+        p->held = 0;
+    }
+    waitq_wake_all(&changed);
 }
 
 unsigned bcache_drop(struct blockdev *dev)
@@ -334,6 +413,8 @@ unsigned bcache_drop(struct blockdev *dev)
             continue;
         if (p->dirty)
             p->dev->lost_writes++;
+        if (p->dirty & p->meta)
+            p->dev->lost_records++;
         for (uint8_t d = p->dirty; d; d &= (uint8_t)(d - 1))
             lost++;
         unhash(p);
@@ -426,12 +507,15 @@ static void flusher(void *arg)
     preempt_disable();
     for (;;) {
         ksleep_ms(FLUSH_SECONDS * 1000);
+        if (before_flush)
+            before_flush();
         bcache_sync(NULL);
     }
 }
 
-void bcache_start(void)
+void bcache_start(void (*first)(void))
 {
+    before_flush = first;
     if (!started && kthread_create("bflush", flusher, NULL, PRIO_KERNEL, KSTACK_SIZE))
         started = 1;
 }
