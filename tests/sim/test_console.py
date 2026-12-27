@@ -67,13 +67,14 @@ class ConsoleTest(unittest.TestCase):
     def test_boot(self):
         screen = self.sim.screen()
         self.assertEqual((screen.cols, screen.rows), (53, 40))
-        self.assertRegex("\n".join(screen.lines[:6]), r"^\n-{20}\nPimix \S+\n-{20}\n\ncpu: ")
+        self.assertRegex("\n".join(screen.lines[:8]),
+                         r"^\n-{40}\n Pimix \S+\n Copyright 2026\n Steve Gibson <steve@stevegibson\.com>\n-{40}\n\ncpu: ")
         for line in (BOARD.memory_line, "Welcome to Pimix.", "/root #"):
             self.assertIn(line, screen.lines)
         self.assertRegex(screen.text, r"(?m)^keyboard controller: firmware \d+\.\d+$")
         if self.colours_right:
-            self.assertEqual([screen.colours(0, row) for row in (1, 2, 3, 5)],
-                             [(BLACK, WHITE), (BLACK, shown(0x55, 0xff, 0xff)), (BLACK, WHITE), (BLACK, WHITE)])
+            self.assertEqual([screen.colours(*at) for at in ((0, 1), (1, 2), (1, 3), (1, 4), (0, 5), (0, 7))],
+                             [(BLACK, WHITE), (BLACK, shown(0x55, 0xff, 0xff))] + [(BLACK, WHITE)] * 4)
         self.assertEqual(self.command("stty size < /dev/tty0"), "40 53\n")
         # what is written to the console is seen at the serial port and on the screen
         self.assertEqual(self.command("echo to both > /dev/console"), "to both\n")

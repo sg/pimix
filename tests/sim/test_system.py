@@ -117,8 +117,9 @@ class SystemTest(unittest.TestCase):
 
     def test_what_the_kernel_says_on_the_console(self):
         # the version stands out where it is shown, and is plain where it is kept
-        rule = r"\x1b\[97m-{20}(\x1b\[m)?\n"
-        self.assertRegex(self.sim.output, rf"\n{rule}\x1b\[96mPimix [-\w.+]+(\x1b\[m)?\n{rule}\ncpu: ")
+        rule = r"\x1b\[97m-{40}(\x1b\[m)?\n"
+        owner = r" Copyright 2026\n Steve Gibson <steve@stevegibson\.com>\n"
+        self.assertRegex(self.sim.output, rf"\n{rule} \x1b\[96mPimix [-\w.+]+(\x1b\[m)?\n{owner}{rule}\ncpu: ")
         # after the start it is only logged, until someone asks for it
         self.assertEqual(self.command("echo one > /dev/kmsg; sleep 1"), "")
         self.assertEqual(self.command("dmesg -E; echo two > /dev/kmsg; sleep 1; dmesg -D; echo three > /dev/kmsg; sleep 1"),

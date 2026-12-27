@@ -9,7 +9,7 @@
 
 static void rule(void)
 {
-    kprintf_console("\033[97m--------------------\033[m\n");
+    kprintf_console("\033[97m----------------------------------------\033[m\n");
 }
 
 void banner_print(const char *name)
@@ -19,10 +19,11 @@ void banner_print(const char *name)
 
     kprintf("\n");
     rule();
-    kprintf_console("\033[96m");
+    kprintf_console(" \033[96m");
     kprintf("Pimix %s%s", name, PIMIX_VERSION);
     kprintf_console("\033[m");
     kprintf("\n");
+    kprintf_console(" Copyright 2026\n Steve Gibson <steve@stevegibson.com>\n");
     rule();
     kprintf_console("\n");
     // the ROM version tells A3 from A4, which rp2350_chip_version() reports as the same number
