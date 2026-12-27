@@ -15,6 +15,7 @@ flags="-std=c11 -Wall -Wextra -g -O1 -fsanitize=address,undefined -fno-sanitize-
 flags="$flags -D_DEFAULT_SOURCE -DPIMIX_HOST_TEST -I$repo/kernel -I$repo/include -I$here"
 flags="$flags -I$repo/boards/${PIMIX_BOARD:-plus2w}"
 status=0
+names=
 
 # a small tree for the boot archive that the file layer's test unpacks
 mkdir -p "$work/root/etc" "$work/root/bin"
@@ -71,8 +72,12 @@ while read -r name sources; do
         *) paths="$paths $repo/kernel/$source" ;;
         esac
     done
-    ${CC:-cc} $flags -o "$work/$name" "$here/$name.c" "$here/stubs.c" $paths
-    "$work/$name" "$work/boot.img" "$work" || status=1
+    # all at the same time, each with its output kept until the ones before it are done
+    {
+        ${CC:-cc} $flags -o "$work/$name" "$here/$name.c" "$here/stubs.c" $paths &&
+            "$work/$name" "$work/boot.img" "$work" && : > "$work/$name.ok"
+    } > "$work/$name.out" 2>&1 &
+    names="$names $name"
 done <<LIST
 test_heap core/heap.c
 test_pmem core/pmem.c
@@ -83,4 +88,9 @@ test_ext2 @fs_stubs.c core/pmem.c fs/vfs.c fs/tmpfs.c fs/dev.c fs/pipe.c block/b
 test_fat @fs_stubs.c core/pmem.c fs/vfs.c fs/tmpfs.c fs/dev.c fs/pipe.c fs/fat.c block/block.c block/bcache.c
 test_tty tty/tty.c
 LIST
+wait
+for name in $names; do
+    cat "$work/$name.out"
+    [ -e "$work/$name.ok" ] || status=1
+done
 exit $status
