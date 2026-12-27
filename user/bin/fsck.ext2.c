@@ -3253,7 +3253,9 @@ int main(int argc, char **argv)
     now = (uint32_t)time(NULL);
     open_fs(copy_at);
 
-    if (!force && !from_copy && !suspect && (sb.state & EXT2_STATE_VALID) && !(sb.state & EXT2_STATE_ERROR)) {
+    // a list of orphans in a file has to be gone before Pimix can write the file system
+    if (!force && !from_copy && !suspect && (sb.state & EXT2_STATE_VALID) && !(sb.state & EXT2_STATE_ERROR) &&
+        !(sb.feature_ro_compat & EXT4_RO_COMPAT_ORPHANS)) {
         printf("%s: clean, %u/%u files, %u/%u blocks\n", device, (unsigned)(sb.inodes_count - sb.free_inodes_count),
                (unsigned)sb.inodes_count, (unsigned)(sb.blocks_count - sb.free_blocks_count), (unsigned)sb.blocks_count);
         return fixed ? EXIT_FIXED : 0;

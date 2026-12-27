@@ -704,6 +704,15 @@ write tiny.bin lost+found"; do
 
         # one file with no name left and one being cut short to 5000 bytes
         big2=$(inode_of $kind.img /d/big2)
+        case $features in
+        *" orphan_file "*)
+            name="$kind: a file of orphans that Linux had begun"
+            fresh $kind
+            debugfs -w -R "feature orphan_present" case.img > /dev/null 2>&1
+            if "$fsck" -p case.img > out 2>&1 && clean case.img && ! dumpe2fs -h case.img 2> /dev/null | grep -q orphan_present
+            then pass "$name"; else fail "$name" "$(tail -n 2 out | tr '\n' ' ') $(complaint)"; fi
+            ;;
+        esac
         damage $kind "files being deleted and cut short" "$(printf 'unlink /d/big2\nsif <%s> links_count 0\nsif <%s> dtime %s\nsif /a/big size 5000\nssv last_orphan %s' "$big2" "$big2" "$big" "$big2")" "small=small.bin"
         ;;
     esac
