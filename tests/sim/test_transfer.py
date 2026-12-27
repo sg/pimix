@@ -97,9 +97,9 @@ class TransferTest(unittest.TestCase):
         padded = len(program) + -len(program) % 128
         self.send_file("rx /tmp/echo2", program)
         self.sim.expect("(?m)" + rf"rx: /tmp/echo2: {padded} bytes\n" + PROMPT)
-        # the file as it was, and then what the last block was filled up with
+        # the file as it was, and then what the last block was filled up with, if it was not full
         self.assertEqual(self.command("cmp /bin/echo /tmp/echo2; chmod +x /tmp/echo2; /tmp/echo2 it runs"),
-                         "cmp: EOF on /bin/echo\nit runs\n")
+                         ("cmp: EOF on /bin/echo\n" if padded > len(program) else "") + "it runs\n")
 
         text = b"".join(b"line %d of a text file\n" % i for i in range(200))
         self.send_file("rx -t /tmp/text", text, size=1024)
@@ -203,7 +203,8 @@ class TransferTest(unittest.TestCase):
             status, said = self.sim.run_on_port(["/usr/bin/sx", *options, original])
             self.assertEqual(status, 0, said)
             self.sim.expect("(?m)" + rf"rx: /tmp/got: {len(program) + -len(program) % 128} bytes\n" + PROMPT)
-            self.assertEqual(self.command("cmp /bin/echo /tmp/got"), "cmp: EOF on /bin/echo\n")
+            self.assertEqual(self.command("cmp /bin/echo /tmp/got"),
+                             "cmp: EOF on /bin/echo\n" if len(program) % 128 else "")
 
         # lrzsz asks for blocks with a sum unless told to ask for a CRC
         for number, options in enumerate(([], ["-c"])):
