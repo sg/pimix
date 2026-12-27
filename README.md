@@ -54,6 +54,8 @@ files in `/usr`, and leaves yours alone. On Windows or macOS, write `build/card.
 Raspberry Pi Imager or balenaEtcher instead. That erases everything, so copy the uf2loader's files back
 afterwards.
 
+Add `-t ext4` to make the second partition ext4 instead of ext2. Releases up to v0.2.0 can't read it.
+
 To update on the PicoCalc, run `pimix-update` as root with WiFi joined. It installs the latest release
 from GitHub, and keeps the old UF2 in case the new one doesn't load.
 
@@ -159,8 +161,8 @@ the device unceremoniously and the file systems will not have time to unmount cl
 system that you don't want to shut down, use `umount` on mounted file systems before you take the card out.
 Disk writes are initially cached in memory and get flushed to the card within about five seconds, or
 immediately if you run the `sync` command. After a power cut where the ext2 file system didn't get a
-chance to unmount cleanly, `fsck.ext2` will attempt to repair the ext2 partition at the next boot,
-but files that were being written can be lost. Pimix doesn't currently have `fsck.fat` so if the FAT32
+chance to unmount cleanly, `fsck.ext2` will attempt to repair the ext2 partition at the next boot
+(ext4 on the Pico Plus 2 W recovers from its journal instead), but files that were being written can be lost. Pimix doesn't currently have `fsck.fat` so if the FAT32
 partition isn't cleanly unmounted you'll need to repair it on a PC.
 
 ## The clock
