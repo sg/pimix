@@ -65,8 +65,10 @@ fi
 # the header's pins and the lights.
 chgrp hw /dev/kbd /dev/fb0 /dev/audio /dev/i2c0 /dev/gpio/* /dev/pwm/* /dev/backlight /dev/kbdlight /dev/led 2> /dev/null
 
-# The network that "wifi join" remembered is joined while the system goes on starting.
+# The network that "wifi join" remembered is joined before anyone gets a prompt, and the kernel says how
+# that went. What needs the network then goes on by itself.
 if [ -f /etc/wifi.conf ]; then
+    wifi up > /dev/null 2>&1
     sh /etc/rc.network &
 fi
 

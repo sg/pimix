@@ -100,11 +100,13 @@ sets the host's name from
 .Pa /etc/hostname ,
 puts the clock forward to the time in
 .Pa /var/lib/clock ,
-and starts
-.Pa /etc/rc.network
-if
+and, if
 .Pa /etc/wifi.conf
-is there.
+is there, joins the network and starts
+.Pa /etc/rc.network .
+Last it has the kernel's messages only logged, as
+.Ic dmesg -D
+does.
 The firmware's copy is always the one run, since it is read before the
 card is mounted.
 .It Pa /etc/ttys

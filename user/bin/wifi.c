@@ -1,5 +1,6 @@
 // wifi: joins and leaves wireless networks, and lists the ones in range.
 
+#include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -98,8 +99,13 @@ static void ask(const char *prompt, char *answer, size_t size)
 
 static int join(int fd, struct pimix_wifi_join *want)
 {
-    if (ioctl(fd, PIMIX_WIFI_JOIN, want) == 0)
+    if (ioctl(fd, PIMIX_WIFI_JOIN, want) == 0) {
+        struct pimix_net_if a;
+
+        if (ioctl(fd, PIMIX_NET_GETIF, &a) == 0)
+            printf("joined \"%s\", address %s\n", want->ssid, inet_ntoa((struct in_addr){ a.addr }));
         return 0;
+    }
     if (errno == ENOENT)
         fprintf(stderr, "wifi: no network called \"%s\" is in range\n", want->ssid);
     else if (errno == EACCES)
@@ -168,6 +174,18 @@ static int remembered(struct pimix_wifi_join *want)
     return 0;
 }
 
+// Joins the remembered network, unless it is joined already.
+static int up(int fd, struct pimix_wifi_join *want)
+{
+    struct pimix_wifi_status st;
+
+    if (remembered(want))
+        return 1;
+    if (ioctl(fd, PIMIX_WIFI_STATUS, &st) == 0 && st.state == PIMIX_WIFI_UP && !strcmp(st.ssid, want->ssid))
+        return 0;
+    return join(fd, want);
+}
+
 int main(int argc, char **argv)
 {
     int fd = open("/dev/wlan0", O_RDWR);
@@ -187,7 +205,7 @@ int main(int argc, char **argv)
     if (!strcmp(argv[1], "scan") && argc == 2)
         return scan(fd);
     if (!strcmp(argv[1], "up") && argc == 2)
-        return remembered(&want) || join(fd, &want);
+        return up(fd, &want);
     if ((!strcmp(argv[1], "leave") || !strcmp(argv[1], "forget")) && argc == 2) {
         if (argv[1][0] == 'f' && unlink(REMEMBERED) < 0 && errno != ENOENT)
             return failed(REMEMBERED);

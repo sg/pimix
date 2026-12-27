@@ -35,7 +35,9 @@ NETWORK = "Home"
 KEY = "secret99"
 ROOT_PASSWORD = "open-sesame"
 IAC, DONT, DO, WONT, WILL, SB, SE = 255, 254, 253, 252, 251, 250, 240
-JOINED = f'wlan0: joining "{NETWORK}"\nwlan0: joined "{NETWORK}", address 10.0.2.15 from DHCP\n'
+JOINED = f'joined "{NETWORK}", address 10.0.2.15\n'
+# and what the kernel says of it
+JOINED_LOG = f'wlan0: joining "{NETWORK}"\nwlan0: joined "{NETWORK}", address 10.0.2.15 from DHCP\n'
 
 
 def free_port():
@@ -74,7 +76,6 @@ class NetworkCase(unittest.TestCase):
         return match.group(1)
 
     def join(self):
-        # the kernel says on the console how a join went
         self.assertEqual(self.command(f"wifi join -n {NETWORK} {KEY}"), JOINED)
 
     def give_root_a_password(self):
@@ -98,10 +99,8 @@ class RadioTest(NetworkCase):
         self.assertRegex(self.command("wifi scan"), rf"^ *-\d+ dBm  channel \d+ +key +{NETWORK}\n$")
         self.assertEqual(self.command("ifconfig | head -n 2"), "lo     127.0.0.1  mask 255.0.0.0\nwlan0  no address yet (dhcp)\n")
         self.assertEqual(self.command(f"wifi join Nowhere {KEY}; echo $?"),
-                         'wlan0: joining "Nowhere"\nwlan0: "Nowhere" was not joined: it is not in range\n'
                          'wifi: no network called "Nowhere" is in range\n1\n')
         self.assertEqual(self.command(f"wifi join {NETWORK} not-the-key; echo $?"),
-                         f'wlan0: joining "{NETWORK}"\nwlan0: "{NETWORK}" was not joined: it does not accept the key\n'
                          f'wifi: "{NETWORK}" does not accept the key\n1\n')
         self.assertEqual(self.command("ls /etc/wifi.conf 2>&1 | wc -l; wifi up"),
                          '1\nwifi: no network is remembered; "wifi join NAME" remembers one\n')
@@ -118,6 +117,8 @@ class RadioTest(NetworkCase):
 
         self.assertEqual(self.command("wifi leave; wifi"), "not joined to a network\n")
         self.assertRegex(self.command("wifi up; wifi"), "^" + re.escape(JOINED) + "joined: ")
+        # there is nothing to do or say the second time
+        self.assertEqual(self.command("wifi up; echo $?; dmesg | tail -n 2"), "0\n" + JOINED_LOG)
         self.assertEqual(self.command("wifi forget; wifi; ls /etc/wifi.conf 2>&1 | wc -l"), "not joined to a network\n1\n")
 
     def test_addresses_given_by_hand(self):
@@ -156,11 +157,11 @@ class NoRadioTest(NetworkCase):
         super().start(card, ("--no-wifi",))
 
     def test_a_radio_that_does_not_answer(self):
-        # the kernel says so on the console when it has given up, which is after the first prompt
-        self.sim.expect(r"wlan0: the radio does not answer\n", timeout=60)
-        self.sim.send("\r")
-        self.sim.expect("(?m)" + PROMPT, timeout=20)
-        self.assertEqual(self.command("wifi; echo $?"), "the radio does not answer\n1\n")
+        # which takes the kernel until after the first prompt to find out
+        deadline = time.monotonic() + 60
+        while self.command("wifi; echo $?") != "the radio does not answer\n1\n":
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.5)
         self.assertIn("wlan0: the radio does not answer\n", self.command("dmesg"))
         self.assertEqual(self.command("wifi scan"), "wifi: the radio does not answer\n")
         self.assertEqual(self.command("ifconfig"), "lo     127.0.0.1  mask 255.0.0.0\n")
@@ -861,12 +862,8 @@ class ClockTest(NetworkCase):
         _, second = partitioned(image)
         ext2(image, second, tree)
         self.start(card=image)
-        # what the kernel says of the join is on lines of its own, before the first prompt or
-        # after it
-        deadline = time.monotonic() + 30
-        while not re.search(rf"(?m)^{re.escape(JOINED)}", self.sim.output):
-            self.assertLess(time.monotonic(), deadline, "the kernel did not say the network was joined")
-            time.sleep(0.5)
+        # the first prompt has waited for the join, and what the kernel said of it is above
+        self.assertRegex(self.sim.output, rf"(?m)^{re.escape(JOINED_LOG)}(?s:.*)" + PROMPT)
         deadline = time.monotonic() + 30
         while self.command("cat /tmp/joined 2> /dev/null") != "joined\n":
             self.assertLess(time.monotonic(), deadline, "the remembered network was not joined")

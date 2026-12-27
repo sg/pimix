@@ -1,9 +1,9 @@
 #!/bin/sh
 # Run in the background by /etc/rc when "wifi join" has left a network in /etc/wifi.conf.
-# The kernel says on the console that the network is being joined and how that went, so the
-# messages of "wifi up" would only say it again.
+# /etc/rc has tried to join the network already. If it is joined this does nothing, and if not it
+# tries once more, with no one to tell.
 
-wifi up 2> /dev/null || exit 1
+wifi up > /dev/null 2>&1 || exit 1
 
 # The time comes from the Internet when there is a way to it.
 ntpdate pool.ntp.org > /dev/null 2>&1
