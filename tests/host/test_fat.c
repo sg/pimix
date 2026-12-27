@@ -23,7 +23,7 @@
 
 static uint8_t *disk, *snapshot;
 static uint32_t disk_sectors;
-static unsigned device_writes;
+static unsigned device_writes, sectors_read;
 static int fail_reads;
 static const char *work;
 // the device the volume under test is on, and where on the whole device it begins
@@ -36,6 +36,7 @@ static int ram_read(struct blockdev *dev, uint32_t sector, uint32_t count, void 
     CHECK(sector + count <= disk_sectors);
     if (fail_reads)
         return -EIO;
+    sectors_read += count;
     memcpy(buf, disk + (size_t)sector * SECTOR_SIZE, (size_t)count * SECTOR_SIZE);
     return 0;
 }
@@ -925,6 +926,31 @@ static void test_failures(void)
     CHECK(!is_pattern("/mnt/f/big", 600000, 5, 4096) && vfs_stat("/mnt/n/alike/same stem file 123.data", 1, &st) == -EIO);
     fail_reads = 0;
     CHECK(is_pattern("/mnt/f/big", 600000, 5, 4096) && vfs_stat("/mnt/n/alike/same stem file 123.data", 1, &st) == 0);
+
+    // a new file goes where the old one was, whose contents are neither read first nor left in it
+    CHECK(vfs_unlink("/mnt/f/big") == 0 && vfs_umount("/mnt") == 0);
+    bcache_forget(&ram);
+    CHECK(mount_it(0) == 0);
+    sectors_read = 0;
+    CHECK(write_pattern("/mnt/f/big", 300000, 6, 1460) == 300000);
+    CHECK(sectors_read < 100);
+    CHECK(vfs_umount("/mnt") == 0);
+    bcache_forget(&ram);
+    CHECK(mount_it(0) == 0 && is_pattern("/mnt/f/big", 300000, 6, 4096));
+    fd = vfs_open("/mnt/f/big", PIMIX_O_WRONLY, 0);
+    int64_t at = 309000;
+    CHECK(vfs_lseek(fd, &at, SEEK_SET) == 0 && vfs_write(fd, "end", 3) == 3 && vfs_close(fd) == 0);
+    CHECK(vfs_umount("/mnt") == 0);
+    bcache_forget(&ram);
+    CHECK(mount_it(0) == 0);
+    static uint8_t tail[9100];
+    fd = vfs_open("/mnt/f/big", PIMIX_O_RDONLY, 0);
+    at = 300000;
+    CHECK(vfs_lseek(fd, &at, SEEK_SET) == 0 && vfs_read(fd, tail, sizeof tail) == 9003 && vfs_close(fd) == 0);
+    unsigned not_zero = 0;
+    for (unsigned i = 0; i < 9000; i++)
+        not_zero += tail[i] != 0;
+    CHECK(not_zero == 0 && memcmp(tail + 9000, "end", 3) == 0);
     CHECK(vfs_unlink("/mnt/f/big") == 0 && vfs_unlink("/mnt/f/g/file") == 0 && vfs_rmdir("/mnt/f/g") == 0);
     CHECK(vfs_rmdir("/mnt/f") == 0);
     CHECK(checked());

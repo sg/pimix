@@ -530,7 +530,7 @@ static int file_io(struct fat_fs *fs, struct fat_node *n, int what, void *data, 
         uint32_t within = (uint32_t)(offset % fs->cluster_bytes), in_sector = within % SECTOR_SIZE;
         uint32_t cluster, sector, count, bytes;
         struct buf b;
-        int whole, err = cluster_at(fs, n, (uint32_t)(offset / fs->cluster_bytes), &cluster);
+        int whole, fresh, err = cluster_at(fs, n, (uint32_t)(offset / fs->cluster_bytes), &cluster);
 
         if (err)
             return err;
@@ -542,14 +542,22 @@ static int file_io(struct fat_fs *fs, struct fat_node *n, int what, void *data, 
             count = BCACHE_PIECE_SECTORS - sector % BCACHE_PIECE_SECTORS;
         if ((uint64_t)count * SECTOR_SIZE - in_sector > length)
             count = (uint32_t)((in_sector + length + SECTOR_SIZE - 1) / SECTOR_SIZE);
+        // a sector that is filled only in part is taken alone, so that only it may have to be read
+        if (what != IO_READ && in_sector)
+            count = 1;
+        else if (what != IO_READ && count > 1 && (uint64_t)count * SECTOR_SIZE > length)
+            count--;
         bytes = count * SECTOR_SIZE - in_sector;
         if (bytes > length)
             bytes = (uint32_t)length;
-        // sectors that are filled from end to end need not be read first
+        // sectors that are filled from end to end, or that lie past the end of the file, need not be read first
         whole = !in_sector && bytes == count * SECTOR_SIZE;
-        err = buf_get(fs->dev, sector, count, what == IO_READ || !whole ? BUF_READ : 0, &b);
+        fresh = what != IO_READ && !whole && offset - in_sector >= n->v.size;
+        err = buf_get(fs->dev, sector, count, what == IO_READ || (!whole && !fresh) ? BUF_READ : 0, &b);
         if (err)
             return err;
+        if (fresh)
+            memset(b.data, 0, count * SECTOR_SIZE);
         if (what == IO_READ) {
             memcpy(at, b.data + in_sector, bytes);
         } else {
