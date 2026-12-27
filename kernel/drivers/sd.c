@@ -174,18 +174,28 @@ static uint8_t crc7(const uint8_t *p, size_t n)
     return crc & 0x7f;
 }
 
+// what each value of a byte does to the CRC; in SRAM, as it is read for every byte to and from the card
+static uint16_t crc16_table[256];
+
+static void crc16_init(void)
+{
+    for (unsigned i = 0; i < 256; i++) {
+        unsigned crc = i << 8;
+
+        for (int bit = 0; bit < 8; bit++)
+            crc = crc << 1 ^ (crc & 0x8000 ? 0x1021 : 0);
+        crc16_table[i] = (uint16_t)crc;
+    }
+}
+
 // The CRC that follows every block of data: polynomial 0x1021, starting from 0.
 static uint16_t crc16(const uint8_t *p, size_t n)
 {
-    uint16_t crc = 0;
+    uint32_t crc = 0;
 
-    while (n--) {
-        uint8_t x = (uint8_t)(crc >> 8) ^ *p++;
-
-        x ^= x >> 4;
-        crc = (uint16_t)(crc << 8 ^ x << 12 ^ x << 5 ^ x);
-    }
-    return crc;
+    while (n--)
+        crc = (crc << 8 & 0xffff) ^ crc16_table[crc >> 8 ^ *p++];
+    return (uint16_t)crc;
 }
 
 // Clocks the card until it sends something other than `not`, which is what it sends while it
@@ -590,6 +600,7 @@ int sd_init(void)
     // time for the pull-up to raise the line of an empty slot
     busy_wait_us(100);
 
+    crc16_init();
     dma_tx = dma_claim_unused_channel(true);
     dma_rx = dma_claim_unused_channel(true);
     err = irq_attach(DMA_IRQ_0, dma_interrupt, NULL, "dma");
