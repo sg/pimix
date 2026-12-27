@@ -4,46 +4,7 @@
 #include <string.h>
 
 #include "core/crc.h"
-
-// A journal is a file of blocks used in a circle. Its first block says where the oldest transaction
-// begins and what its number is. A transaction is any number of descriptor blocks, each followed by
-// the blocks it says the places of, and of revoke blocks, which list blocks that older transactions
-// have and that must not be written; and then a commit block, without which none of it counts.
-// Every number is big-endian.
-
-#define MAGIC 0xc03b3998u
-
-enum { DESCRIPTOR = 1, COMMIT, SUPER_V1, SUPER_V2, REVOKE };
-
-#define INCOMPAT_REVOKE  0x01u
-#define INCOMPAT_64BIT   0x02u
-#define INCOMPAT_CSUM_V2 0x08u
-#define INCOMPAT_CSUM_V3 0x10u
-#define INCOMPAT_KNOWN   (INCOMPAT_REVOKE | INCOMPAT_64BIT | INCOMPAT_CSUM_V2 | INCOMPAT_CSUM_V3)
-
-// where things are in the journal's first block
-#define SUPER_SIZE        1024u
-#define SUPER_BLOCK_SIZE  12
-#define SUPER_MAXLEN      16
-#define SUPER_FIRST       20
-#define SUPER_SEQUENCE    24
-#define SUPER_START       28
-#define SUPER_ERRNO       32
-#define SUPER_INCOMPAT    40
-#define SUPER_RO_COMPAT   44
-#define SUPER_UUID        48
-#define SUPER_CSUM_TYPE   80
-#define SUPER_CHECKSUM    252
-#define CSUM_CRC32C       4
-
-#define HEADER_SIZE 12u
-#define COMMIT_SIZE 64u
-#define COMMIT_CSUM 16u
-
-// of a block that a descriptor lists: it began with MAGIC, which was put aside
-#define TAG_ESCAPED   1u
-#define TAG_SAME_UUID 2u
-#define TAG_LAST      8u
+#include "fs/journal_disk.h"
 
 // A block, and the last transaction that revoked it.
 struct revoked {
@@ -67,19 +28,6 @@ struct journal {
 };
 
 enum { SCAN, REVOKES, REPLAY };
-
-static uint32_t get32(const uint8_t *p)
-{
-    return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
-}
-
-static void put32(uint8_t *p, uint32_t n)
-{
-    p[0] = (uint8_t)(n >> 24);
-    p[1] = (uint8_t)(n >> 16);
-    p[2] = (uint8_t)(n >> 8);
-    p[3] = (uint8_t)n;
-}
 
 // Transactions are numbered in a circle, too.
 static int before(uint32_t a, uint32_t b)
@@ -162,7 +110,7 @@ static int revoke(struct journal *j, uint32_t block, uint32_t sequence)
 
 static int revoke_block(struct journal *j, uint32_t sequence)
 {
-    uint32_t used = get32(j->head + HEADER_SIZE), size = (j->incompat & INCOMPAT_64BIT) ? 8 : 4;
+    uint32_t used = get32(j->head + HEADER_SIZE), size = (j->incompat & LOG_INCOMPAT_64BIT) ? 8 : 4;
     uint32_t room = j->io->block_size - (j->csum ? 4 : 0);
 
     if (used > room) {
@@ -185,10 +133,10 @@ static int descriptor(struct journal *j, uint32_t sequence, uint32_t *at, uint32
 {
     uint32_t room = j->io->block_size - (j->csum ? 4 : 0), size, flags, offset = HEADER_SIZE;
 
-    if (j->incompat & INCOMPAT_CSUM_V3)
+    if (j->incompat & LOG_INCOMPAT_CSUM_V3)
         size = 16;
     else
-        size = 8 + ((j->incompat & INCOMPAT_CSUM_V2) ? 2 : 0) + ((j->incompat & INCOMPAT_64BIT) ? 4 : 0);
+        size = 8 + ((j->incompat & LOG_INCOMPAT_CSUM_V2) ? 2 : 0) + ((j->incompat & LOG_INCOMPAT_64BIT) ? 4 : 0);
     do {
         const uint8_t *tag = j->head + offset;
         uint32_t block, high = 0, sum, revoked;
@@ -198,12 +146,12 @@ static int descriptor(struct journal *j, uint32_t sequence, uint32_t *at, uint32
         if (offset + size > room)
             break;
         block = get32(tag);
-        if (j->incompat & INCOMPAT_CSUM_V3) {
+        if (j->incompat & LOG_INCOMPAT_CSUM_V3) {
             flags = get32(tag + 4);
             high = get32(tag + 8);
         } else {
             flags = tag[6] << 8 | tag[7];
-            if (j->incompat & INCOMPAT_64BIT)
+            if (j->incompat & LOG_INCOMPAT_64BIT)
                 high = get32(tag + 8);
         }
         offset += size + ((flags & TAG_SAME_UUID) ? 0 : 16);
@@ -227,19 +175,36 @@ static int descriptor(struct journal *j, uint32_t sequence, uint32_t *at, uint32
         if (j->csum) {
             put32(number, sequence);
             sum = crc32c(crc32c(j->seed, number, sizeof number), j->data, j->io->block_size);
-            if ((j->incompat & INCOMPAT_CSUM_V3) ? sum != get32(tag + 12)
+            if ((j->incompat & LOG_INCOMPAT_CSUM_V3) ? sum != get32(tag + 12)
                                                  : (sum & 0xffff) != (uint32_t)(tag[4] << 8 | tag[5])) {
                 j->result->damaged = 1;
                 continue;
             }
         }
         if (flags & TAG_ESCAPED)
-            put32(j->data, MAGIC);
+            put32(j->data, JOURNAL_MAGIC);
         err = j->io->write(j->io->fs, block, j->data);
         if (err)
             return err;
         j->result->blocks++;
     } while (!(flags & TAG_LAST));
+    return 0;
+}
+
+// Whether a transaction with this number or a later one was committed, looked for in the whole journal
+// from block `at` on. If not, what is there was never finished, and says nothing about damage.
+static int committed_after(struct journal *j, uint32_t at, uint32_t sequence, int *found)
+{
+    *found = 0;
+    for (uint32_t steps = j->first; steps < j->end && !*found; steps++) {
+        int err = j->io->read_log(j->io->fs, at, j->data);
+
+        if (err)
+            return err;
+        *found = get32(j->data) == JOURNAL_MAGIC && get32(j->data + 4) == COMMIT &&
+                 !before(get32(j->data + 8), sequence) && commit_checks(j, j->data);
+        at = next(j, at);
+    }
     return 0;
 }
 
@@ -256,7 +221,7 @@ static int pass(struct journal *j, int what)
         if (err)
             return err;
         // whatever else is here is left from the last time round
-        if (get32(j->head) != MAGIC || get32(j->head + 8) != sequence)
+        if (get32(j->head) != JOURNAL_MAGIC || get32(j->head + 8) != sequence)
             break;
         kind = get32(j->head + 4);
         if (j->csum && kind == COMMIT)
@@ -264,8 +229,15 @@ static int pass(struct journal *j, int what)
         else if (j->csum && (kind == DESCRIPTOR || kind == REVOKE))
             sound = checks(j->seed, j->head, j->io->block_size, j->io->block_size - 4);
         if (!sound) {
-            // This is most often the last transaction, cut off, but it may be damage in the middle.
-            j->result->damaged = 1;
+            // A block of several sectors may have been written in part when the power went. The part of a
+            // commit block that counts is in one, so that one is damaged.
+            sound = 1;
+            if (kind != COMMIT)
+                err = committed_after(j, at, sequence, &sound);
+            if (err)
+                return err;
+            if (sound)
+                j->result->damaged = 1;
             break;
         }
         if (kind == DESCRIPTOR)
@@ -300,20 +272,20 @@ static int begin(struct journal *j)
     if (err)
         return err;
     kind = get32(j->head + 4);
-    if (get32(j->head) != MAGIC || (kind != SUPER_V1 && kind != SUPER_V2) ||
+    if (get32(j->head) != JOURNAL_MAGIC || (kind != SUPER_V1 && kind != SUPER_V2) ||
         get32(j->head + SUPER_BLOCK_SIZE) != io->block_size)
         return -EINVAL;
     if (kind == SUPER_V2)
         j->incompat = get32(j->head + SUPER_INCOMPAT);
-    j->csum = (j->incompat & (INCOMPAT_CSUM_V2 | INCOMPAT_CSUM_V3)) != 0;
+    j->csum = (j->incompat & (LOG_INCOMPAT_CSUM_V2 | LOG_INCOMPAT_CSUM_V3)) != 0;
     // a wrong checksum is damage, whatever features the block seems to have
     if (j->csum && j->head[SUPER_CSUM_TYPE] == CSUM_CRC32C && !checks(~0u, j->head, SUPER_SIZE, SUPER_CHECKSUM))
         return -EINVAL;
-    if ((j->incompat & ~INCOMPAT_KNOWN) || (kind == SUPER_V2 && get32(j->head + SUPER_RO_COMPAT)) ||
+    if ((j->incompat & ~LOG_INCOMPAT_KNOWN) || (kind == SUPER_V2 && get32(j->head + SUPER_RO_COMPAT)) ||
         (j->csum && j->head[SUPER_CSUM_TYPE] != CSUM_CRC32C))
         return -ENOTSUP;
     // blocks have their checksums in one way or the other
-    if ((j->incompat & INCOMPAT_CSUM_V2) && (j->incompat & INCOMPAT_CSUM_V3))
+    if ((j->incompat & LOG_INCOMPAT_CSUM_V2) && (j->incompat & LOG_INCOMPAT_CSUM_V3))
         return -EINVAL;
     j->seed = crc32c(~0u, j->head + SUPER_UUID, 16);
     j->first = get32(j->head + SUPER_FIRST);
