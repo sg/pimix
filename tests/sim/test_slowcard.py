@@ -26,6 +26,22 @@ class SlowCardTest(BusyCardCase):
     def test_ext4_on_a_card_that_is_busy_for_long(self):
         self.copy_with_pauses("ext4")
 
+    def test_a_write_that_only_fails_with_others(self):
+        """Blocks written together are tried again a few at a time, by when this card has come back."""
+        data = random.Random(2).randbytes(150001)
+        tree = os.path.join(self.dir, "tree")
+        os.makedirs(tree)
+        with open(os.path.join(tree, "data"), "wb") as f:
+            f.write(data)
+        ext2(self.image, self.second, tree)
+        self.start(self.image, args=("--card-busy", "35000:215"))
+        self.assertRegex(self.command("cp /mnt/sd/data /mnt/sd/copy; sync; echo $?", timeout=90), r"sd0: error writing .*\n(.*\n)*0\n$")
+        self.assertEqual(self.command("dmesg | grep -c lost; umount /mnt/sd; echo $?", timeout=90), "0\n0\n")
+        self.sim.close()
+        self.assertEqual(ext2_file(self.image, self.second, "/copy"), data)
+        status, said = check_ext2(self.image, self.second)
+        self.assertEqual(status, 0, said)
+
     def copy_with_pauses(self, kind):
         data = random.Random(1).randbytes(150001)
         tree = os.path.join(self.dir, "tree")
@@ -53,10 +69,10 @@ class LostWritesTest(BusyCardCase):
 
     def lose_something(self):
         """Has the card stop for longer than the kernel tries to write to it, a little after some file was written."""
-        self.start(self.image, args=("--card-busy", "35000:215"))
+        self.start(self.image, args=("--card-busy", "60000:215"))
         # 170 to 180 blocks have been written once the first file has, and some 70 more go with the second
         self.assertEqual(self.command("dd if=/dev/zero of=/mnt/sd/a bs=1024 count=60 2>/dev/null; sync; echo $?"), "0\n")
-        said = self.command("dd if=/dev/zero of=/mnt/sd/b bs=1024 count=20 2>/dev/null; echo $?; sleep 60", timeout=60)
+        said = self.command("dd if=/dev/zero of=/mnt/sd/b bs=1024 count=20 2>/dev/null; echo $?; sleep 100", timeout=130)
         self.assertRegex(said, r"^0\n(.*\n)*sd0p2: sectors from \d+ could not be written \(error 5\) and are lost\n")
 
     def test_sync_tells(self):
@@ -84,10 +100,10 @@ class LostWritesTest(BusyCardCase):
         self.sim.expect(r"Power off\.", timeout=30)
 
     def test_a_program_that_is_still_writing(self):
-        self.start(self.image, args=("--card-busy", "35000:700"))
+        self.start(self.image, args=("--card-busy", "60000:700"))
         # more than the cache holds
         said = self.command("dd if=/dev/zero of=/tmp/b bs=1024 count=100 2>/dev/null; "
-                            f"cat {'/tmp/b ' * 9}> /mnt/sd/b; echo $?", timeout=90)
+                            f"cat {'/tmp/b ' * 9}> /mnt/sd/b; echo $?", timeout=170)
         self.assertRegex(said, r"(?m)^cat: write <stdout>: I/O error\n(.*\n)*1\n$")
 
     @needs("journal")

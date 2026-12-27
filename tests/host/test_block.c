@@ -28,6 +28,9 @@ static uint8_t disk[DISK_SECTORS * SECTOR_SIZE];
 static unsigned reads, read_sectors, writes;
 static uint32_t write_log[4096];
 static int fail_writes;
+// a sector that cannot be written, and one at whose writing the medium goes; 0 for none
+static uint32_t bad_sector, last_sector;
+static unsigned part_writes;
 
 static int ram_read(struct blockdev *dev, uint32_t sector, uint32_t count, void *buf)
 {
@@ -43,8 +46,14 @@ static int ram_write(struct blockdev *dev, uint32_t sector, uint32_t count, cons
 {
     (void)dev;
     CHECK(sector + count <= DISK_SECTORS);
-    if (fail_writes)
+    if (fail_writes || (bad_sector && bad_sector >= sector && bad_sector < sector + count))
         return -EIO;
+    if (last_sector && last_sector >= sector && last_sector < sector + count) {
+        // another of the same size is put in at once
+        blockdev_changed(dev, 0);
+        blockdev_changed(dev, DISK_SECTORS);
+        return -EIO;
+    }
     if (writes < 4096)
         write_log[writes] = sector;
     writes++;
@@ -52,7 +61,20 @@ static int ram_write(struct blockdev *dev, uint32_t sector, uint32_t count, cons
     return 0;
 }
 
+static int ram_write_parts(struct blockdev *dev, uint32_t sector, const struct block_part *some, unsigned n)
+{
+    int err = 0;
+
+    part_writes++;
+    for (unsigned i = 0; !err && i < n; i++) {
+        err = ram_write(dev, sector, some[i].count, some[i].data);
+        sector += some[i].count;
+    }
+    return err;
+}
+
 static const struct blockdev_ops ram_ops = { .read = ram_read, .write = ram_write };
+static const struct blockdev_ops parts_ops = { .read = ram_read, .write = ram_write, .write_parts = ram_write_parts };
 static struct blockdev parts[BLOCK_PARTS_MAX] = {
     { .name = "ram0p1" }, { .name = "ram0p2" }, { .name = "ram0p3" }, { .name = "ram0p4" },
 };
@@ -295,6 +317,54 @@ static void test_bytes(void)
     bcache_drop(&ram);
 }
 
+// Changes every sector from one up to another.
+static void change_all(uint32_t from, uint32_t to, uint8_t value)
+{
+    for (uint32_t i = from; i < to; i++)
+        change(&ram, i, value, 0);
+}
+
+static void test_writing_together(void)
+{
+    CHECK(bcache_sync(NULL) == 0);
+    ram.ops = &parts_ops;
+
+    // pieces that follow one another are given to the device together, up to where a sector is missing
+    change_all(1604, 1620, 1);
+    change_all(1621, 1626, 1);
+    // a record between contents is not written with them
+    change(&ram, 1630, 1, BUF_META);
+    counters_reset();
+    part_writes = 0;
+    CHECK(bcache_sync(NULL) == 0 && part_writes == 3);
+    CHECK(write_log[0] == 1604 && write_log[writes - 1] == 1630);
+    for (uint32_t i = 1604; i < 1626; i++)
+        CHECK(i == 1620 || disk[i * SECTOR_SIZE] == 1);
+
+    // of those written together only the piece that cannot be written is lost
+    change_all(1600, 1632, 2);
+    bad_sector = 1610;
+    logged[0] = 0;
+    CHECK(bcache_sync(NULL) == -EIO);
+    CHECK(strcmp(logged, "ram0: sectors from 1608 could not be written (error 5) and are lost\n") == 0);
+    CHECK(disk[1607 * SECTOR_SIZE] == 2 && disk[1616 * SECTOR_SIZE] == 2 && disk[1631 * SECTOR_SIZE] == 2);
+    CHECK(disk[1610 * SECTOR_SIZE] == 1);
+    bad_sector = 0;
+
+    // what was for a medium that has gone is not written to the one that came after it
+    change_all(1600, 1632, 3);
+    last_sector = 1610;
+    CHECK(bcache_sync(NULL) == -ENXIO);
+    CHECK(disk[1616 * SECTOR_SIZE] == 2 && disk[1631 * SECTOR_SIZE] == 2);
+    last_sector = 0;
+    counters_reset();
+    CHECK(bcache_sync(NULL) == 0 && writes == 0);
+
+    ram.ops = &ram_ops;
+    fresh_disk();
+    bcache_drop(&ram);
+}
+
 static void test_errors_and_removal(void)
 {
     struct buf b;
@@ -446,6 +516,7 @@ int main(void)
     test_order();
     test_making_room();
     test_bytes();
+    test_writing_together();
     test_errors_and_removal();
     test_files();
     CHECK(blocks_live == live);

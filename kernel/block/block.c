@@ -46,6 +46,30 @@ int blockdev_write(struct blockdev *dev, uint32_t sector, uint32_t count, const 
     return dev->ops->write(dev, sector, count, buf);
 }
 
+int blockdev_write_parts(struct blockdev *dev, uint32_t sector, const struct block_part *parts, unsigned n)
+{
+    uint32_t count = 0;
+    int err = 0;
+
+    for (unsigned i = 0; i < n; i++)
+        count += parts[i].count;
+    if (sector >= dev->sectors || count > dev->sectors - sector)
+        return dev->sectors ? -EINVAL : -ENXIO;
+    if (dev->readonly)
+        return -EROFS;
+    while (dev->whole) {
+        sector += dev->start;
+        dev = dev->whole;
+    }
+    if (dev->ops->write_parts)
+        return dev->ops->write_parts(dev, sector, parts, n);
+    for (unsigned i = 0; !err && i < n; i++) {
+        err = dev->ops->write(dev, sector, parts[i].count, parts[i].data);
+        sector += parts[i].count;
+    }
+    return err;
+}
+
 static uint32_t le32(const uint8_t *p)
 {
     return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;

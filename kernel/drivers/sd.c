@@ -320,11 +320,15 @@ static int read_sectors(uint32_t sector, uint32_t count, uint8_t *buf)
     return err;
 }
 
-static int write_sectors(uint32_t sector, uint32_t count, const uint8_t *buf)
+static int write_sectors(uint32_t sector, const struct block_part *parts, unsigned n)
 {
+    const uint8_t *from = parts->data;
+    uint32_t count = 0, left = parts->count;
     uint8_t answer;
     int err = 0;
 
+    for (unsigned i = 0; i < n; i++)
+        count += parts[i].count;
     // told how many blocks are coming, a card can erase them all at once
     if (count > 1)
         app_command(ACMD_SET_PRE_ERASE, count);
@@ -334,7 +338,14 @@ static int write_sectors(uint32_t sector, uint32_t count, const uint8_t *buf)
     for (uint32_t i = 0; !err && i < count; i++) {
         uint16_t crc;
 
-        memcpy(bounce, buf + i * SECTOR_SIZE, SECTOR_SIZE);
+        if (!left) {
+            parts++;
+            from = parts->data;
+            left = parts->count;
+        }
+        memcpy(bounce, from, SECTOR_SIZE);
+        from += SECTOR_SIZE;
+        left--;
         crc = crc_on ? crc16(bounce, SECTOR_SIZE) : 0xffff;
         exchange(0xff);
         exchange(count > 1 ? TOKEN_MANY_BLOCK : TOKEN_BLOCK);
@@ -414,7 +425,7 @@ static int sd_read(struct blockdev *dev, uint32_t sector, uint32_t count, void *
     return err;
 }
 
-static int sd_write(struct blockdev *dev, uint32_t sector, uint32_t count, const void *buf)
+static int sd_write_parts(struct blockdev *dev, uint32_t sector, const struct block_part *parts, unsigned n)
 {
     int err = -ENXIO;
 
@@ -425,19 +436,26 @@ static int sd_write(struct blockdev *dev, uint32_t sector, uint32_t count, const
             err = -EIO;
             continue;
         }
-        err = write_sectors(sector, count, buf);
+        err = write_sectors(sector, parts, n);
     }
     mutex_unlock(&lock);
     if (err && err != -ENXIO) {
         static uint32_t shown;
 
-        kprintf_failure(&shown, "sd0: %s writing %u sectors from %u\n", why_failed(err), (unsigned)count, (unsigned)sector);
+        kprintf_failure(&shown, "sd0: %s writing sectors from %u\n", why_failed(err), (unsigned)sector);
         err = -EIO;
     }
     return err;
 }
 
-static const struct blockdev_ops sd_ops = { .read = sd_read, .write = sd_write };
+static int sd_write(struct blockdev *dev, uint32_t sector, uint32_t count, const void *buf)
+{
+    struct block_part all = { buf, count };
+
+    return sd_write_parts(dev, sector, &all, 1);
+}
+
+static const struct blockdev_ops sd_ops = { .read = sd_read, .write = sd_write, .write_parts = sd_write_parts };
 
 static uint32_t bits(const uint8_t *csd, unsigned high, unsigned low)
 {

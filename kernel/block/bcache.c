@@ -13,6 +13,10 @@
 #define PIECE_SIZE    (BCACHE_PIECE_SECTORS * SECTOR_SIZE)
 #define HASH_SIZE     64u
 #define FLUSH_SECONDS 5u
+// how many pieces are written together at most, which a card does far sooner than one after another
+#define RUN_MAX       (BCACHE_PIECES >= 64 ? 16u : 4u)
+// how many of the pieces used longest ago are kept free of files' contents that are still to be written
+#define AHEAD         (BCACHE_PIECES / 4)
 
 // Code here runs with preemption disabled, as all of the kernel does for a system call, so a
 // piece changes under a task only while that task sleeps: in the device's read and write, and
@@ -26,6 +30,8 @@ struct bpiece {
     // the piece's first sector divided by BCACHE_PIECE_SECTORS
     uint32_t index;
     uint8_t *data;
+    // the value of `changes` when the piece came to have something to write
+    uint32_t since;
     uint16_t pins;
     // a bit for each sector: holds what the device holds or newer, newer, and newer in a file
     // system's own records
@@ -46,6 +52,12 @@ static struct bpiece *hash[HASH_SIZE];
 static struct waitq changed = WAITQ_INIT(changed);
 static uint8_t started;
 static void (*before_flush)(void);
+// counts the times a piece came to have something to write
+static uint32_t changes;
+// how many tasks are going through the pieces to write them, and whether one is to begin
+static unsigned writers;
+static uint8_t room_wanted;
+static struct waitq flush_wait = WAITQ_INIT(flush_wait);
 
 static unsigned hash_of(const struct blockdev *dev, uint32_t index)
 {
@@ -108,43 +120,138 @@ static uint8_t run_mask(unsigned from, unsigned to)
     return (uint8_t)(((1u << to) - 1) & ~((1u << from) - 1));
 }
 
-// Writes those of a pinned piece's changed sectors that are in mask.
-static int write_piece(struct bpiece *p, uint8_t mask)
+enum what { CONTENTS, RECORDS, ANYTHING };
+
+// Those of a piece's changed sectors that are of the kind asked for and may be written.
+static uint8_t writable(const struct bpiece *p, enum what what)
+{
+    uint8_t mask = p->dirty & (uint8_t)~p->held;
+
+    return what == CONTENTS ? mask & (uint8_t)~p->meta : what == RECORDS ? mask & p->meta : mask;
+}
+
+static int write_parts(struct blockdev *dev, const struct bpiece *first, uint32_t sector,
+                       const struct block_part *parts, unsigned n)
+{
+    // the medium may have gone since the write before this, and another may be there by now
+    return first->dev == dev ? blockdev_write_parts(dev, sector, parts, n) : -ENXIO;
+}
+
+// Writes the sectors in the masks of n pieces that lie one after another on a device.
+static int write_masks(struct blockdev *dev, struct bpiece *const *run, const uint8_t *masks, unsigned n)
+{
+    struct block_part parts[RUN_MAX];
+    uint32_t sector = 0, next = 0;
+    unsigned count = 0;
+    int err = 0;
+
+    for (unsigned i = 0; !err && i < n; i++) {
+        uint8_t mask = masks[i];
+        unsigned from, to;
+
+        while (!err && next_run(mask, &from, &to)) {
+            uint32_t at = run[i]->index * BCACHE_PIECE_SECTORS + from;
+
+            mask &= (uint8_t)~run_mask(from, to);
+            if (count && at != next) {
+                err = write_parts(dev, run[0], sector, parts, count);
+                count = 0;
+            }
+            if (!count)
+                sector = at;
+            parts[count++] = (struct block_part){ run[i]->data + from * SECTOR_SIZE, to - from };
+            next = at + to - from;
+        }
+    }
+    return err || !count ? err : write_parts(dev, run[0], sector, parts, count);
+}
+
+// What could not be written is given up, and not tried again every few seconds for ever.
+static void write_failed(struct blockdev *dev, const struct bpiece *p, uint8_t mask, int records, int err)
+{
+    static uint32_t shown;
+    unsigned from, to;
+
+    dev->lost_writes++;
+    if (records)
+        dev->lost_records++;
+    if (dev->sectors && next_run(mask, &from, &to))
+        kprintf_failure(&shown, "%s: sectors from %u could not be written (error %d) and are lost\n", dev->name,
+                        (unsigned)(p->index * BCACHE_PIECE_SECTORS + from), -err);
+}
+
+// Writes a pinned piece's changed sectors of a kind, and with them the files' contents, or the records if
+// those are asked for, that follow them on the device without a gap.
+static int write_run(struct bpiece *p, enum what what)
 {
     struct blockdev *dev = p->dev;
-    int err = 0;
-    unsigned from = 0, to = 0;
-    uint8_t records;
+    struct bpiece *run[RUN_MAX];
+    uint8_t masks[RUN_MAX], records[RUN_MAX];
+    enum what more = what == RECORDS ? RECORDS : CONTENTS;
+    unsigned n = 0;
+    int err;
 
     while (p->busy)
         wait();
-    if (p->dev != dev)
+    if (!dev || p->dev != dev || !writable(p, what))
         return 0;
-    mask &= p->dirty & (uint8_t)~p->held;
-    p->busy = 1;
-    // cleared before the write, so that a change made while the device is busy with this one
-    // is written again
-    p->dirty &= (uint8_t)~mask;
-    records = p->meta & mask;
-    p->meta &= (uint8_t)~mask;
-    while (!err && next_run(mask, &from, &to)) {
-        err = blockdev_write(dev, p->index * BCACHE_PIECE_SECTORS + from, to - from, p->data + from * SECTOR_SIZE);
-        mask &= (uint8_t)~run_mask(from, to);
-    }
-    if (err)
-        dev->lost_writes++;
-    if (err && records)
-        dev->lost_records++;
-    // What could not be written is given up, and not tried again every few seconds for ever.
-    if (err && dev->sectors) {
-        static uint32_t shown;
+    do {
+        run[n] = p;
+        masks[n] = writable(p, n ? more : what);
+        records[n] = p->meta & masks[n];
+        p->busy = 1;
+        // cleared before the write, so that a change made while the device is busy with this one
+        // is written again
+        p->dirty &= (uint8_t)~masks[n];
+        p->meta &= (uint8_t)~masks[n];
+        if (!(masks[n++] & (1u << (BCACHE_PIECE_SECTORS - 1))))
+            break;
+        p = find(dev, p->index + 1);
+    } while (n < RUN_MAX && p && !p->busy && (writable(p, more) & 1));
 
-        kprintf_failure(&shown, "%s: sectors from %u could not be written (error %d) and are lost\n", dev->name,
-                        (unsigned)(p->index * BCACHE_PIECE_SECTORS + from), -err);
+    err = write_masks(dev, run, masks, n);
+    if (err && n == 1) {
+        write_failed(dev, run[0], masks[0], records[0], err);
+    } else if (err) {
+        // one at a time, only those that really cannot be written are lost
+        err = 0;
+        for (unsigned i = 0; i < n; i++) {
+            int alone = write_masks(dev, &run[i], &masks[i], 1);
+
+            if (alone) {
+                write_failed(dev, run[i], masks[i], records[i], alone);
+                err = alone;
+            }
+        }
     }
-    p->busy = 0;
+    for (unsigned i = 0; i < n; i++)
+        run[i]->busy = 0;
     waitq_wake_all(&changed);
     return err;
+}
+
+// The piece used longest ago, among the first AHEAD of them, that has files' contents to write.
+static struct bpiece *oldest_contents(void)
+{
+    struct list *at = lru.next;
+
+    for (unsigned i = 0; i < AHEAD && at != &lru; i++, at = at->next) {
+        struct bpiece *p = list_entry(at, struct bpiece, lru);
+
+        if (p->dev && !p->busy && writable(p, CONTENTS))
+            return p;
+    }
+    return NULL;
+}
+
+// Has the flushing task write what will soon be in the way, so that whoever needs a piece seldom has to
+// wait for the device.
+static void want_room(void)
+{
+    if (started && !writers && !room_wanted && oldest_contents()) {
+        room_wanted = 1;
+        waitq_wake_all(&flush_wait);
+    }
 }
 
 // Gives the pinned piece for a place on a device, making room for it if it is not there.
@@ -155,19 +262,22 @@ static int piece_for(struct blockdev *dev, uint32_t index, struct bpiece **out)
         struct list *at;
 
         if (!p) {
+            want_room();
             for (at = lru.next; at != &lru; at = at->next) {
                 p = list_entry(at, struct bpiece, lru);
                 if (!p->pins && !p->busy && !p->held)
                     break;
             }
-            if (at == &lru) {
+            // Two tasks that wrote the same file's contents at once would take turns at them, and a card is
+            // slow at what is not in order.
+            if (at == &lru || (p->dirty && writers)) {
                 wait();
                 continue;
             }
             if (p->dirty) {
                 // the write sleeps, after which the search has to be made again
                 p->pins++;
-                write_piece(p, 0xff);
+                write_run(p, ANYTHING);
                 unpin(p);
                 continue;
             }
@@ -251,6 +361,8 @@ void buf_dirty(struct buf *b, int flags)
     // nothing is kept for a medium that has gone
     if (!p->dev)
         return;
+    if (!p->dirty)
+        p->since = ++changes;
     p->dirty |= b->mask;
     if (flags & BUF_META) {
         p->meta |= b->mask;
@@ -285,22 +397,23 @@ static int belongs(const struct bpiece *p, const struct blockdev *dev)
     return p->dev && (!dev || p->dev == dev || p->dev->whole == dev);
 }
 
-// One pass over the pieces from the lowest sector upwards, writing those changed sectors that
-// are, or are not, a file system's records.
-static int sync_pass(struct blockdev *dev, int meta)
+// One pass over the pieces from the lowest sector upwards, writing the changed sectors of a kind.
+// Pieces that change after it has begun are left, as it might otherwise go on for as long as a file is
+// being written.
+static int sync_pass(struct blockdev *dev, enum what what)
 {
     const struct blockdev *last_dev = NULL;
-    uint32_t last_index = 0;
+    uint32_t last_index = 0, begun = changes;
     int first_err = 0, any = 0;
 
+    writers++;
     for (;;) {
         struct bpiece *next = NULL;
 
         for (unsigned i = 0; i < BCACHE_PIECES; i++) {
             struct bpiece *p = &pieces[i];
-            uint8_t mask = meta ? p->dirty & p->meta & (uint8_t)~p->held : p->dirty & (uint8_t)~p->meta;
 
-            if (!belongs(p, dev) || !mask)
+            if (!belongs(p, dev) || !writable(p, what) || (int32_t)(p->since - begun) > 0)
                 continue;
             // in the order of the devices' addresses and then of the sectors, taking up
             // after the piece written last
@@ -310,16 +423,19 @@ static int sync_pass(struct blockdev *dev, int meta)
                 next = p;
         }
         if (!next)
-            return first_err;
+            break;
         last_dev = next->dev;
         last_index = next->index;
         any = 1;
         next->pins++;
-        int err = write_piece(next, meta ? next->meta : (uint8_t)~next->meta);
+        int err = write_run(next, what);
         unpin(next);
         if (err && !first_err)
             first_err = err;
     }
+    writers--;
+    waitq_wake_all(&changed);
+    return first_err;
 }
 
 // A write that another task had begun counts as waiting until it is done.
@@ -331,21 +447,21 @@ static void wait_for_writes(const struct blockdev *dev)
     }
 }
 
-int bcache_sync(struct blockdev *dev)
-{
-    int err = sync_pass(dev, 0);
-    int err2 = sync_pass(dev, 1);
-
-    wait_for_writes(dev);
-    return err ? err : err2;
-}
-
 int bcache_sync_contents(struct blockdev *dev)
 {
-    int err = sync_pass(dev, 0);
+    int err = sync_pass(dev, CONTENTS);
 
     wait_for_writes(dev);
     return err;
+}
+
+int bcache_sync(struct blockdev *dev)
+{
+    int err = bcache_sync_contents(dev);
+    int err2 = sync_pass(dev, RECORDS);
+
+    wait_for_writes(dev);
+    return err ? err : err2;
 }
 
 unsigned bcache_held(const struct blockdev *dev)
@@ -504,21 +620,51 @@ int bcache_init(void)
     return 0;
 }
 
+// Goes on until the tick `end` at most, since a file may be written for as long as one likes.
+static void make_room(uint32_t end)
+{
+    struct bpiece *p;
+
+    writers++;
+    while ((int32_t)(end - sched_ticks()) > 0 && (p = oldest_contents()) != NULL) {
+        p->pins++;
+        write_run(p, CONTENTS);
+        unpin(p);
+    }
+    writers--;
+    waitq_wake_all(&changed);
+}
+
 static void flusher(void *arg)
 {
+    uint32_t next = sched_ticks() + FLUSH_SECONDS * HZ;
+
     (void)arg;
     preempt_disable();
     for (;;) {
-        ksleep_ms(FLUSH_SECONDS * 1000);
+        uint32_t state = irq_save();
+        int32_t left = (int32_t)(next - sched_ticks());
+
+        if (!room_wanted && left > 0)
+            waitq_sleep(&flush_wait, (uint32_t)left);
+        irq_restore(state);
+        if (room_wanted) {
+            make_room(next);
+            room_wanted = 0;
+        }
+        if ((int32_t)(next - sched_ticks()) > 0)
+            continue;
         if (before_flush)
             before_flush();
         bcache_sync(NULL);
+        next = sched_ticks() + FLUSH_SECONDS * HZ;
     }
 }
 
 void bcache_start(void (*first)(void))
 {
     before_flush = first;
-    if (!started && kthread_create("bflush", flusher, NULL, PRIO_KERNEL, KSTACK_SIZE))
+    // at the priority of programs, since it waits for a busy card by giving way only to its equals
+    if (!started && kthread_create("bflush", flusher, NULL, PRIO_USER, KSTACK_SIZE))
         started = 1;
 }

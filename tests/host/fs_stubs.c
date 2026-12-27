@@ -167,6 +167,11 @@ void ksleep_ms(uint32_t ms)
     (void)ms;
 }
 
+uint32_t sched_ticks(void)
+{
+    return 0;
+}
+
 void sched_yield(void)
 {
 }

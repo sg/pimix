@@ -13,10 +13,18 @@
 struct blockdev;
 struct vnode;
 
+// Some sectors in memory, of which several in a row on a device need not be together there.
+struct block_part {
+    const uint8_t *data;
+    uint32_t count;
+};
+
 struct blockdev_ops {
     // Both may sleep, take buf anywhere in memory, and return 0 or an error.
     int (*read)(struct blockdev *dev, uint32_t sector, uint32_t count, void *buf);
     int (*write)(struct blockdev *dev, uint32_t sector, uint32_t count, const void *buf);
+    // NULL for a device that gains nothing from being given parts together, which gets them one by one
+    int (*write_parts)(struct blockdev *dev, uint32_t sector, const struct block_part *parts, unsigned n);
     // For a device that is something only while it is in use: called when it is opened or
     // mounted and was neither, which an error refuses, and when it is no longer either. Both
     // may sleep, and both may be NULL.
@@ -68,5 +76,7 @@ void blockdev_put(struct blockdev *dev);
 // Straight to the device, past the cache.
 int blockdev_read(struct blockdev *dev, uint32_t sector, uint32_t count, void *buf);
 int blockdev_write(struct blockdev *dev, uint32_t sector, uint32_t count, const void *buf);
+// Writes n parts one after another from a sector on. After an error any of them may not have been written.
+int blockdev_write_parts(struct blockdev *dev, uint32_t sector, const struct block_part *parts, unsigned n);
 
 #endif
