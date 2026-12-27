@@ -18,6 +18,10 @@ else
     MESON="python3 third_party/meson/meson.py"
 fi
 
+# the options below count only for a build directory that is made afresh
+if [ lib/picolibc/build.sh -nt "$BUILD/build.ninja" ]; then
+    rm -rf "${BUILD:?}"
+fi
 if [ ! -f "$BUILD/build.ninja" ]; then
     # single-thread, atomic-ungetc and thread-local-storage are set so that the library
     # contains no LDREX/STREX, which never succeed on PSRAM
@@ -32,6 +36,7 @@ if [ ! -f "$BUILD/build.ninja" ]; then
         -Dspecsdir=none \
         -Dposix-console=true \
         -Dio-long-long=true \
+        -Dstdio-exit-flush=true \
         -Dsingle-thread=true \
         -Datomic-ungetc=false \
         -Dthread-local-storage=false \

@@ -1,3 +1,37 @@
+diff --git a/libc/stdio/bufio_exit_flush.c b/libc/stdio/bufio_exit_flush.c
+index 9562190..69e3519 100644
+--- a/libc/stdio/bufio_exit_flush.c
++++ b/libc/stdio/bufio_exit_flush.c
+@@ -42,23 +42,16 @@ FILE *__stdio_file_list;
+ void
+ _bufio_exit_flush(void)
+ {
+-    for (;;) {
+-        __LIBC_LOCK();
+-        FILE                *f = __stdio_file_list;
+-        struct __file_bufio *bf = (struct __file_bufio *)f;
+-        if (bf)
+-            __stdio_file_list = bf->next;
+-        __LIBC_UNLOCK();
+-        if (!f)
+-            break;
++    /* the files stay on the list, as more may be written to them after fflush(NULL) */
++    for (FILE *f = __stdio_file_list; f; f = ((struct __file_bufio *)f)->next)
+         fflush(f);
+-    }
+ }
+ 
+-__attribute__((constructor)) static void
+-_bufio_exit_register(void)
++/* as stdout has it, which needs no table of functions to be called at exit */
++__attribute__((destructor(101))) static void
++_bufio_exit(void)
+ {
+-    atexit(_bufio_exit_flush);
++    _bufio_exit_flush();
+ }
+ 
+ #endif
 diff --git a/libc/stdlib/getopt.c b/libc/stdlib/getopt.c
 index 07bef30..57bce69 100644
 --- a/libc/stdlib/getopt.c

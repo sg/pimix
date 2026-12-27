@@ -76,6 +76,10 @@ class SystemTest(unittest.TestCase):
     def test_a_dash_for_the_standard_input(self):
         self.assertRegex(self.command("play - < /etc/motd; echo $?"), r"^play: .*\n1\n$")
 
+    def test_a_file_that_is_not_closed(self):
+        # which sort leaves to its end
+        self.assertEqual(self.command("printf 'b\\na\\n' > /tmp/s; sort -o /tmp/s /tmp/s; cat /tmp/s"), "a\nb\n")
+
     def test_pipeline_of_programs(self):
         # the programs staged for the image, and the four this test image adds
         programs = len(os.listdir(os.path.join(STAGE, "bin"))) + 4

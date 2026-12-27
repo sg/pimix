@@ -130,6 +130,11 @@ class CompilerTest(unittest.TestCase):
                          "built 7\nsecond 42 /tmp/features\n123456789012 345 1147797409030816545\n"
                          "2.083 5.00 2500\n-126\nat exit\n3\n")
 
+    def test_a_file_that_is_not_closed(self):
+        self.assertEqual(self.command("echo '#include <stdio.h>' > /tmp/w.c; echo 'int main(void) { FILE *f = fopen(\"/tmp/w\", \"w\"); "
+                                      "fputs(\"one \", f); fflush(NULL); fputs(\"two\", f); return 0; }' >> /tmp/w.c; "
+                                      "cc -o /tmp/w1 /tmp/w.c && /tmp/w1; cat /tmp/w; echo"), "one two\n")
+
     def test_pieces_and_a_library(self):
         """cc -c makes object files, ar a library of them, and cc links against it."""
         self.command("cd /tmp")

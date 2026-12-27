@@ -22,7 +22,8 @@ fetch() {
 }
 
 fetch picolibc https://github.com/picolibc/picolibc.git 1.8.12 2ae376c6cdf4fef90ca2388ecf7a07457fa63cff
-# Its getopt took a dash by itself, which stands for the standard input, for an option.
+# Its getopt took a dash by itself, which stands for the standard input, for an option, and what was
+# written to a file after fflush(NULL) was lost if the program ended without closing it.
 if git -C picolibc apply --check ../patches/picolibc.patch 2>/dev/null; then
     git -C picolibc apply ../patches/picolibc.patch
 fi
