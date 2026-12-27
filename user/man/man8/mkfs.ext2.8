@@ -1,11 +1,19 @@
-.Dd December 22, 2026
+.Dd December 27, 2026
 .Dt MKFS.EXT2 8
 .Os Pimix
 .Sh NAME
-.Nm mkfs.ext2
-.Nd make an empty ext2 file system
+.Nm mkfs.ext2 ,
+.Nm mkfs.ext4
+.Nd make an empty ext2 or ext4 file system
 .Sh SYNOPSIS
-.Nm
+.Nm mkfs.ext2
+.Op Fl q
+.Op Fl b Ar block-size
+.Op Fl i Ar bytes-per-inode
+.Op Fl L Ar label
+.Ar device
+.Op Ar blocks
+.Nm mkfs.ext4
 .Op Fl q
 .Op Fl b Ar block-size
 .Op Fl i Ar bytes-per-inode
@@ -13,28 +21,38 @@
 .Ar device
 .Op Ar blocks
 .Sh DESCRIPTION
-.Nm
-makes an empty ext2 file system on
+.Nm mkfs.ext2
+makes an empty ext2 file system, and
+.Nm mkfs.ext4
+an ext4 one, on
 .Ar device ,
 such as
 .Pa /dev/sd0p2 ,
 or in a file that is to be used as one.
-Whatever was there is lost, and
-.Nm
-does not ask first.
+Whatever was there is lost, and neither asks first.
 The device must not be mounted.
 .Pp
-The file system is one that Linux and e2fsprogs take as their own:
-revision 1, with inodes of 128 bytes and the filetype, sparse_super and
-large_file features.
-It has a root directory with
+An ext4 file system has a journal, through which the Pico Plus 2 W writes
+it.
+After a loss of power it is whole again as soon as the journal is written
+back, where ext2 has to be checked from end to end.
+The Pico 2 W has too little memory to write the journal, and gains nothing
+by it.
+Pimix up to v0.2.0 cannot use ext4.
+.Pp
+Linux and e2fsprogs take both as their own.
+ext2 is made as revision 1, with inodes of 128 bytes and the filetype,
+sparse_super and large_file features.
+ext4 has inodes of 256 bytes and also the has_journal, ext_attr, extent,
+huge_file, dir_nlink, extra_isize and metadata_csum features; the journal
+takes 1024 blocks, or 4096 from 32768 blocks on, and a device of about 2 MB
+is the smallest with room for it.
+Each has a root directory with
 .Pa lost+found
 in it, no blocks kept back for root, and no check forced after some number
 of mounts.
-.Nm
-holds little in memory while it works, so a card of any size can be made.
-.Nm
-says how many blocks, groups and inodes it made and, on a terminal, which
+Little is held in memory, so a card of any size can be made.
+The program says how many blocks, groups and inodes it made and, on a terminal, which
 group it is writing when there are more than eight.
 .Pp
 The options are:
@@ -47,7 +65,7 @@ Make an inode for every so many bytes, from 1024 to 67108864.
 The default is 8192 under 3 MB, 4096 under 512 MB and 16384 above, and
 without
 .Fl i
-there are at most 262144 inodes, 32 MB of them, so that
+there are at most about 262144 inodes, so that
 .Xr fsck.ext2 8
 is quick and has the memory to check the file system.
 .It Fl L Ar label
@@ -66,6 +84,9 @@ is given, and that many kilobytes if not.
 .Sh EXAMPLES
 Make a file system with a label on the card's second partition:
 .Dl # mkfs.ext2 -L pimix /dev/sd0p2
+.Pp
+The same with a journal:
+.Dl # mkfs.ext4 -L pimix /dev/sd0p2
 .Pp
 Make a file system in the mainboard's PSRAM, once, before the line for
 .Pa /dev/ram0

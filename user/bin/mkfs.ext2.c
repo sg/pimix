@@ -1,10 +1,11 @@
 // mkfs.ext2: makes an empty ext2 file system on a block device, or in a file that is to be
-// used as one.
+// used as one. Started as mkfs.ext4 it makes an ext4 one.
 //
 //   mkfs.ext2 [-b BLOCKSIZE] [-i BYTES_PER_INODE] [-L LABEL] [-q] DEVICE [BLOCKS]
 //
 // The file system is one that Linux and e2fsprogs take as their own: revision 1 with
-// 128-byte inodes and the filetype, sparse_super and large_file features. Nothing of it is
+// 128-byte inodes and the filetype, sparse_super and large_file features; or, of ext4, inodes of
+// 256 bytes, extents, a journal, and checksums of all records. Nothing of it is
 // held in memory but the group descriptors and one group's bitmaps, so a card of any size is
 // made in the memory every program gets.
 
@@ -18,7 +19,9 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "core/crc.h"
 #include "ext2.h"
+#include "fs/journal_disk.h"
 
 // lost+found is made with room for a few hundred names, so that fsck seldom has to find it
 // more when it has files to put there
@@ -29,9 +32,16 @@
 // is not given all the inodes its size would allow
 #define MOST_INODES 262144u
 #define ZERO_CHUNK 16384u
+// what the fields of ext4's larger inodes take that Linux and Pimix know
+#define EXTRA_SIZE 32u
+// The journal's blocks, by the size of the file system as mke2fs has it, but no more than the second:
+// Pimix empties it long before, and a card has better uses for 100 MB.
+#define JOURNAL_SMALL 1024u
+#define JOURNAL_LARGE 4096u
 
-static const char *device;
-static int fd;
+static const char *program = "mkfs.ext2", *device;
+static int fd, ext4;
+static uint32_t inode_size = EXT2_OLD_INODE_SIZE, journal_blocks, csum_seed;
 static uint32_t block_size, blocks, first_data, per_group, groups, inodes_per_group, table_blocks, gdt_blocks;
 static struct ext2_super sb;
 static struct ext2_group *descriptors;
@@ -41,7 +51,7 @@ static void fail(const char *fmt, ...)
 {
     va_list ap;
 
-    fprintf(stderr, "mkfs.ext2: ");
+    fprintf(stderr, "%s: ", program);
     va_start(ap, fmt);
     vfprintf(stderr, fmt, ap);
     va_end(ap);
@@ -51,7 +61,7 @@ static void fail(const char *fmt, ...)
 
 static void usage(void)
 {
-    fprintf(stderr, "usage: mkfs.ext2 [-b blocksize] [-i bytes-per-inode] [-L label] [-q] device [blocks]\n");
+    fprintf(stderr, "usage: %s [-b blocksize] [-i bytes-per-inode] [-L label] [-q] device [blocks]\n", program);
     exit(2);
 }
 
@@ -103,7 +113,7 @@ static uint32_t group_overhead(uint32_t group)
 // be of use is left off, which can change the room the group descriptors take.
 static void lay_out(uint64_t bytes_per_inode, int capped)
 {
-    uint32_t per_block = block_size / EXT2_OLD_INODE_SIZE;
+    uint32_t per_block = block_size / inode_size;
 
     per_group = 8 * block_size;
     for (;;) {
@@ -118,8 +128,9 @@ static void lay_out(uint64_t bytes_per_inode, int capped)
         if (capped && wanted > MOST_INODES)
             wanted = MOST_INODES;
         uint64_t each = (wanted + groups - 1) / groups;
-        // whole blocks of the inode table, and no more inodes than a bitmap block has bits
-        each = (each + per_block - 1) / per_block * per_block;
+        // whole blocks of the inode table and bytes of the bitmap, and no more inodes than that has bits
+        uint32_t unit = per_block < 8 ? 8 : per_block;
+        each = (each + unit - 1) / unit * unit;
         if (each > per_group)
             each = per_group;
         inodes_per_group = (uint32_t)each;
@@ -168,13 +179,125 @@ static struct ext2_dirent *entry(uint8_t *at, uint32_t inode, uint16_t rec_len, 
     return de;
 }
 
+// Has `count` blocks from `start` be the whole of a file.
+static void give_blocks(struct ext2_inode *in, uint32_t start, uint32_t count)
+{
+    in->size = count * block_size;
+    in->blocks = count * (block_size / 512);
+    if (ext4) {
+        struct ext4_extent_head head = { .magic = EXT4_EXTENT_MAGIC, .entries = 1, .max = 4 };
+        struct ext4_extent extent = { .len = (uint16_t)count, .start = start };
+
+        in->flags = EXT4_EXTENTS_FL;
+        memcpy(in->block, &head, sizeof head);
+        memcpy((uint8_t *)in->block + sizeof head, &extent, sizeof extent);
+        return;
+    }
+    for (uint32_t i = 0; i < count; i++)
+        in->block[i] = start + i;
+}
+
+static struct ext2_inode *inode_in(uint8_t *table, uint32_t ino)
+{
+    return (struct ext2_inode *)(table + (ino - 1) * inode_size);
+}
+
+// Gives an inode its times and, of ext4, what follows its first 128 bytes, with its checksum.
+static void finish_inode(uint8_t *table, uint32_t ino, uint32_t now)
+{
+    struct ext2_inode *in = inode_in(table, ino);
+    uint16_t *more = (uint16_t *)(in + 1);
+    uint32_t crc, generation = in->generation;
+
+    in->atime = in->ctime = in->mtime = now;
+    if (!ext4)
+        return;
+    more[0] = EXTRA_SIZE;
+    // when it was made, after the parts of the other times that do not fit above
+    memcpy(more + 8, &now, sizeof now);
+    // with zeros where it goes
+    crc = crc32c(crc32c(crc32c(csum_seed, &ino, sizeof ino), &generation, sizeof generation), in, inode_size);
+    in->checksum_low = (uint16_t)crc;
+    more[1] = (uint16_t)(crc >> 16);
+}
+
+// Writes a block of a directory, of which `last` is the last entry; it is given the rest of the block but
+// for what ext4 keeps the checksum in.
+static void write_names(uint32_t number, uint32_t ino, struct ext2_dirent *last)
+{
+    uint32_t end = block_size, generation = 0;
+
+    if (ext4) {
+        struct ext2_dirent *tail;
+        uint32_t crc;
+
+        end -= 12;
+        last->rec_len = (uint16_t)(end - (uint32_t)((uint8_t *)last - block));
+        tail = (struct ext2_dirent *)(block + end);
+        tail->rec_len = 12;
+        tail->file_type = EXT4_FT_CHECKSUM;
+        crc = crc32c(crc32c(crc32c(csum_seed, &ino, sizeof ino), &generation, sizeof generation), block, end);
+        memcpy(tail->name, &crc, sizeof crc);
+    } else {
+        last->rec_len = (uint16_t)(end - (uint32_t)((uint8_t *)last - block));
+    }
+    write_block(number, block);
+}
+
+static void clear_blocks(uint32_t start, uint32_t count)
+{
+    uint64_t at = (uint64_t)start * block_size, left = (uint64_t)count * block_size;
+
+    while (left) {
+        size_t part = left < ZERO_CHUNK ? (size_t)left : ZERO_CHUNK;
+
+        write_at(at, zeros, part);
+        at += part;
+        left -= part;
+    }
+}
+
+// Writes a journal with nothing in it. An earlier one in the same place would have transactions with the
+// numbers that this one comes to, which after a loss of power would pass for damaged ones of it.
+static void write_journal(uint32_t number)
+{
+    clear_blocks(number + 1, journal_blocks - 1);
+    memset(block, 0, block_size);
+    put32(block, JOURNAL_MAGIC);
+    put32(block + 4, SUPER_V2);
+    put32(block + SUPER_BLOCK_SIZE, block_size);
+    put32(block + SUPER_MAXLEN, journal_blocks);
+    put32(block + SUPER_FIRST, 1);
+    put32(block + SUPER_SEQUENCE, 1);
+    memcpy(block + SUPER_UUID, sb.uuid, sizeof sb.uuid);
+    put32(block + SUPER_USERS, 1);
+    write_block(number, block);
+}
+
+// Of a group's bitmap, the lower half, which is all that descriptors of 32 bytes have room for.
+static uint16_t bitmap_sum(uint32_t bits)
+{
+    return ext4 ? (uint16_t)crc32c(csum_seed, block, bits / 8) : 0;
+}
+
+static void super_sum(void)
+{
+    if (ext4)
+        sb.checksum = crc32c(~0u, &sb, offsetof(struct ext2_super, checksum));
+}
+
 int main(int argc, char **argv)
 {
     uint64_t bytes_per_inode = 0, size, given = 0;
     const char *label = "";
     int quiet = 0, opt, chose_block_size = 0;
-    char *end;
+    char *end, *slash = strrchr(argv[0], '/');
 
+    if (!strcmp(slash ? slash + 1 : argv[0], "mkfs.ext4")) {
+        program = "mkfs.ext4";
+        ext4 = 1;
+        inode_size = 256;
+    }
     while ((opt = getopt(argc, argv, "b:i:L:q")) != -1) {
         switch (opt) {
         case 'b':
@@ -232,20 +355,33 @@ int main(int argc, char **argv)
     if (bytes_per_inode < block_size)
         bytes_per_inode = block_size;
     if (size / block_size > UINT32_MAX)
-        fail("%s: too large for ext2 with blocks of %u bytes", device, (unsigned)block_size);
+        fail("%s: too large for %s with blocks of %u bytes", device, ext4 ? "ext4" : "ext2", (unsigned)block_size);
     blocks = (uint32_t)(size / block_size);
     first_data = block_size == 1024 ? 1 : 0;
 
     sb.feature_incompat = EXT2_INCOMPAT_FILETYPE;
     sb.feature_ro_compat = EXT2_RO_COMPAT_SPARSE | EXT2_RO_COMPAT_LARGE_FILE;
+    if (ext4) {
+        sb.feature_compat = EXT2_COMPAT_HAS_JOURNAL | EXT2_COMPAT_EXT_ATTR;
+        sb.feature_incompat |= EXT4_INCOMPAT_EXTENTS;
+        sb.feature_ro_compat |= EXT4_RO_COMPAT_HUGE_FILE | EXT4_RO_COMPAT_DIR_NLINK | EXT4_RO_COMPAT_EXTRA_SIZE |
+                                EXT4_RO_COMPAT_META_CSUM;
+    }
     lay_out(bytes_per_inode, capped);
+    if (ext4)
+        journal_blocks = blocks < 32768 ? JOURNAL_SMALL : JOURNAL_LARGE;
 
     uint32_t now = (uint32_t)time(NULL);
     uint32_t lost_blocks = LOST_FOUND_BYTES / block_size;
     if (lost_blocks > EXT2_NDIR)
         lost_blocks = EXT2_NDIR;
     uint32_t root_block = group_start(0) + group_overhead(0), lost_block = root_block + 1;
-    if (group_size(0) < group_overhead(0) + 1 + lost_blocks + 1)
+    uint32_t journal_block = lost_block + lost_blocks;
+    // the root directory, lost+found and the journal, after the first group's records
+    uint32_t files_blocks = 1 + lost_blocks + journal_blocks;
+    if (ext4 && group_size(0) < group_overhead(0) + files_blocks + SMALLEST_REMAINDER)
+        fail("%s: too small for ext4's journal; mkfs.ext2 needs less", device);
+    if (group_size(0) < group_overhead(0) + files_blocks + 1)
         fail("%s: too small for a file system", device);
 
     descriptors = calloc(gdt_blocks, block_size);
@@ -257,7 +393,7 @@ int main(int argc, char **argv)
     uint32_t free_blocks = 0, free_inodes = 0;
     for (uint32_t g = 0; g < groups; g++) {
         uint32_t at = group_start(g) + (ext2_group_has_super(&sb, g) ? 1 + gdt_blocks : 0);
-        uint32_t used = group_overhead(g) + (g == 0 ? 1 + lost_blocks : 0);
+        uint32_t used = group_overhead(g) + (g == 0 ? files_blocks : 0);
 
         descriptors[g].block_bitmap = at;
         descriptors[g].inode_bitmap = at + 1;
@@ -289,9 +425,36 @@ int main(int argc, char **argv)
     sb.lastcheck = now;
     sb.rev_level = 1;
     sb.first_ino = EXT2_OLD_FIRST_INO;
-    sb.inode_size = EXT2_OLD_INODE_SIZE;
+    sb.inode_size = (uint16_t)inode_size;
     fill_uuid(sb.uuid);
     memcpy(sb.volume_name, label, strlen(label));
+
+    uint32_t table_bytes = (EXT2_OLD_FIRST_INO * inode_size + block_size - 1) / block_size * block_size;
+    uint8_t *table = calloc(1, table_bytes);
+    if (!table)
+        fail("out of memory");
+    struct ext2_inode *root = inode_in(table, EXT2_ROOT_INO), *lost = inode_in(table, EXT2_OLD_FIRST_INO);
+    root->mode = EXT2_S_IFDIR | 0755;
+    root->links_count = 3;
+    give_blocks(root, root_block, 1);
+    lost->mode = EXT2_S_IFDIR | 0700;
+    lost->links_count = 2;
+    give_blocks(lost, lost_block, lost_blocks);
+    if (ext4) {
+        struct ext2_inode *journal = inode_in(table, EXT2_JOURNAL_INO);
+
+        csum_seed = crc32c(~0u, sb.uuid, sizeof sb.uuid);
+        journal->mode = EXT2_S_IFREG | 0600;
+        journal->links_count = 1;
+        give_blocks(journal, journal_block, journal_blocks);
+        sb.journal_inum = EXT2_JOURNAL_INO;
+        // where e2fsck finds the journal if its inode is lost
+        sb.journal_backup_type = 1;
+        memcpy(sb.journal_blocks, journal->block, sizeof journal->block);
+        sb.journal_blocks[16] = journal->size;
+        sb.checksum_type = 1;
+        sb.min_extra_isize = sb.want_extra_isize = EXTRA_SIZE;
+    }
 
     if (!quiet)
         printf("%s: %u blocks of %u bytes in %u group%s, %u inodes\n", device, (unsigned)blocks, (unsigned)block_size,
@@ -303,13 +466,42 @@ int main(int argc, char **argv)
     write_at(0, zeros, EXT2_SUPER_OFFSET + EXT2_SUPER_SIZE);
 
     for (uint32_t g = 0; g < groups; g++) {
-        uint32_t start = group_start(g), size_here = group_size(g);
-        uint32_t used = group_overhead(g) + (g == 0 ? 1 + lost_blocks : 0);
+        uint32_t used = group_overhead(g) + (g == 0 ? files_blocks : 0);
+
+        memset(block, 0, block_size);
+        set_bits(block, 0, used);
+        // the bits past the end of a short last group stand for blocks that are not there
+        set_bits(block, group_size(g), 8 * block_size);
+        write_block(descriptors[g].block_bitmap, block);
+        descriptors[g].block_bitmap_csum = bitmap_sum(per_group);
+
+        memset(block, 0, block_size);
+        if (g == 0)
+            set_bits(block, 0, EXT2_OLD_FIRST_INO);
+        set_bits(block, inodes_per_group, 8 * block_size);
+        write_block(descriptors[g].inode_bitmap, block);
+        descriptors[g].inode_bitmap_csum = bitmap_sum(inodes_per_group);
+
+        if (ext4) {
+            struct ext2_group *d = &descriptors[g];
+            uint32_t crc;
+
+            d->flags = g ? EXT4_BG_INODE_UNINIT : 0;
+            d->itable_unused = d->free_inodes_count;
+            // with zeros where it goes, which are the last two bytes
+            crc = crc32c(crc32c(csum_seed, &g, sizeof g), d, sizeof *d);
+            d->checksum = (uint16_t)crc;
+        }
+    }
+
+    for (uint32_t g = 0; g < groups; g++) {
+        uint32_t start = group_start(g);
 
         if (ext2_group_has_super(&sb, g)) {
             if (g > 0) {
                 memset(block, 0, block_size);
                 sb.block_group_nr = (uint16_t)g;
+                super_sum();
                 memcpy(block, &sb, block_size < sizeof sb ? block_size : sizeof sb);
                 write_block(start, block);
             }
@@ -317,27 +509,9 @@ int main(int argc, char **argv)
                 write_block(start + 1 + i, (uint8_t *)descriptors + (size_t)i * block_size);
         }
 
-        memset(block, 0, block_size);
-        set_bits(block, 0, used);
-        // the bits past the end of a short last group stand for blocks that are not there
-        set_bits(block, size_here, 8 * block_size);
-        write_block(descriptors[g].block_bitmap, block);
-
-        memset(block, 0, block_size);
-        if (g == 0)
-            set_bits(block, 0, EXT2_OLD_FIRST_INO);
-        set_bits(block, inodes_per_group, 8 * block_size);
-        write_block(descriptors[g].inode_bitmap, block);
-
-        uint64_t table = (uint64_t)descriptors[g].inode_table * block_size;
-        uint64_t left = (uint64_t)table_blocks * block_size;
-        while (left) {
-            size_t part = left < ZERO_CHUNK ? (size_t)left : ZERO_CHUNK;
-
-            write_at(table, zeros, part);
-            table += part;
-            left -= part;
-        }
+        // ext4's descriptors say which inodes were never used, and nothing reads those
+        if (!ext4)
+            clear_blocks(descriptors[g].inode_table, table_blocks);
         if (!quiet && groups > 8 && isatty(1)) {
             printf("\rgroup %u of %u", (unsigned)(g + 1), (unsigned)groups);
             fflush(stdout);
@@ -347,39 +521,29 @@ int main(int argc, char **argv)
         printf("\n");
 
     // the root directory, and lost+found in it
-    struct ext2_inode table[EXT2_OLD_FIRST_INO];
-    memset(table, 0, sizeof table);
-    struct ext2_inode *root = &table[EXT2_ROOT_INO - 1], *lost = &table[EXT2_OLD_FIRST_INO - 1];
-    root->mode = EXT2_S_IFDIR | 0755;
-    root->size = block_size;
-    root->atime = root->ctime = root->mtime = now;
-    root->links_count = 3;
-    root->blocks = block_size / 512;
-    root->block[0] = root_block;
-    lost->mode = EXT2_S_IFDIR | 0700;
-    lost->size = lost_blocks * block_size;
-    lost->atime = lost->ctime = lost->mtime = now;
-    lost->links_count = 2;
-    lost->blocks = lost_blocks * (block_size / 512);
-    for (uint32_t i = 0; i < lost_blocks; i++)
-        lost->block[i] = lost_block + i;
-    write_at((uint64_t)descriptors[0].inode_table * block_size, table, sizeof table);
+    finish_inode(table, EXT2_ROOT_INO, now);
+    finish_inode(table, EXT2_OLD_FIRST_INO, now);
+    if (ext4) {
+        finish_inode(table, EXT2_JOURNAL_INO, now);
+        write_journal(journal_block);
+    }
+    write_at((uint64_t)descriptors[0].inode_table * block_size, table, table_bytes);
+    free(table);
 
     memset(block, 0, block_size);
     entry(block, EXT2_ROOT_INO, 12, ".");
     entry(block + 12, EXT2_ROOT_INO, 12, "..");
-    entry(block + 24, EXT2_OLD_FIRST_INO, (uint16_t)(block_size - 24), "lost+found");
-    write_block(root_block, block);
+    write_names(root_block, EXT2_ROOT_INO, entry(block + 24, EXT2_OLD_FIRST_INO, 0, "lost+found"));
     memset(block, 0, block_size);
     entry(block, EXT2_OLD_FIRST_INO, 12, ".");
-    entry(block + 12, EXT2_ROOT_INO, (uint16_t)(block_size - 12), "..");
-    write_block(lost_block, block);
-    memset(block, 0, block_size);
-    entry(block, 0, (uint16_t)block_size, "");
-    for (uint32_t i = 1; i < lost_blocks; i++)
-        write_block(lost_block + i, block);
+    write_names(lost_block, EXT2_OLD_FIRST_INO, entry(block + 12, EXT2_ROOT_INO, 0, ".."));
+    for (uint32_t i = 1; i < lost_blocks; i++) {
+        memset(block, 0, block_size);
+        write_names(lost_block + i, EXT2_OLD_FIRST_INO, entry(block, 0, 0, ""));
+    }
 
     sb.block_group_nr = 0;
+    super_sum();
     write_at(EXT2_SUPER_OFFSET, &sb, sizeof sb);
     if (fsync(fd) < 0 && errno != EINVAL && errno != ENOSYS)
         fail("%s: %s", device, strerror(errno));

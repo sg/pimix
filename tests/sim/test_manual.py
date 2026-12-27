@@ -51,6 +51,7 @@ class ManualTest(unittest.TestCase):
         self.assertEqual(self.command(sim, "man -w ls"), "/usr/share/man/man1/ls.1\n")
         # a page for more than one program, found by the names in it
         self.assertEqual(self.command(sim, "man -w halt"), "/usr/share/man/man8/reboot.8\n")
+        self.assertEqual(self.command(sim, "man -w mkfs.ext4"), "/usr/share/man/man8/mkfs.ext2.8\n")
         self.assertIn("man(1) - show the manual pages\n", self.command(sim, "man -k manual"))
         self.assertEqual(self.command(sim, "man nosuch; echo $?"), "man: no page for nosuch\n1\n")
         # every page there is formats with nothing it cannot make out

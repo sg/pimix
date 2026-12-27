@@ -5,9 +5,8 @@
 #include <stdint.h>
 
 // The ext2 file system as it lies on a device, with what ext3 and ext4 add to it, for mkfs.ext2 and
-// fsck.ext2. Every number is
-// little-endian, as the processors these programs are built for are, so the structures are
-// read and written as they stand.
+// fsck.ext2. Every number is little-endian, as the processors these programs are built for are, so the
+// structures are read and written as they stand.
 
 #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__
 #error "these programs read ext2's little-endian structures in place"
@@ -71,6 +70,8 @@
 #define EXT2_FT_FIFO    5
 #define EXT2_FT_SOCK    6
 #define EXT2_FT_LNK     7
+// what passes for an entry at the end of a block of names, and has its checksum after it
+#define EXT4_FT_CHECKSUM 0xde
 
 #define EXT2_S_IFMT  0170000
 #define EXT2_S_IFREG 0100000
@@ -148,7 +149,9 @@ struct ext2_super {
     uint32_t blocks_count_high;
     uint32_t r_blocks_count_high;
     uint32_t free_blocks_count_high;
-    uint8_t reserved1[25];
+    uint16_t min_extra_isize;
+    uint16_t want_extra_isize;
+    uint8_t reserved1[21];
     uint8_t checksum_type;
     uint8_t reserved2[202];
     uint32_t user_quota_inum;

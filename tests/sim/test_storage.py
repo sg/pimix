@@ -509,6 +509,28 @@ class ToolsTest(CardCase):
         self.assertEqual(ext2_state(blank, second), "clean")
         self.assertEqual(ext2_file(blank, second, "/home/note"), b"kept\n")
 
+    def test_making_ext4_on_the_device(self):
+        self.start(self.image)
+        self.assertRegex(self.command("mkfs.ext4 -L pimix /dev/sd0p2"),
+                         r"^/dev/sd0p2: 23552 blocks of 1024 bytes in 3 groups, \d+ inodes\n$")
+        self.assertRegex(self.command("fsck.ext4 -f /dev/sd0p2"), r"^/dev/sd0p2: 11/\d+ files, \d+/23552 blocks\n$")
+        self.assertEqual(self.command("mount /dev/sd0p2 /mnt/sd; mount | grep sd0p2; mkdir /mnt/sd/d; cp /bin/* /mnt/sd/d; sync",
+                                      timeout=60),
+                         "/dev/sd0p2 on /mnt/sd type ext4 (rw)\n")
+        self.sim.send("rm -r /mnt/sd/d & cat /bin/* > /mnt/sd/all; sync\r")
+        time.sleep(0.2)
+        self.sim.close()
+        boot = self.start(self.image)
+        self.assertNotIn("needs more than", boot)
+        if BOARD.journal:
+            self.assertIn("were written back from its journal\n", boot)
+        self.assertEqual(self.command("echo kept > /mnt/sd/note; umount /mnt/sd"), "")
+        self.sim.close()
+        status, said = check_ext2(self.image, self.second)
+        self.assertEqual(status, 0, said)
+        self.assertEqual(ext2_state(self.image, self.second), "clean")
+        self.assertEqual(ext2_file(self.image, self.second, "/note"), b"kept\n")
+
     def test_a_card_cut_off_in_the_middle_of_writing(self):
         ext2(self.image, self.second)
         self.start(self.image)

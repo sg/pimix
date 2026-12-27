@@ -22,10 +22,12 @@ done
 
 flags="-std=c11 -D_XOPEN_SOURCE=700 -Wall -Wextra -Werror -g -O1 -fsanitize=address,undefined"
 flags="$flags -fno-sanitize-recover=undefined"
-${CC:-cc} $flags -o "$work/mkfs.ext2" "$repo/user/bin/mkfs.ext2.c" || exit 1
+${CC:-cc} $flags -I "$repo/kernel" -o "$work/mkfs.ext2" "$repo/user/bin/mkfs.ext2.c" "$repo/kernel/core/crc.c" || exit 1
+ln -s mkfs.ext2 "$work/mkfs.ext4"
 ${CC:-cc} $flags -I "$repo/kernel" -o "$work/fsck.ext2" "$repo/user/bin/fsck.ext2.c" "$repo/kernel/fs/journal.c" \
     "$repo/kernel/core/crc.c" || exit 1
 mkfs="$work/mkfs.ext2"
+mkfs4="$work/mkfs.ext4"
 fsck="$work/fsck.ext2"
 # a fault the sanitizers find must not pass for one of fsck's own exit statuses
 export ASAN_OPTIONS=exitcode=99 UBSAN_OPTIONS=exitcode=98
@@ -81,25 +83,37 @@ body() {
 
 # --- mkfs.ext2 ---
 
+# the same noise every time, so that a failure can be had again
+noise() {
+    LC_ALL=C awk -v seed="$1" -v count="$2" 'BEGIN { srand(seed); for (i = 0; i < count; i++) printf "%c", int(rand() * 256) }'
+}
+noise 1 300000 > big.bin
+
+made_by=$mkfs
+made_inode=128
+made_features="filetype sparse_super large_file"
 # mkfs_case NAME SIZE BLOCK_SIZE [OPTIONS...]
 mkfs_case() {
-    name="mkfs $1"
+    name="${made_by##*/} $1"
     size=$2
     block_size=$3
     shift 3
     rm -f mkfs.img
+    # noise in the place of the journal and the first table of inodes, which mkfs.ext4 does not clear
+    [ "$made_by" = "$mkfs" ] || cat big.bin big.bin big.bin big.bin > mkfs.img
     truncate -s "$size" mkfs.img
     # what a card held before must not be taken for part of the new file system
     printf 'U\252' | dd of=mkfs.img bs=1 seek=510 conv=notrunc 2> /dev/null
-    if ! "$mkfs" -q "$@" mkfs.img > out 2>&1; then
-        fail "$name" "mkfs.ext2 failed: $(tail -n 2 out)"
+    if ! "$made_by" -q "$@" mkfs.img > out 2>&1; then
+        fail "$name" "it failed: $(tail -n 2 out)"
         return
     fi
     clean mkfs.img || { fail "$name" "e2fsck: $(complaint)"; return; }
     [ "$(field mkfs.img 'Block size')" = "$block_size" ] || { fail "$name" "the block size is $(field mkfs.img 'Block size')"; return; }
-    [ "$(field mkfs.img 'Inode size')" = 128 ] || { fail "$name" "the inode size is not 128"; return; }
-    [ "$(field mkfs.img 'Filesystem features')" = "filetype sparse_super large_file" ] ||
+    [ "$(field mkfs.img 'Inode size')" = $made_inode ] || { fail "$name" "the inode size is not $made_inode"; return; }
+    [ "$(field mkfs.img 'Filesystem features')" = "$made_features" ] ||
         { fail "$name" "the features are $(field mkfs.img 'Filesystem features')"; return; }
+    "$fsck" -fn mkfs.img > out 2>&1 || { fail "$name" "fsck.ext2: $(head -n 2 out)"; return; }
     [ "$(field mkfs.img 'Filesystem state')" = clean ] || { fail "$name" "it is not marked clean"; return; }
     [ "$(field mkfs.img 'Filesystem revision #')" = "1 (dynamic)" ] || { fail "$name" "it is not revision 1"; return; }
     blocks=$(field mkfs.img 'Block count')
@@ -129,6 +143,40 @@ mkfs_case "2 GB" 2G 4096
 mkfs_case "2 GB, 1024-byte blocks" 2G 1024 -b 1024
 mkfs_case "2 GB, 2048-byte blocks, an inode for every 4 KB" 2G 2048 -b 2048 -i 4096
 mkfs_case "40 GB" 40G 4096
+
+made_by=$mkfs4
+made_inode=256
+made_features="has_journal ext_attr filetype extent sparse_super large_file huge_file dir_nlink extra_isize metadata_csum"
+mkfs_case "2100 KB" 2100K 1024
+mkfs_case "23 MB" 23M 1024
+mkfs_case "23 MB, 2048-byte blocks" 23M 2048 -b 2048
+mkfs_case "23 MB, 4096-byte blocks" 23M 4096 -b 4096
+mkfs_case "100 MB, an inode for every KB" 100M 1024 -i 1024
+mkfs_case "a last group too short to keep (8200 KB)" 8200K 1024
+mkfs_case "512 MB" 512M 4096
+mkfs_case "512 MB, 1024-byte blocks" 512M 1024 -b 1024
+mkfs_case "2 GB, 1024-byte blocks" 2G 1024 -b 1024
+mkfs_case "2 GB, 2048-byte blocks, an inode for every 4 KB" 2G 2048 -b 2048 -i 4096
+mkfs_case "40 GB" 40G 4096
+
+# the old journal would be in the same blocks, with the same numbers for its transactions
+name="mkfs.ext4 leaves nothing of an earlier journal"
+"$mkfs4" -q mkfs.img 5000 > out 2>&1
+journal_at=$(debugfs -R "bmap <8> 1" mkfs.img 2> /dev/null)
+yes journal | dd of=mkfs.img bs=1024 seek="${journal_at:-0}" count=1023 iflag=fullblock conv=notrunc 2> /dev/null
+"$mkfs4" -q mkfs.img 5000 >> out 2>&1
+if [ "${journal_at:-0}" = 0 ] || [ "$(debugfs -R "bmap <8> 1" mkfs.img 2> /dev/null)" != "$journal_at" ]; then
+    fail "$name" "the journal is not where it was: $(tail -n 1 out)"
+elif ! dd if=mkfs.img bs=1024 skip="$journal_at" count=1023 2> /dev/null | cmp -s -n 1047552 - /dev/zero; then
+    fail "$name" "it does"
+else
+    pass "$name"
+fi
+
+name="mkfs.ext4 refuses a device with no room for a journal"
+truncate -s 1M small.img
+if "$mkfs4" -q small.img > out 2>&1 || ! grep -q "too small for ext4's journal" out; then fail "$name" "$(tail -n 1 out)"; else pass "$name"; fi
+rm small.img
 
 name="mkfs a label, and a size in kilobytes"
 truncate -s 23M mkfs.img
@@ -161,11 +209,6 @@ fi
 
 # --- fsck.ext2 ---
 
-# the same noise every time, so that a failure can be had again
-noise() {
-    LC_ALL=C awk -v seed="$1" -v count="$2" 'BEGIN { srand(seed); for (i = 0; i < count; i++) printf "%c", int(rand() * 256) }'
-}
-noise 1 300000 > big.bin
 noise 2 40000 > mid.bin
 noise 3 5000 > small.bin
 noise 4 100 > tiny.bin
@@ -272,15 +315,17 @@ base() {
     ext4new) truncate -s 60M "$kind.img" && mke2fs -q -F -t ext4 -b 2048 -O orphan_file,metadata_csum_seed "$kind.img" ;;
     ext4old) truncate -s 40M "$kind.img" &&
         mke2fs -q -F -t ext4 -b 1024 -I 128 -O ^metadata_csum,uninit_bg,^64bit,^flex_bg "$kind.img" ;;
+    own-ext4) truncate -s 40M "$kind.img" && "$mkfs4" -q "$kind.img" ;;
+    own-ext4-4k) truncate -s 160M "$kind.img" && "$mkfs4" -q -b 4096 "$kind.img" ;;
     ext4bare) truncate -s 40M "$kind.img" && mke2fs -q -F -t ext4 -b 1024 -O ^has_journal "$kind.img" ;;
     esac > out 2>&1 || return 1
     debugfs -w -f populate.many "$kind.img" > /dev/null 2>&1
     # e2fsck -D gives the directory of several blocks the index Linux would have given it
     case $kind in host* | ext*) e2fsck -fyD "$kind.img" > /dev/null 2>&1 ;; esac
     debugfs -w -f populate "$kind.img" > /dev/null 2>&1
-    case $kind in ext*) printf 'write gaps.bin gaps\nwrite gaps.bin gaps2\n' | debugfs -w -f - "$kind.img" > /dev/null 2>&1 ;; esac
+    case $kind in ext* | own-*) printf 'write gaps.bin gaps\nwrite gaps.bin gaps2\n' | debugfs -w -f - "$kind.img" > /dev/null 2>&1 ;; esac
     # an attribute too large for the inode gets a block
-    case $kind in host* | ext*) debugfs -w -R "ea_set -f attr.bin /small user.note" "$kind.img" > /dev/null 2>&1 ;; esac
+    case $kind in host* | ext* | own-*) debugfs -w -R "ea_set -f attr.bin /small user.note" "$kind.img" > /dev/null 2>&1 ;; esac
     clean "$kind.img"
 }
 
@@ -619,9 +664,9 @@ write tiny.bin lost+found"; do
         pass "$name"
     fi
 
+    attributes=$(debugfs -R "stat /small" $kind.img 2> /dev/null | sed -n 's/.*File ACL: \([0-9]*\).*/\1/p')
     case $kind in
     host* | ext*)
-        attributes=$(debugfs -R "stat /small" $kind.img 2> /dev/null | sed -n 's/.*File ACL: \([0-9]*\).*/\1/p')
         if [ "${attributes:-0}" = 0 ] || [ "$(debugfs -R "stat /many" $kind.img 2> /dev/null | sed -n 's/.*Flags: \(0x[0-9a-f]*\).*/\1/p')" != $indexed ]; then
             fail "$kind" "the image has no block of attributes or no indexed directory to try"
             return
@@ -728,15 +773,30 @@ write tiny.bin lost+found"; do
         fresh $kind
         poke case.img $((dir_at + block_size - 5)) 0
         smash $kind "a directory with no place for its checksum" "a/big=big.bin"
-        many_at=$(($(debugfs -R "bmap /many 0" $kind.img 2> /dev/null) * block_size))
-        fresh $kind
-        poke case.img $((many_at + 36)) 99
-        smash $kind "a wrong checksum of a directory's index" "many/a-file-with-quite-a-long-name-100=tiny.bin"
+        case $features in
+        *" dir_index "*)
+            many_at=$(($(debugfs -R "bmap /many 0" $kind.img 2> /dev/null) * block_size))
+            fresh $kind
+            poke case.img $((many_at + 36)) 99
+            smash $kind "a wrong checksum of a directory's index" "many/a-file-with-quite-a-long-name-100=tiny.bin"
+            ;;
+        esac
         fresh $kind
         poke case.img $((descriptors_at + 30)) 1 2
         smash $kind "a wrong checksum of a group descriptor" "a/big=big.bin"
-        damage $kind "a wrong checksum of the map of blocks" "set_bg 0 block_bitmap_csum 5" "a/big=big.bin"
-        damage $kind "a wrong checksum of the map of inodes" "set_bg 0 inode_bitmap_csum 5" "a/big=big.bin"
+        # the descriptor's checksum is then wrong too
+        fresh $kind
+        poke case.img $((descriptors_at + 24)) 1 2
+        smash $kind "a wrong checksum of the map of blocks and of the descriptor" "a/big=big.bin"
+        fresh $kind
+        poke case.img $((descriptors_at + 26)) 1 2
+        smash $kind "a wrong checksum of the map of inodes and of the descriptor" "a/big=big.bin"
+        case $features in
+        *" 64bit "*)
+            damage $kind "a wrong checksum of the map of blocks" "set_bg 0 block_bitmap_csum 5" "a/big=big.bin"
+            damage $kind "a wrong checksum of the map of inodes" "set_bg 0 inode_bitmap_csum 5" "a/big=big.bin"
+            ;;
+        esac
         fresh $kind
         poke case.img $((1024 + 1020)) 1 2 3 4
         smash $kind "a wrong checksum of the superblock" "a/big=big.bin"
@@ -765,7 +825,7 @@ write tiny.bin lost+found"; do
 }
 
 # Each kind has a directory to work in, and what it says is shown when it is done, in the order below.
-kinds=${EXT2_KINDS:-own1k own2k own4k host1k host2k host4k ext3 ext4 ext4small ext4new ext4old ext4bare}
+kinds=${EXT2_KINDS:-own1k own2k own4k host1k host2k host4k ext3 ext4 ext4small ext4new ext4old ext4bare own-ext4 own-ext4-4k}
 export EXT2_SEEDS
 for kind in $kinds; do
     mkdir "$kind"

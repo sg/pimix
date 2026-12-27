@@ -30,6 +30,7 @@ enum { DESCRIPTOR = 1, COMMIT, SUPER_V1, SUPER_V2, REVOKE };
 #define SUPER_INCOMPAT    40
 #define SUPER_RO_COMPAT   44
 #define SUPER_UUID        48
+#define SUPER_USERS       64
 #define SUPER_CSUM_TYPE   80
 #define SUPER_CHECKSUM    252
 #define CSUM_CRC32C       4
