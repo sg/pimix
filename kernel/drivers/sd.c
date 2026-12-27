@@ -396,7 +396,9 @@ static int sd_read(struct blockdev *dev, uint32_t sector, uint32_t count, void *
     }
     mutex_unlock(&lock);
     if (err && err != -ENXIO) {
-        kprintf("sd0: %s reading %u sectors from %u\n", why_failed(err), (unsigned)count, (unsigned)sector);
+        static uint32_t shown;
+
+        kprintf_failure(&shown, "sd0: %s reading %u sectors from %u\n", why_failed(err), (unsigned)count, (unsigned)sector);
         err = -EIO;
     }
     return err;
@@ -417,7 +419,9 @@ static int sd_write(struct blockdev *dev, uint32_t sector, uint32_t count, const
     }
     mutex_unlock(&lock);
     if (err && err != -ENXIO) {
-        kprintf("sd0: %s writing %u sectors from %u\n", why_failed(err), (unsigned)count, (unsigned)sector);
+        static uint32_t shown;
+
+        kprintf_failure(&shown, "sd0: %s writing %u sectors from %u\n", why_failed(err), (unsigned)count, (unsigned)sector);
         err = -EIO;
     }
     return err;
@@ -527,7 +531,7 @@ static void attach(void)
     stale = 0;
     mutex_unlock(&lock);
     if (!sectors) {
-        kprintf("sd0: the card %s\n", why);
+        kprintf_alert("sd0: the card %s\n", why);
         return;
     }
     kprintf("sd0: %s card, %u MB\n", kind, (unsigned)(sectors / 2048));

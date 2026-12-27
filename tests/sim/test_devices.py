@@ -235,7 +235,7 @@ class ChipTest(DeviceCase):
                          "watchdog: closed while running; the machine restarts in 8 seconds unless it is written to\nstill here\n")
         # written to and then left
         self.sim.send("echo keep > /dev/watchdog; sleep 20; echo still here\r")
-        self.sim.expect(r"(?m)^Pimix \S+\n(?s:.*?)" + PROMPT, timeout=30)
+        self.sim.expect(r"(?m)Pimix \S+\n(?s:.*?)" + PROMPT, timeout=30)
         self.assertNotIn("still here\n", self.sim.output.split("sleep 20; echo still here")[-1])
 
 

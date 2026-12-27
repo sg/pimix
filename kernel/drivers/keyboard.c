@@ -299,11 +299,11 @@ static void check_battery(void)
     if (!seen_charged)
         return;
     if (level <= BATTERY_EMPTY) {
-        kprintf("battery at %u%%: shutting down\n", level);
+        kprintf_alert("battery at %u%%: shutting down\n", level);
         signal_post(1, PIMIX_SIGPWR);
         seen_charged = 0;
     } else if (!warned) {
-        kprintf("battery at %u%%\n", level);
+        kprintf_alert("battery at %u%%\n", level);
         warned = 1;
     }
 }

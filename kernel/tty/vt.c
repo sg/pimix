@@ -1075,7 +1075,7 @@ static int drain_log(void)
     // whether the last of the log that was shown ended in the middle of a line
     static uint8_t within_line;
     char text[64];
-    size_t n = klog_read(&log_pos, text, sizeof text);
+    size_t n = klog_console_read(&log_pos, text, sizeof text);
 
     if (!n || prepare(&vts[0]) < 0)
         return 0;

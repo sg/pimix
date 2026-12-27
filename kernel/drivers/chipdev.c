@@ -96,7 +96,7 @@ static void wdt_close(struct file *f)
         watchdog_disable();
         watchdog_running = 0;
     } else {
-        kprintf("watchdog: closed while running; the machine restarts in %u seconds unless it is written to\n",
+        kprintf_alert("watchdog: closed while running; the machine restarts in %u seconds unless it is written to\n",
                 WATCHDOG_MS / 1000);
     }
 }

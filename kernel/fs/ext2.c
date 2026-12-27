@@ -402,8 +402,8 @@ static int fs_error(struct ext2_fs *fs, const char *fmt, ...)
     vsnprintf(text, sizeof text, fmt, ap);
     va_end(ap);
     if (!fs->errors) {
-        kprintf("%s: %s; the file system is now read-only and needs %s\n", fs->dev->name, text,
-                fs->is_ext4 ? "fsck.ext4" : "fsck.ext2");
+        kprintf_alert("%s: %s; the file system is now read-only and needs %s\n", fs->dev->name, text,
+                      fs->is_ext4 ? "fsck.ext4" : "fsck.ext2");
         fs->errors = 1;
         if (!(fs->mount.flags & PIMIX_MS_RDONLY)) {
             if (fs->txn)
@@ -3239,10 +3239,10 @@ static int journal_open(struct ext2_fs *fs, struct txn **out)
     if (err) {
         kfree(fs->log);
         fs->log = NULL;
-        kprintf("%s: the journal cannot be used, so nothing can be written: %s\n", fs->dev->name,
-                err == -ENOTSUP  ? "it is of a kind that is not supported"
-                : err == -EINVAL ? "it is damaged"
-                                 : "the device failed, or there is not enough memory");
+        kprintf_alert("%s: the journal cannot be used, so nothing can be written: %s\n", fs->dev->name,
+                      err == -ENOTSUP  ? "it is of a kind that is not supported"
+                      : err == -EINVAL ? "it is damaged"
+                                       : "the device failed, or there is not enough memory");
     }
     return err == -EINVAL || err == -ENOTSUP ? -EROFS : err;
 }
@@ -3616,10 +3616,10 @@ static int recover(struct ext2_fs *fs, uint32_t inum)
         err = journal_replay(&io, &result);
     kfree(l);
     if (err) {
-        kprintf("%s: the journal could not be written back: %s\n", fs->dev->name,
-                err == -ENOTSUP  ? "it has features that are not supported"
-                : err == -EINVAL ? "it is damaged"
-                                 : "the device failed, or there is not enough memory");
+        kprintf_alert("%s: the journal could not be written back: %s\n", fs->dev->name,
+                      err == -ENOTSUP  ? "it has features that are not supported"
+                      : err == -EINVAL ? "it is damaged"
+                                       : "the device failed, or there is not enough memory");
         return err;
     }
     err = buf_get(fs->dev, SUPER_SECTOR, 2, BUF_READ, &b);

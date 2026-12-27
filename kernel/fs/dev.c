@@ -149,6 +149,16 @@ static unsigned kmsg_poll(struct file *f)
     return ((uint32_t)f->offset != klog_end() ? PIMIX_POLLIN : 0) | PIMIX_POLLOUT;
 }
 
+static int kmsg_ioctl(struct file *f, unsigned long request, void *arg)
+{
+    if (request != PIMIX_KMSG_CONSOLE)
+        return -ENOTTY;
+    if ((f->flags & PIMIX_O_ACCMODE) == PIMIX_O_RDONLY)
+        return -EBADF;
+    klog_to_console(arg != NULL);
+    return 0;
+}
+
 static void kmsg_grew(int now)
 {
     if (!now)
@@ -157,7 +167,7 @@ static void kmsg_grew(int now)
 
 static const struct file_ops null_ops = { .read = null_read, .write = discard_write };
 static const struct file_ops zero_ops = { .read = zero_read, .write = discard_write };
-static const struct file_ops kmsg_ops = { .read = kmsg_read, .write = kmsg_write, .poll = kmsg_poll };
+static const struct file_ops kmsg_ops = { .read = kmsg_read, .write = kmsg_write, .poll = kmsg_poll, .ioctl = kmsg_ioctl };
 
 int dev_init(void)
 {

@@ -241,6 +241,7 @@ class PermissionTest(UserCase):
         self.become("bob")
         for command, refusal in (
                 ("kill -9 1", "-sh: kill: 1: Not owner\n"),
+                ("dmesg -E", "dmesg: /dev/kmsg: Permission denied\n"),
                 ("mount -t tmpfs none /mnt/ram", "mount: none on /mnt/ram: Not owner\n"),
                 ("umount /dev", "umount: /dev: Not owner\n"),
                 ("hostname other", "hostname: sethostname: Not owner\n"),

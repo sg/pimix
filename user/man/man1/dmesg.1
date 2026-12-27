@@ -1,4 +1,4 @@
-.Dd December 24, 2026
+.Dd December 27, 2026
 .Dt DMESG 1
 .Os Pimix
 .Sh NAME
@@ -6,6 +6,7 @@
 .Nd show the kernel's messages
 .Sh SYNOPSIS
 .Nm
+.Op Fl D | E
 .Sh DESCRIPTION
 .Nm
 prints what the kernel has said since the system started, such as the
@@ -16,10 +17,24 @@ the first are gone.
 With an SD card that is set up for Pimix, all of them are in
 .Pa /var/log/kernel .
 .Pp
-The same messages are shown on the first terminal and on the serial
-port as they are made.
+While the system starts, the messages are also shown on the console: the
+first terminal and the serial port.
+From the first prompt on they are only logged, but for these: that the
+SD card or a file system has failed, at most every ten seconds for each kind of
+error; that the machine will stop or start again by itself, as with a low
+battery; and what is said when it stops.
+.Pp
+The options, which only root can use, change that until the next start:
+.Bl -tag -width Ds
+.It Fl E
+Show the messages on the console as they are made.
+.It Fl D
+Only log them.
+.El
 .Sh FILES
 .Bl -tag -width Ds
+.It Pa /dev/kmsg
+Where the options are set.
 .It Pa /proc/kmsg
 The kernel's messages, which
 .Nm
@@ -30,6 +45,11 @@ copies to its standard output.
 .Sh EXAMPLES
 Find what the kernel said about the battery:
 .Dl $ dmesg | grep battery
+.Pp
+A line for
+.Pa /etc/profile
+of a system whose console is to show the messages at all times:
+.Dl [ -w / ] && dmesg -E
 .Sh SEE ALSO
 .Xr free 1 ,
 .Xr ps 1 ,

@@ -485,6 +485,21 @@ static void first_checks(void)
     CHECK(strstr(text, "Pimix kernel test") != NULL, "the log does not hold the first message");
     CHECK(klog_read(&pos, text, sizeof text) == 0, "the log gave the same bytes twice");
 
+    uint32_t shown = 0, console = pos;
+
+    klog_to_console(0);
+    kprintf("logged ");
+    kprintf_console("colour ");
+    kprintf_alert("alert ");
+    for (int i = 0; i < 3; i++)
+        kprintf_failure(&shown, "failure%d ", i);
+    klog_to_console(1);
+    kprintf("both\n");
+    text[klog_read(&pos, text, sizeof text - 1)] = 0;
+    CHECK(!strcmp(text, "logged alert failure0 failure1 failure2 both\n"), "the log has \"%s\"", text);
+    text[klog_console_read(&console, text, sizeof text - 1)] = 0;
+    CHECK(!strcmp(text, "colour alert failure0 both\n"), "the console has \"%s\"", text);
+
     size_t free_before = kmem_free();
     char *a = kmalloc(100), *b = kzalloc(5000);
     CHECK(a && b && a != b, "kmalloc failed");

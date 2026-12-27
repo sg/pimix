@@ -136,9 +136,12 @@ static int write_piece(struct bpiece *p, uint8_t mask)
     if (err && records)
         dev->lost_records++;
     // What could not be written is given up, and not tried again every few seconds for ever.
-    if (err && dev->sectors)
-        kprintf("%s: sectors from %u could not be written (error %d) and are lost\n", dev->name,
-                (unsigned)(p->index * BCACHE_PIECE_SECTORS + from), -err);
+    if (err && dev->sectors) {
+        static uint32_t shown;
+
+        kprintf_failure(&shown, "%s: sectors from %u could not be written (error %d) and are lost\n", dev->name,
+                        (unsigned)(p->index * BCACHE_PIECE_SECTORS + from), -err);
+    }
     p->busy = 0;
     waitq_wake_all(&changed);
     return err;

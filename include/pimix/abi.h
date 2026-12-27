@@ -295,6 +295,10 @@ struct pimix_winsize {
 // writes what is waiting to be written, and forgets what has been read
 #define PIMIX_BLKFLSBUF    0x4204
 
+// On /dev/kmsg, open for writing: whether the kernel's messages are shown on the console, or only
+// logged. The argument is 1 or 0, not a pointer.
+#define PIMIX_KMSG_CONSOLE 0x4b00
+
 // What a read of /dev/kbd gives, any number of them at a time: what a key of the PicoCalc's
 // keyboard did and which key. While a program has the device open the keys type nothing at
 // the terminals; the power key, Ctrl+Alt+Del and Alt with F1 to F4 still do what they do.

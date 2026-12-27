@@ -194,7 +194,7 @@ static void put32(uint8_t *p, uint32_t v)
 static int fs_error(struct fat_fs *fs, const char *what)
 {
     if (!fs->errors) {
-        kprintf("%s: %s; the file system is now read-only and needs fsck.fat\n", fs->dev->name, what);
+        kprintf_alert("%s: %s; the file system is now read-only and needs fsck.fat\n", fs->dev->name, what);
         fs->errors = 1;
         fs->mount.flags |= PIMIX_MS_RDONLY;
     }

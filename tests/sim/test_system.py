@@ -112,8 +112,18 @@ class SystemTest(unittest.TestCase):
         memory = self.command("free")
         self.assertRegex(memory, rf"(?m)^Memory: +{BOARD.memory} +\d+ +\d+ +\d+ +\d+ +{BOARD.cache}$")
         self.assertRegex(memory, r"(?m)^Kernel: +\d+ +\d+ +\d+$")
-        self.assertRegex(self.command("dmesg | head -n 2"), r"^\n?Pimix \S+\n")
+        self.assertRegex(self.command("dmesg | head -n 3"), r"^\nPimix [-\w.+]+\ncpu: ")
         self.assertRegex(self.command("cat /proc/uptime /proc/version"), r"^\d+\.\d\d\nPimix \S+ \w+ +\d+ \d+\n$")
+
+    def test_what_the_kernel_says_on_the_console(self):
+        # the version stands out where it is shown, and is plain where it is kept
+        rule = r"\x1b\[97m-{20}(\x1b\[m)?\n"
+        self.assertRegex(self.sim.output, rf"\n{rule}\x1b\[96mPimix [-\w.+]+(\x1b\[m)?\n{rule}\ncpu: ")
+        # after the start it is only logged, until someone asks for it
+        self.assertEqual(self.command("echo one > /dev/kmsg; sleep 1"), "")
+        self.assertEqual(self.command("dmesg -E; echo two > /dev/kmsg; sleep 1; dmesg -D; echo three > /dev/kmsg; sleep 1"),
+                         "two\n")
+        self.assertEqual(self.command("dmesg | tail -n 3; dmesg -x 2>&1 | grep -c usage"), "one\ntwo\nthree\n1\n")
 
     def test_owners_by_number_and_by_name(self):
         # a number that /etc/passwd and /etc/group do not have is still an owner
@@ -405,7 +415,7 @@ class SystemTest(unittest.TestCase):
         if self.command("crash kernel-read > /dev/null; echo $?") == "0\n":
             self.skipTest("this picocalc-sim does not enforce memory protection")
         # the kernel refuses to fetch the other process's memory, and then the processor does
-        self.assertRegex(self.command("crash other; echo status $?"),
+        self.assertRegex(self.command("dmesg -E; crash other; echo status $?; dmesg -D"),
                          r"^pid \d+ \(crash\) killed: MemManage, access to a protected address, pc 1[0-9a-f]{7}, "
                          rf"address {BOARD.memory_at}[0-9a-f]{{6}}\n"
                          rf"crash: the reader was ended by signal {int(SEGV) - 128}\nstatus 0\n$")

@@ -84,7 +84,7 @@ class CardTest(CardCase):
         partitioned(other, megabytes=32, first_megabytes=8)
         self.start(self.image, keyboard=True)
         self.assertEqual(self.command("echo first card > /dev/sd0p2; head -n 1 /dev/sd0p2"), "first card\n")
-        self.assertEqual(self.command("exec 3< /dev/sd0p2"), "")
+        self.assertEqual(self.command("exec 3< /dev/sd0p2; dmesg -E"), "")
 
         self.sim.script("card eject")
         deadline = time.monotonic() + 10
@@ -483,7 +483,7 @@ class ToolsTest(CardCase):
 
         # a new table; a partition of 40 MB, given FAT32's type; another of the rest
         said = self.command(r"printf 'o\nn\n\n\n+40M\nt\nc\nn\n\n\n\nw\n' | fdisk /dev/sd0")
-        self.assertIn("The partition table has been written.\nsd0p1: 40 MB, FAT32\nsd0p2: 23 MB, Linux\n", said)
+        self.assertTrue(said.endswith("The partition table has been written.\n"), said)
         self.assertRegex(self.command("fdisk -l"), r"/dev/sd0p1 +2048 +83967 +81920 +40M +c W95 FAT32 \(LBA\)\n"
                                                    r"/dev/sd0p2 +83968 +131071 +47104 +23M +83 Linux\n$")
         self.assertEqual(self.command("mkfs.fat -n PICOCALC /dev/sd0p1"),

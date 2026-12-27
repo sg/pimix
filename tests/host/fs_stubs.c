@@ -63,6 +63,25 @@ void kprintf(const char *fmt, ...)
     va_end(ap);
 }
 
+void kprintf_alert(const char *fmt, ...)
+{
+    va_list ap;
+
+    va_start(ap, fmt);
+    vsnprintf(logged + strlen(logged), sizeof logged - strlen(logged), fmt, ap);
+    va_end(ap);
+}
+
+void kprintf_failure(uint32_t *shown, const char *fmt, ...)
+{
+    va_list ap;
+
+    (void)shown;
+    va_start(ap, fmt);
+    vsnprintf(logged + strlen(logged), sizeof logged - strlen(logged), fmt, ap);
+    va_end(ap);
+}
+
 size_t klog_read(uint32_t *pos, char *buf, size_t n)
 {
     size_t have = strlen(logged), from = *pos < have ? *pos : have;
@@ -76,6 +95,11 @@ size_t klog_read(uint32_t *pos, char *buf, size_t n)
 uint32_t klog_end(void)
 {
     return (uint32_t)strlen(logged);
+}
+
+void klog_to_console(int on)
+{
+    (void)on;
 }
 
 void klog_listen(void (*fn)(int now))

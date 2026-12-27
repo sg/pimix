@@ -72,7 +72,9 @@ static int do_mount(const char *device, const char *dir, const char *type, const
     else if (errno == ENODEV)
         fprintf(stderr, "mount: %s: no such kind of file system\n", type);
     else
-        fprintf(stderr, "mount: %s on %s: %s\n", device, dir, strerror(errno));
+        // the kernel logs which feature of a file system it was that it does not have
+        fprintf(stderr, "mount: %s on %s: %s%s\n", device, dir, strerror(errno),
+                errno == ENOTSUP || errno == EROFS ? " (see dmesg)" : "");
     return 1;
 }
 

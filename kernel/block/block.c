@@ -120,7 +120,7 @@ void blockdev_changed(struct blockdev *dev, uint32_t sectors)
     unsigned lost = bcache_drop(dev);
 
     if (lost)
-        kprintf("%s: removed with %u sectors not yet written, which are lost\n", dev->name, lost);
+        kprintf_alert("%s: removed with %u sectors not yet written, which are lost\n", dev->name, lost);
     dev->sectors = sectors;
     dev->generation++;
     read_partitions(dev);

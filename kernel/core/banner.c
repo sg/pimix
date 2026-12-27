@@ -7,12 +7,24 @@
 #include "hardware/structs/qmi.h"
 #include "pico/platform.h"
 
+static void rule(void)
+{
+    kprintf_console("\033[97m--------------------\033[m\n");
+}
+
 void banner_print(const char *name)
 {
     static const char *const widths[] = { "serial", "dual", "quad", "?" };
     uint32_t mhz = clock_get_hz(clk_sys) / 1000000;
 
-    kprintf("\nPimix %s%s\n", name, PIMIX_VERSION);
+    kprintf("\n");
+    rule();
+    kprintf_console("\033[96m");
+    kprintf("Pimix %s%s", name, PIMIX_VERSION);
+    kprintf_console("\033[m");
+    kprintf("\n");
+    rule();
+    kprintf_console("\n");
     // the ROM version tells A3 from A4, which rp2350_chip_version() reports as the same number
     kprintf("cpu: RP2350 A%u at %lu MHz\n", rp2350_rom_version(), (unsigned long)mhz);
 

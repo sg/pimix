@@ -734,6 +734,8 @@ SYSCALL(reboot)
         return -EINVAL;
     if (!cred_root())
         return -EPERM;
+    // whoever stops the machine sees what is said about it from here on, such as data that was lost
+    klog_to_console(1);
     if (vfs_shutdown()) {
         kprintf("Not all that was written has reached the card. Going on in %u seconds.\n", LOST_SECONDS);
         ksleep_ms(LOST_SECONDS * 1000);

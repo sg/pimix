@@ -69,3 +69,8 @@ chgrp hw /dev/kbd /dev/fb0 /dev/audio /dev/i2c0 /dev/gpio/* /dev/pwm/* /dev/back
 if [ -f /etc/wifi.conf ]; then
     sh /etc/rc.network &
 fi
+
+# From here on the kernel's messages are only logged, so that they do not come in between what someone is
+# doing. Those about a card that fails, a low battery and the machine stopping are still shown. "dmesg"
+# prints them all, and "dmesg -E" has all of them shown again.
+dmesg -D
