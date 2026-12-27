@@ -95,6 +95,7 @@ set(PIMIX_PROCESS_SOURCES
     ${CMAKE_SOURCE_DIR}/kernel/fs/ext2.c
     ${CMAKE_SOURCE_DIR}/kernel/fs/fat.c
     ${CMAKE_SOURCE_DIR}/kernel/fs/journal.c
+    ${CMAKE_SOURCE_DIR}/kernel/fs/txn.c
     ${CMAKE_SOURCE_DIR}/kernel/fs/procfs.c
     ${CMAKE_SOURCE_DIR}/kernel/fs/tmpfs.c
     ${CMAKE_SOURCE_DIR}/kernel/fs/vfs.c

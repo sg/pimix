@@ -4,6 +4,7 @@ import os
 import random
 import subprocess
 
+from board import needs
 from cards import check_ext2, ext2, ext2_file, ext2_state
 from simulator import SIM
 from test_storage import CardCase
@@ -20,12 +21,18 @@ class SlowCardTest(BusyCardCase):
     """A card that stops for a while to put its flash in order, as real ones do in a long run of writes."""
 
     def test_a_card_that_is_busy_for_long(self):
+        self.copy_with_pauses("ext2")
+
+    def test_ext4_on_a_card_that_is_busy_for_long(self):
+        self.copy_with_pauses("ext4")
+
+    def copy_with_pauses(self, kind):
         data = random.Random(1).randbytes(150001)
         tree = os.path.join(self.dir, "tree")
         os.makedirs(tree)
         with open(os.path.join(tree, "data"), "wb") as f:
             f.write(data)
-        ext2(self.image, self.second, tree)
+        ext2(self.image, self.second, tree, kind=kind)
         # an odd count has the pauses begin at every place in the eight blocks that are written together
         self.start(self.image, args=("--card-busy", "2500:37"))
         self.assertEqual(self.command("cp /mnt/sd/data /mnt/sd/copy; echo $?; umount /mnt/sd; echo $?", timeout=90), "0\n0\n")
@@ -82,3 +89,22 @@ class LostWritesTest(BusyCardCase):
         said = self.command("dd if=/dev/zero of=/tmp/b bs=1024 count=100 2>/dev/null; "
                             f"cat {'/tmp/b ' * 9}> /mnt/sd/b; echo $?", timeout=90)
         self.assertRegex(said, r"(?m)^cat: write <stdout>: I/O error\n(.*\n)*1\n$")
+
+    @needs("journal")
+    def test_a_journal_that_cannot_be_written(self):
+        """Nothing more is written then, and the next start puts right what is left."""
+        ext2(self.image, self.second, kind="ext4")
+        self.start(self.image, args=("--card-busy", "35000:215"))
+        said = self.command("for i in 1 2 3 4 5 6 7 8 9; do mkdir /mnt/sd/d$i && echo $i > /mnt/sd/d$i/f; sync; done 2>&1", timeout=90)
+        self.assertIn("sd0p2: the journal cannot be kept; the file system is now read-only and needs fsck.ext4\n", said)
+        self.assertRegex(said, r"mkdir: .*/mnt/sd/d9: Read-only file system\n")
+        self.sim.close()
+        self.assertNotIn("needs more than", self.start(self.image))
+        # those that a sync had said nothing against
+        kept = self.command("cat /mnt/sd/d*/f").split()
+        self.assertEqual(kept, [str(i + 1) for i in range(len(kept))])
+        self.assertGreater(len(kept), 0)
+        self.assertEqual(self.command("mkdir /mnt/sd/later; umount /mnt/sd; echo $?"), "0\n")
+        self.sim.close()
+        status, text = check_ext2(self.image, self.second)
+        self.assertEqual(status, 0, text)

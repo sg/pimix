@@ -11,7 +11,7 @@ import time
 import unittest
 
 from cards import SECTOR, check_ext2, check_fat, cut_off, ext2, ext2_file, ext2_state, fat, have_dosfstools, partitioned
-from board import BUILD
+from board import BOARD, BUILD
 from simulator import REPO, UF2, Simulator
 
 # to be searched for with (?m)
@@ -164,30 +164,34 @@ class Ext2Test(CardCase):
             self.assertEqual(ext2_file(self.image, self.second, "/sh2"), shell.read())
 
     def test_ext4(self):
-        """What "mke2fs -t ext4" makes is read, programs on it run, and it is not written."""
+        """What "mke2fs -t ext4" makes is read and written, and programs on it run."""
         tree = os.path.join(self.dir, "tree")
         contents = random.Random(4).randbytes(3000000)
         with open(os.path.join(tree, "docs", "large"), "wb") as f:
             f.write(contents)
+        for i in range(100):
+            with open(os.path.join(tree, "docs", f"a-name-of-some-length-{i}"), "w") as f:
+                f.write(str(i))
         ext2(self.image, self.second, tree, kind="ext4")
-        with open(self.image, "rb") as f:
-            before = hashlib.sha256(f.read()).digest()
-        self.start(self.image)
-        self.assertIn("/dev/sd0p2 on /mnt/sd type ext4 (ro)\n", self.command("mount"))
+        boot = self.start(self.image)
+        self.assertIn("/dev/sd0p2 on /mnt/sd type ext4 (rw)\n", self.command("mount"), boot)
         self.assertEqual(self.command("cat /mnt/sd/docs/note.txt; /mnt/sd/echo2 run from the card"),
                          "kept on the card\nrun from the card\n")
         self.assertEqual(self.command("sha256sum < /mnt/sd/docs/large", timeout=60).split()[0],
                          hashlib.sha256(contents).hexdigest())
-        self.assertEqual(self.command("touch /mnt/sd/x"), "touch: open /mnt/sd/x: Read-only file system\n")
-        self.assertIn("Read-only file system", self.command("mount -o remount,rw /mnt/sd"))
-        self.assertEqual(self.command("umount /home; umount /mnt/sd"), "")
-        said = self.command("mount /dev/sd0p2 /mnt/sd")
-        self.assertIn("sd0p2: ext4, which can be mounted read-only and no more\n", said)
-        self.assertIn("Read-only file system", said)
-        self.assertEqual(self.command("mount -r /dev/sd0p2 /mnt/sd; cat /mnt/sd/docs/note.txt"), "kept on the card\n")
+        self.assertEqual(self.command("cd /mnt/sd; cp docs/large copy; mkdir new; mv docs/note.txt new; rm docs/large; ln -s copy l; cd",
+                                      timeout=60), "")
+        self.assertEqual(self.command("echo more >> /mnt/sd/new/note.txt; cat /mnt/sd/new/note.txt; ls /mnt/sd/docs | wc -l"),
+                         "kept on the card\nmore\n100\n")
+        self.assertEqual(self.command("mount -o remount,ro /mnt/sd; touch /mnt/sd/x"),
+                         "touch: open /mnt/sd/x: Read-only file system\n")
+        self.assertEqual(self.command("fsck.ext4 -n -f /dev/sd0p2 | grep -v '^/dev/sd0p2: [0-9]*/[0-9]* files'"), "")
+        self.assertEqual(self.command("mount -o remount,rw /mnt/sd; rm -r /mnt/sd/docs; umount /home; umount /mnt/sd", timeout=60), "")
         self.sim.close()
-        with open(self.image, "rb") as f:
-            self.assertEqual(hashlib.sha256(f.read()).digest(), before)
+        self.check_card()
+        self.assertEqual(ext2_state(self.image, self.second), "clean")
+        self.assertEqual(ext2_file(self.image, self.second, "/copy"), contents)
+        self.assertEqual(ext2_file(self.image, self.second, "/new/note.txt"), b"kept on the card\nmore\n")
 
     def test_etc_on_the_card(self):
         tree = os.path.join(self.dir, "tree")
@@ -320,7 +324,7 @@ class Ext2Test(CardCase):
         self.check_the_largest("ext2", "rw")
 
     def test_the_largest_ext4_partition_checked_at_start(self):
-        self.check_the_largest("ext4", "ro")
+        self.check_the_largest("ext4", "rw")
 
     def check_the_largest(self, kind, how):
         """512 MB in blocks of 1 KB is what fsck.ext2 has the memory for on every board."""
@@ -354,7 +358,7 @@ class Ext2Test(CardCase):
             boot = self.start(self.image)
             self.assertRegex(boot, r"/dev/sd0p2: was not unmounted; \d+ blocks were written back from its journal\n")
             self.assertNotIn("damaged", boot)
-            self.assertIn("/dev/sd0p2 on /mnt/sd type " + {"ext4": "ext4 (ro)", "ext3": "ext2 (rw)"}[kind], self.command("mount"))
+            self.assertIn("/dev/sd0p2 on /mnt/sd type " + {"ext4": "ext4", "ext3": "ext2"}[kind] + " (rw)", self.command("mount"))
             self.assertEqual(self.command("ls -d /mnt/sd/d; ls /mnt/sd/goes"),
                              "/mnt/sd/d\nls: lstat /mnt/sd/goes: No such file or directory\n")
             self.assertEqual(self.command("sort -u /mnt/sd/d/comes"), "the new one\n")
@@ -363,10 +367,25 @@ class Ext2Test(CardCase):
             self.check_card()
 
     def test_power_lost_during_a_copy(self):
-        for wait in (0.05, 0.2, 0.6):
+        self.lose_power_during_a_copy("ext2")
+
+    def test_power_lost_during_a_copy_with_a_journal(self):
+        for kind in ("ext4", "ext3"):
+            ext2(self.image, self.second, os.path.join(self.dir, "tree"), kind=kind)
+            self.lose_power_during_a_copy({"ext4": "ext4", "ext3": "ext2"}[kind])
+
+    def lose_power_during_a_copy(self, kind):
+        journal = BOARD.journal and self.id().endswith("journal")
+        for n, wait in enumerate((0.05, 0.2, 0.6)):
             boot = self.start(self.image)
             self.assertNotIn("needs more than", boot)
-            self.assertIn("/dev/sd0p2 on /mnt/sd type ext2 (rw)\n", self.command("mount"))
+            self.assertIn(f"/dev/sd0p2 on /mnt/sd type {kind} (rw)\n", self.command("mount"))
+            if n:
+                self.assertEqual(self.command("cat /mnt/sd/kept*"), "".join(f"kept {i}\n" for i in range(n)))
+                if journal:
+                    self.assertIn("were written back from its journal\n", boot)
+                    self.assertNotIn("damaged", boot)
+            self.assertEqual(self.command(f"echo kept {n} > /mnt/sd/kept{n}; sync"), "")
             # written to the card as it goes, so that the end comes with changes half made
             self.sim.send("(while :; do sync; done) & while :; do rm -rf /mnt/sd/copy; cp -r /bin /mnt/sd/copy; done\r")
             time.sleep(wait)

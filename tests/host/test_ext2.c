@@ -1,7 +1,8 @@
 // The ext2 file system, run on a device kept in this machine's memory. The file systems it is
 // given are made by mke2fs, and what it leaves is checked by e2fsck and read back by debugfs.
 //
-//   test_ext2 IGNORED DIRECTORY     DIRECTORY is where the images and other files are kept
+//   test_ext2 IGNORED DIRECTORY [PART]     DIRECTORY is where the images and other files are kept,
+//                                          and PART one of those main() lists, or all of them
 
 #include <errno.h>
 #include <fcntl.h>
@@ -34,8 +35,17 @@ static int fail_writes;
 // if not negative, how many more writes are taken before the power goes
 static long writes_left = -1;
 static long writes_done;
+// if set, every write is kept, so that the device can be made again as it was between any two
+static int recording;
+static struct write {
+    uint32_t sector, count;
+    uint8_t *data;
+} *writes;
+static size_t write_count, write_room;
 // what the image in use is to be found to be
 static const char *kind = "ext2";
+// whether what is changed in it goes through its journal
+static int journaled;
 // if not NULL, a byte for each sector that is set when it is read
 static uint8_t *was_read;
 
@@ -57,6 +67,16 @@ static int ram_write(struct blockdev *dev, uint32_t sector, uint32_t count, cons
         return -EIO;
     writes_left -= writes_left > 0;
     writes_done++;
+    if (recording) {
+        struct write w = { sector, count, malloc((size_t)count * SECTOR_SIZE) };
+
+        memcpy(w.data, buf, (size_t)count * SECTOR_SIZE);
+        if (write_count == write_room) {
+            write_room = write_room ? 2 * write_room : 1024;
+            writes = realloc(writes, write_room * sizeof *writes);
+        }
+        writes[write_count++] = w;
+    }
     memcpy(disk + (size_t)sector * SECTOR_SIZE, buf, (size_t)count * SECTOR_SIZE);
     return 0;
 }
@@ -175,6 +195,20 @@ static int fsck_ok(void)
     return 0;
 }
 
+// The same for a file system that is in use or was cut off, whose totals of what is free are not kept
+// in the superblock. Of a copy e2fsck may say that those are wrong, as it does of what Linux leaves, and
+// that it ends deletions that were under way, and nothing else.
+static int fsck_in_use(void)
+{
+    image_store();
+    if (sh("cp %s %s/copy && { /usr/sbin/e2fsck -f -y %s/copy > %s/fsck.log 2>&1; test $? -le 1; } && ! grep -v -E "
+           "'^e2fsck|^Pass|recovering journal|^Clearing orphaned|^Truncating orphaned|^Inode .* could be (shorter|narrower)|^Free (blocks|inodes) count wrong \\(|^Fix\\? yes|FILE SYSTEM WAS MODIFIED|files .*blocks|^$' "
+           "%s/fsck.log && /usr/sbin/e2fsck -f -n %s/copy > %s/fsck2.log 2>&1", image, work, work, work, work, work, work) == 0)
+        return 1;
+    sh("cat %s/fsck.log %s/fsck2.log", work, work);
+    return 0;
+}
+
 // Whether debugfs reads the same bytes from a file in the image as are given.
 static int host_sees(const char *path, const uint8_t *data, size_t n)
 {
@@ -201,6 +235,7 @@ static void make_image(const char *options, unsigned megabytes, const char *tree
     CHECK(sh("rm -f %s && head -c %uM /dev/zero | tr '\\000' '\\245' > %s", image, megabytes, image) == 0);
     CHECK(sh("/usr/sbin/mke2fs -q -F -E nodiscard -t %s %s %s %s > %s/mke2fs.log 2>&1", kind, options, populate, image,
              work) == 0);
+    journaled = BCACHE_PIECES >= 64 && strcmp(kind, "ext2") != 0 && !strstr(options, "^has_journal");
     image_load();
 }
 
@@ -648,8 +683,9 @@ static void test_writing(unsigned block_size, int large_files)
     // with everything on its way to the device, the device has a file system with no faults
     // though it is still mounted
     vfs_sync();
-    CHECK(bcache_sync(&ram) == 0 && fsck_ok());
-    CHECK(host_number("/usr/sbin/dumpe2fs -h %s 2>&1 | grep -c '^Filesystem state: *not clean$'", image) == 1);
+    CHECK(bcache_sync(&ram) == 0 && (journaled ? fsck_in_use() : fsck_ok()));
+    CHECK(host_number("/usr/sbin/dumpe2fs -h %s 2>&1 | grep -c '^Filesystem state: *not clean$'", image) == !journaled);
+    CHECK(host_number("/usr/sbin/dumpe2fs -h %s 2>&1 | grep -c '^Filesystem features:.* needs_recovery'", image) == journaled);
 
     // and after it is unmounted, other programs find in it what was put there
     CHECK(vfs_umount("/mnt") == 0 && fsck_ok());
@@ -888,7 +924,7 @@ static void test_random(unsigned steps)
         if (step % 250 == 249) {
             check_all();
             vfs_sync();
-            CHECK(bcache_sync(&ram) == 0 && fsck_ok());
+            CHECK(bcache_sync(&ram) == 0 && (journaled ? fsck_in_use() : fsck_ok()));
         }
         // taken off and put back at times, so that nothing rests on what is kept in memory
         if (step % 700 == 699)
@@ -927,11 +963,20 @@ static void test_refusals(void)
     CHECK(vfs_umount("/mnt") == 0 && fsck_ok());
 
     // a feature that only matters to what writes
-    make_image("-b 1024 -O huge_file", 4, "tree/dir");
+    make_image("-b 1024 -O quota", 4, "tree/dir");
     logged[0] = 0;
-    CHECK(mount_image(0) == -EROFS && strstr(logged, "ram0: ext4, which can be mounted read-only") && mount_image(PIMIX_MS_RDONLY) == 0);
+    CHECK(mount_image(0) == -EROFS && strstr(logged, "ram0: ext4, but with a feature with which it cannot be written: quota"));
+    CHECK(mount_image(PIMIX_MS_RDONLY) == 0);
     CHECK(file_is("/mnt/sub/deep/file", (const uint8_t *)"deep\n", 5));
     CHECK(vfs_mount_at(NULL, "/mnt", NULL, PIMIX_MS_REMOUNT, NULL) == -EROFS && vfs_umount("/mnt") == 0);
+
+    // files that Linux was deleting when the power went, kept in a way that nothing here goes on with
+    CHECK(sh("/usr/sbin/mke2fs -q -F -t ext4 -O orphan_file %s 8M > /dev/null 2>&1 && "
+             "/usr/sbin/debugfs -w -R 'feature orphan_present' %s > /dev/null 2>&1", image, image) == 0);
+    image_load();
+    logged[0] = 0;
+    CHECK(mount_image(0) == -EROFS && strstr(logged, "orphan_present, which fsck.ext4 takes away"));
+    CHECK(mount_image(PIMIX_MS_RDONLY) == 0 && vfs_umount("/mnt") == 0);
 
     // left mounted when the power went: said at the next mount, and still so marked after it
     make_image("-b 1024", 4, "tree/dir");
@@ -1010,7 +1055,7 @@ static void test_refusals(void)
     CHECK(vfs_umount("/mnt") == 0 && fsck_ok());
 }
 
-// What ext4 adds, which is read and not written.
+// What ext4 adds, as mke2fs, e2fsck and debugfs make it.
 
 #define PIECES      1500
 #define PIECE_STEP  8192u
@@ -1068,7 +1113,6 @@ static void test_ext4_reading(unsigned block_size)
     struct pimix_stat st;
     char path[128];
 
-    CHECK(mount_image(0) == -EROFS && !ram.mounted);
     CHECK(vfs_mount_at("/dev/ram0", "/mnt", "ext2", PIMIX_MS_RDONLY, NULL) == -ENOTSUP && !ram.mounted);
     CHECK(vfs_mount_at("/dev/ram0", "/mnt", "ext4", PIMIX_MS_RDONLY, NULL) == 0 && vfs_umount("/mnt") == 0);
     logged[0] = 0;
@@ -1083,7 +1127,6 @@ static void test_ext4_reading(unsigned block_size)
         snprintf(path, sizeof path, "/mnt/dir/sub/wide/a-name-of-some-length-to-fill-the-blocks-%04u", i);
         CHECK(vfs_stat(path, 0, &st) == 0 && st.size == 0);
     }
-    CHECK(vfs_mount_at(NULL, "/mnt", NULL, PIMIX_MS_REMOUNT, NULL) == -EROFS);
     CHECK(vfs_umount("/mnt") == 0 && !logged[0]);
 }
 
@@ -1403,6 +1446,510 @@ static void test_journal(long live)
     kind = "ext2";
 }
 
+// Kinds of file system with a journal, or with extents, that are written.
+static const struct {
+    const char *kind, *options;
+    unsigned megabytes, block_size;
+} written[] = {
+    { "ext4", "-b 4096", 32, 4096 },
+    { "ext4", "-b 1024", 24, 1024 },
+    { "ext4", "-b 2048 -I 128 -O metadata_csum_seed,orphan_file", 24, 2048 },
+    { "ext4", "-b 1024 -O ^metadata_csum,uninit_bg", 24, 1024 },
+    { "ext4", "-b 4096 -O ^metadata_csum,^64bit,^flex_bg", 32, 4096 },
+    { "ext4", "-b 1024 -O ^extent,^64bit", 24, 1024 },
+    { "ext3", "-b 1024", 24, 1024 },
+    { "ext4", "-b 1024 -O ^has_journal", 24, 1024 },
+};
+#define WRITTEN (sizeof written / sizeof written[0])
+
+// Files of very many extents, directories that lose their index, and the like.
+static void test_ext4_writing(unsigned block_size)
+{
+    static uint8_t data[600000], back[600000];
+    const unsigned step = 2 * block_size, count = 1200;
+    uint64_t before, inodes;
+    struct pimix_stat st;
+    char path[128];
+    int fd, fd2;
+
+    CHECK(mount_image(0) == 0);
+    before = free_blocks();
+    inodes = free_inodes();
+    CHECK(vfs_mkdirat(CWD, "/mnt/x", 0755) == 0);
+    // every other block, from both ends and in no order, so that nodes are divided everywhere
+    fill(data, sizeof data, 21);
+    fd = vfs_open("/mnt/x/holes", PIMIX_O_RDWR | PIMIX_O_CREAT, 0644);
+    CHECK(fd >= 0);
+    for (unsigned i = 0; i < count; i++) {
+        unsigned at = i < 400 ? i : i < 800 ? 1199 - (i - 400) : 400 + (i - 800) * 7 % 400;
+
+        CHECK(vfs_pwrite(fd, data + at, 100, (uint64_t)at * step) == 100);
+        if (i % 100 == 99)
+            vfs_tick();
+    }
+    for (unsigned at = 0; at < count; at++) {
+        CHECK(vfs_pread(fd, back, 100, (uint64_t)at * step) == 100 && memcmp(back, data + at, 100) == 0);
+        CHECK(at + 1 == count || (vfs_pread(fd, back, 100, (uint64_t)at * step + block_size) == 100 && !back[0] && !back[99]));
+    }
+    CHECK(vfs_sync() == 0 && fsck_in_use());
+    // the holes filled in, which makes few extents of many
+    for (unsigned at = 0; at < count - 1; at += 3)
+        CHECK(vfs_pwrite(fd, data + at, 50, (uint64_t)at * step + block_size) == 50);
+    CHECK(vfs_sync() == 0 && fsck_in_use());
+    // cut short in steps, and let go while it is open
+    CHECK(vfs_ftruncate(fd, 700 * step + 10) == 0 && vfs_ftruncate(fd, 30 * step) == 0 && vfs_sync() == 0 && fsck_in_use());
+    CHECK(vfs_pread(fd, back, 100, 29 * step) == 100 && memcmp(back, data + 29, 100) == 0);
+    CHECK(rm("/mnt/x/holes") == 0 && vfs_pread(fd, back, 100, 29 * step) == 100 && vfs_close(fd) == 0);
+
+    // two files that grow at the same time
+    fd = vfs_open("/mnt/x/one", PIMIX_O_WRONLY | PIMIX_O_CREAT, 0644);
+    fd2 = vfs_open("/mnt/x/two", PIMIX_O_WRONLY | PIMIX_O_CREAT, 0644);
+    for (size_t at = 0; at < 500000; at += 5000)
+        CHECK(vfs_write(fd, data + at, 5000) == 5000 && vfs_write(fd2, data + 100000 + at % 400000, 5000) == 5000);
+    CHECK(vfs_close(fd) == 0 && vfs_close(fd2) == 0 && file_is("/mnt/x/one", data, 500000) && vfs_sync() == 0 && fsck_in_use());
+    CHECK(rm("/mnt/x/one") == 0 && rm("/mnt/x/two") == 0);
+    CHECK(vfs_umount("/mnt") == 0 && fsck_ok() && mount_image(0) == 0);
+
+    // names added to and taken from the directory that has them
+    for (unsigned i = 0; i < 700; i++) {
+        snprintf(path, sizeof path, "/mnt/x/a-name-to-fill-a-block-with-%04u", i);
+        CHECK(put_file(path, data, 0, 1) == 0);
+    }
+    for (unsigned i = 0; i < 700; i++) {
+        snprintf(path, sizeof path, "/mnt/x/a-name-to-fill-a-block-with-%04u", i);
+        CHECK(vfs_stat(path, 0, &st) == 0 && rm(path) == 0);
+    }
+    CHECK(rmdir_("/mnt/x") == 0 && vfs_sync() == 0 && fsck_in_use());
+    CHECK(free_blocks() == before && free_inodes() == inodes);
+    CHECK(vfs_umount("/mnt") == 0 && fsck_ok());
+}
+
+// What Linux's programs put there, changed here: directories with an index, blocks reserved and never
+// written, blocks of attributes that files share.
+static void test_ext4_changing(unsigned which)
+{
+    const unsigned block_size = written[which].block_size;
+    static uint8_t want[ROOM_SIZE + 5000];
+    struct pimix_stat st;
+    uint64_t before;
+    char path[700];
+    int extents = strcmp(written[which].kind, "ext4") == 0 && !strstr(written[which].options, "^extent"), fd;
+
+    kind = written[which].kind;
+    snprintf(image, sizeof image, "%s/change%u.img", work, which);
+    make_image(written[which].options, 48, "tree4");
+    CHECK(sh("/usr/sbin/e2fsck -f -y -D %s > /dev/null 2>&1; test $? -le 1", image) == 0);
+    if (extents) {
+        add_room(block_size);
+    } else {
+        snprintf(path, sizeof path, "%s/room", work);
+        memset(room, 0, sizeof room);
+        fill(room, 3000, 9);
+        host_write(path, room, sizeof room);
+        CHECK(sh("/usr/sbin/debugfs -w -R 'write %s dir/sub/room' %s > /dev/null 2>&1", path, image) == 0);
+    }
+    // an attribute too long for the inode, and its block given to a second file
+    memset(want, 'v', 300);
+    snprintf(path, sizeof path, "%s/value", work);
+    host_write(path, want, 300);
+    CHECK(sh("(echo ea_set -f %s/value /hello.txt user.long; echo ea_set -f %s/value /dir/sub/room user.long) > %s/requests",
+             work, work, work) == 0);
+    CHECK(sh("/usr/sbin/debugfs -w -f %s/requests %s > /dev/null 2>&1", work, image) == 0);
+    image_load();
+    CHECK(fsck_ok() && mount_image(0) == 0);
+
+    // parts of what was reserved: its start, its end and its middle, with the rest reading as zeros
+    memset(want, 0, sizeof want);
+    memcpy(want, room, 3000);
+    fd = vfs_open("/mnt/dir/sub/room", PIMIX_O_RDWR, 0);
+    CHECK(fd >= 0);
+    for (unsigned i = 0; i < 6; i++) {
+        static const unsigned blocks[] = { 5, 29, 12, 13, 20, 6 };
+        size_t at = blocks[i] * block_size + 7;
+
+        if (at + 40 > ROOM_SIZE)
+            continue;
+        fill(want + at, 40, i);
+        CHECK(vfs_pwrite(fd, want + at, 40, at) == 40);
+        CHECK(vfs_pread(fd, room, ROOM_SIZE, 0) == ROOM_SIZE && memcmp(room, want, ROOM_SIZE) == 0);
+    }
+    CHECK(vfs_close(fd) == 0 && vfs_sync() == 0 && fsck_in_use() && host_sees("/dir/sub/room", want, ROOM_SIZE));
+    CHECK(vfs_truncate("/mnt/dir/sub/room", 14 * block_size + 3) == 0 && vfs_sync() == 0 && fsck_in_use());
+
+    // a name in a directory with an index, and one gone from it
+    CHECK(put_file("/mnt/dir/sub/wide/new", want, 10, 10) == 0 && vfs_sync() == 0 && fsck_in_use());
+    CHECK(rm("/mnt/many/f0") == 0 || rm("/mnt/hard") == 0);
+    CHECK(each_name("/mnt/dir/sub/wide", NULL, NULL) == WIDE + 1 && vfs_stat("/mnt/dir/sub/wide/new", 0, &st) == 0);
+    CHECK(vfs_mkdirat(CWD, "/mnt/dir/sub/wide/sub", 0755) == 0 && rmdir_("/mnt/dir/sub/wide/sub") == 0);
+    CHECK(vfs_umount("/mnt") == 0 && fsck_ok() && host_sees("/dir/sub/wide/new", want, 10) && mount_image(0) == 0);
+
+    // the block of attributes goes with the last file that has it
+    before = free_blocks();
+    CHECK(rm("/mnt/dir/sub/room") == 0 && free_blocks() > before && vfs_sync() == 0 && fsck_in_use());
+    CHECK(rm("/mnt/hello.txt") == 0 && (rm("/mnt/hard") == 0 || 1) && vfs_sync() == 0 && fsck_in_use());
+    CHECK(rm("/mnt/dir/sub/pieces.bin") == 0 && vfs_sync() == 0 && fsck_in_use());
+    CHECK(vfs_umount("/mnt") == 0 && fsck_ok());
+}
+
+// What a power cut leaves. The device's writes are kept while files are made, changed and deleted, and
+// then it is made again as it was after any number of them, the next one perhaps in part. Pimix, and on
+// a copy e2fsck, must find the journal enough to make a whole file system of it, with every file in it
+// that was there at the last sync and was left alone since.
+
+struct stable {
+    size_t after;
+    unsigned number;
+    size_t size;
+};
+
+static void stable_data(const struct stable *f, uint8_t *data)
+{
+    fill(data, f->size, f->number + 1000);
+}
+
+// set where the file system is damaged, and any of this may fail as long as it comes back
+static int damaged;
+#define EXPECT(cond)          \
+    do {                      \
+        int ok = (cond) != 0; \
+        CHECK(ok || damaged); \
+    } while (0)
+
+static void busy(unsigned steps, struct stable *stable, unsigned *stable_count)
+{
+    static uint8_t data[90000];
+    char path[64], other[64];
+    int held = -1;
+
+    EXPECT(vfs_mkdirat(CWD, "/mnt/c", 0755) == 0 && vfs_mkdirat(CWD, "/mnt/c/s", 0755) == 0);
+    for (unsigned step = 0; step < steps; step++) {
+        unsigned op = rnd(100), a = rnd(12), b = rnd(12);
+        int fd;
+
+        sprintf(path, "/mnt/c/f%u", a);
+        sprintf(other, "/mnt/c/f%u", b);
+        if (op < 40) {
+            size_t n = 1 + rnd(rnd(3) ? 6000 : sizeof data), size = size_of(path);
+
+            fill(data, n, step);
+            fd = vfs_open(path, PIMIX_O_WRONLY | PIMIX_O_CREAT, 0644);
+            EXPECT(fd >= 0);
+            if (fd < 0)
+                continue;
+            if (size == (size_t)-1)
+                size = 0;
+            EXPECT(vfs_pwrite(fd, data, n, rnd(4) ? size : rnd(300000)) == (long)n);
+            EXPECT(vfs_close(fd) == 0);
+        } else if (op < 50) {
+            int err = vfs_truncate(path, rnd(100000));
+
+            EXPECT(err == 0 || err == -ENOENT);
+        } else if (op < 62) {
+            int err = rm(path);
+
+            EXPECT(err == 0 || err == -ENOENT);
+        } else if (op < 70) {
+            int err = vfs_renameat(CWD, path, CWD, other);
+
+            EXPECT(err == 0 || err == -ENOENT);
+        } else if (op < 78) {
+            sprintf(other, "/mnt/c/d%u", b);
+            if (vfs_mkdirat(CWD, other, 0755) == 0) {
+                strcat(other, "/inside-a-directory-with-a-longish-name");
+                EXPECT(put_file(other, data, rnd(3000), 700) == 0);
+            } else {
+                strcat(other, "/inside-a-directory-with-a-longish-name");
+                EXPECT(rm(other) == 0);
+                *strrchr(other, '/') = 0;
+                EXPECT(rmdir_(other) == 0);
+            }
+        } else if (op < 82) {
+            // open for some time after its name has gone
+            if (held >= 0 && rnd(2)) {
+                EXPECT(vfs_ftruncate(held, rnd(50000)) == 0);
+            } else if (held >= 0) {
+                EXPECT(vfs_close(held) == 0);
+                held = -1;
+            } else {
+                held = vfs_open(path, PIMIX_O_RDWR, 0);
+                EXPECT(held < 0 || rm(path) == 0);
+                EXPECT(held < 0 || vfs_pwrite(held, data, 5000, 40000) == 5000);
+                held = held < 0 ? -1 : held;
+            }
+        } else if (op < 86) {
+            sprintf(other, "/mnt/c/l%u", b);
+            memset(data, 'l', 100);
+            data[100] = 0;
+            if (vfs_symlinkat((char *)data, CWD, other))
+                EXPECT(rm(other) == 0);
+        } else if (op < 93) {
+            // as the task that writes in the background does
+            vfs_tick();
+            EXPECT(bcache_sync(NULL) == 0);
+        } else {
+            struct stable *f = &stable[*stable_count];
+
+            f->number = (*stable_count)++;
+            f->size = rnd(rnd(3) ? 5000 : 60000);
+            stable_data(f, data);
+            sprintf(path, "/mnt/c/s/%u", f->number);
+            EXPECT(put_file(path, data, f->size, 3000) == 0);
+            // in place of a file that was there before, which is how programs keep their files whole
+            if (f->number % 3 == 2) {
+                sprintf(other, "/mnt/c/s/%u", f->number - 1);
+                EXPECT(vfs_renameat(CWD, path, CWD, other) == 0);
+                stable[f->number - 1].size = 0;
+                f->number--;
+                f->size = 0;
+            }
+            EXPECT(vfs_sync() == 0);
+            f->after = write_count;
+            if (f->number != *stable_count - 1)
+                stable[f->number].after = SIZE_MAX;
+        }
+    }
+    EXPECT(held < 0 || vfs_close(held) == 0);
+}
+
+static void test_cuts(unsigned which, unsigned cuts)
+{
+    static struct stable stable[200];
+    static uint8_t data[90000];
+    unsigned stable_count = 0, replayed = 0, finished = 0;
+    size_t size, applied = 0, first, last;
+    size_t *at = malloc(cuts * sizeof *at);
+    uint8_t *start, *now;
+    char path[64];
+
+    kind = written[which].kind;
+    snprintf(image, sizeof image, "%s/cut%u.img", work, which);
+    make_image(written[which].options, written[which].megabytes / 2, NULL);
+    size = (size_t)disk_sectors * SECTOR_SIZE;
+    start = malloc(size);
+    now = malloc(size);
+    memcpy(start, disk, size);
+    CHECK(mount_image(0) == 0);
+    write_count = 0;
+    recording = 1;
+    memcpy(start, disk, size);
+    busy(700, stable, &stable_count);
+    last = write_count;
+    // cut off in the middle of a large file's deletion, too
+    CHECK(vfs_umount("/mnt") == 0);
+    recording = 0;
+    CHECK(fsck_ok());
+    first = 0;
+
+    // in order, so that the device is made again only once
+    for (unsigned i = 0; i < cuts; i++) {
+        size_t cut = first + (size_t)((uint64_t)(last - first) * i / cuts) + rnd((uint32_t)((last - first) / cuts + 1));
+
+        at[i] = cut < last ? cut : last - 1;
+    }
+    memcpy(now, start, size);
+    for (unsigned i = 0; i < cuts; i++) {
+        const struct write *w = &writes[at[i]];
+
+        for (; applied < at[i]; applied++)
+            memcpy(now + (size_t)writes[applied].sector * SECTOR_SIZE, writes[applied].data, (size_t)writes[applied].count * SECTOR_SIZE);
+        memcpy(disk, now, size);
+        // Some of the sectors of the write that was under way. The two of the superblock are taken to come
+        // together, since no checker that wants its checksum to be right takes one without the other.
+        int super = rnd(2) != 0;
+        for (uint32_t n = 0; i % 2 && n < w->count; n++) {
+            if ((w->sector + n) / 2 == 1 ? super : rnd(2) != 0)
+                memcpy(disk + (size_t)(w->sector + n) * SECTOR_SIZE, w->data + (size_t)n * SECTOR_SIZE, SECTOR_SIZE);
+        }
+        int host = fsck_in_use();
+
+        CHECK(host);
+        // and again while what was left is being put right
+        for (int again = 0; i % 3 == 0 && again < 3; again++) {
+            blockdev_changed(&ram, disk_sectors);
+            writes_left = rnd(25);
+            if (mount_image(0) == 0) {
+                rm("/mnt/c/f1");
+                vfs_sync();
+                vfs_umount("/mnt");
+            }
+            CHECK(!ram.mounted);
+            writes_left = -1;
+        }
+        blockdev_changed(&ram, disk_sectors);
+        logged[0] = 0;
+        CHECK(mount_image(0) == 0);
+        replayed += strstr(logged, "written back from its journal") && !strstr(logged, "; 0 blocks");
+        finished += strstr(logged, "which a loss of power had stopped") != NULL;
+        CHECK(!strstr(logged, "damaged"));
+        for (unsigned f = 0; f < stable_count; f++) {
+            if (!stable[f].size || stable[f].after > at[i])
+                continue;
+            stable_data(&stable[f], data);
+            sprintf(path, "/mnt/c/s/%u", stable[f].number);
+            CHECK(file_is(path, data, stable[f].size));
+        }
+        CHECK(vfs_umount("/mnt") == 0);
+        int own = fsck_ok();
+        CHECK(own);
+        if (!host || !own) {
+            printf("the failure above is with the power cut at write %zu of %zu, %s\n", at[i], last, i % 2 ? "in part" : "whole");
+            break;
+        }
+    }
+    CHECK(replayed > cuts / 3);
+    if (getenv("EXT4_VERBOSE"))
+        printf("%s %s: %zu writes, %u cuts, %u replayed, %u with files to finish, %u files synced\n", written[which].kind,
+               written[which].options, last, cuts, replayed, finished, stable_count);
+    for (size_t i = 0; i < write_count; i++)
+        free(writes[i].data);
+    write_count = 0;
+    free(start);
+    free(now);
+    free(at);
+}
+
+// A device that from some moment on takes no more writes: the file system can then only be read, and
+// what was in the journal is found when the device works again.
+static void test_failing(unsigned which)
+{
+    static struct stable stable[200];
+    static uint8_t data[90000], other[60000];
+    struct pimix_statfs st;
+    char path[64];
+
+    kind = written[which].kind;
+    snprintf(image, sizeof image, "%s/fail%u.img", work, which);
+    for (unsigned i = 0; i < 25; i++) {
+        unsigned made = 0;
+
+        make_image(written[which].options, written[which].megabytes / 2, NULL);
+        CHECK(mount_image(0) == 0);
+        fill(data, 60000, 77);
+        CHECK(put_file("/mnt/before", data, 60000, 4000) == 0 && vfs_sync() == 0);
+        busy(60, stable, &made);
+        CHECK(vfs_sync() == 0);
+        writes_left = rnd(12);
+        logged[0] = 0;
+        for (unsigned n = 0; n < 40; n++) {
+            fill(other, sizeof other, n);
+            sprintf(path, "/mnt/after%u", n);
+            put_file(path, other, 1 + rnd(sizeof other - 1), 5000);
+            if (n % 5 == 4)
+                vfs_sync();
+        }
+        // nothing more is taken, and what can be read is read still
+        CHECK(vfs_statfs("/mnt", &st) == 0 && (st.flags & PIMIX_MS_RDONLY));
+        CHECK(put_file("/mnt/last", data, 10, 10) == -EROFS && file_is("/mnt/before", data, 60000));
+        CHECK(vfs_mount_at(NULL, "/mnt", NULL, PIMIX_MS_REMOUNT, NULL) == -EROFS);
+        vfs_umount("/mnt");
+        writes_left = -1;
+        blockdev_changed(&ram, disk_sectors);
+        CHECK(fsck_in_use());
+        CHECK(mount_image(0) == 0 && file_is("/mnt/before", data, 60000));
+        for (unsigned f = 0; f < made; f++) {
+            if (!stable[f].size)
+                continue;
+            stable_data(&stable[f], data);
+            sprintf(path, "/mnt/c/s/%u", stable[f].number);
+            CHECK(file_is(path, data, stable[f].size));
+        }
+        CHECK(vfs_umount("/mnt") == 0 && fsck_ok());
+    }
+}
+
+// Records changed at random: whatever is then written ends with an error at worst.
+static void test_hurt(unsigned which)
+{
+    static struct stable stable[200];
+    uint8_t *start;
+    size_t size;
+    unsigned refused = 0, stopped = 0;
+
+    kind = written[which].kind;
+    snprintf(image, sizeof image, "%s/hurt%u.img", work, which);
+    make_image(written[which].options, written[which].megabytes / 2, NULL);
+    size = (size_t)disk_sectors * SECTOR_SIZE;
+    start = malloc(size);
+    unsigned made = 0;
+    CHECK(mount_image(0) == 0);
+    was_read = calloc(1, disk_sectors);
+    busy(150, stable, &made);
+    CHECK(vfs_umount("/mnt") == 0 && mount_image(0) == 0 && vfs_umount("/mnt") == 0);
+    memcpy(start, disk, size);
+    damaged = 1;
+    for (unsigned t = 0; t < 120; t++) {
+        struct pimix_statfs st;
+
+        memcpy(disk, start, size);
+        for (unsigned n = 1 + rnd(6); n;) {
+            uint32_t at = rnd(disk_sectors);
+
+            // where something was read that is not empty
+            if ((!was_read[at] && rnd(5000)) || (at < 32 && rnd(20)))
+                continue;
+            disk[(size_t)at * SECTOR_SIZE + rnd(rnd(2) ? 64 : SECTOR_SIZE)] ^= (uint8_t)(1 + rnd(255));
+            n--;
+        }
+        blockdev_changed(&ram, disk_sectors);
+        if (mount_image(0)) {
+            refused++;
+            continue;
+        }
+        made = 0;
+        busy(60, stable, &made);
+        CHECK(vfs_statfs("/mnt", &st) == 0);
+        stopped += (st.flags & PIMIX_MS_RDONLY) != 0;
+        vfs_umount("/mnt");
+        CHECK(!ram.mounted);
+    }
+    damaged = 0;
+    if (getenv("EXT4_VERBOSE"))
+        printf("%s %s: of 120 damaged, %u refused and %u stopped\n", written[which].kind, written[which].options, refused, stopped);
+    free(was_read);
+    was_read = NULL;
+    free(start);
+}
+
+static void test_written(long live, unsigned first, unsigned step, void (*test)(unsigned which))
+{
+    for (unsigned i = first; i < WRITTEN; i += step) {
+        int failures = check_failures;
+
+        test(i);
+        CHECK(blocks_live == live);
+        if (check_failures != failures)
+            printf("the failures above are with mke2fs -t %s %s\n", written[i].kind, written[i].options);
+    }
+    kind = "ext2";
+}
+
+static void written_all(unsigned which)
+{
+    kind = written[which].kind;
+    snprintf(image, sizeof image, "%s/written%u.img", work, which);
+    make_image(written[which].options, written[which].megabytes, "tree");
+    // e2fsck gives the tree's directories an index, as Linux would
+    CHECK(sh("/usr/sbin/e2fsck -f -y -D %s > /dev/null 2>&1; test $? -le 1", image) == 0);
+    image_load();
+    test_writing(written[which].block_size, 1);
+    test_ext4_writing(written[which].block_size);
+    test_random(1000);
+}
+
+static void cut_all(unsigned which)
+{
+    const char *cuts = getenv("EXT4_CUTS");
+
+    if (BCACHE_PIECES >= 64 && !strstr(written[which].options, "^has_journal"))
+        test_cuts(which, cuts ? (unsigned)atoi(cuts) : 60);
+}
+
+static void failing_all(unsigned which)
+{
+    if (BCACHE_PIECES >= 64 && !strstr(written[which].options, "^has_journal"))
+        test_failing(which);
+}
+
 static void test_ext4(long live)
 {
     static const struct {
@@ -1421,7 +1968,6 @@ static void test_ext4(long live)
 
     CHECK(~crc32c(~0u, "123456789", 9) == 0xe3069283u && crc16(0, "123456789", 9) == 0xbb3d);
     kind = "ext4";
-    make_tree4();
     for (unsigned i = 0; i < sizeof kinds / sizeof kinds[0]; i++) {
         int failures = check_failures;
 
@@ -1448,11 +1994,10 @@ static void test_ext4(long live)
             printf("the failures above are with mke2fs -t ext4 %s\n", kinds[i].options);
     }
     test_ext4_refusals();
-    free(pieces);
     kind = "ext2";
 }
 
-int main(int argc, char *argv[])
+static void test_ext2(long live)
 {
     static const struct {
         const char *options;
@@ -1465,26 +2010,7 @@ int main(int argc, char *argv[])
         { "-b 2048 -I 256 -O ^filetype,^sparse_super,^resize_inode,^dir_index,^ext_attr", 16, 2048, 1 },
         { "-r 0 -b 1024", 16, 1024, 0 },
     };
-    void *memory = aligned_alloc(PMEM_PAGE_SIZE, PAGES * PMEM_PAGE_SIZE);
-    long live;
 
-    if (argc < 3) {
-        fprintf(stderr, "usage: test_ext2 IGNORED DIRECTORY\n");
-        return 2;
-    }
-    work = argv[2];
-    pmem_init((uintptr_t)memory, PAGES * PMEM_PAGE_SIZE);
-    vfs_init();
-    CHECK(vfs_mount(tmpfs_create(), "/") == 0);
-    CHECK(dev_init() == 0);
-    CHECK(bcache_init() == 0);
-    CHECK(blockdev_register(&ram) == 0);
-    CHECK(vfs_register_fs(&ext4_type) == 0);
-    CHECK(vfs_register_fs(&ext2_type) == 0);
-    CHECK(vfs_mkdirat(CWD, "/mnt", 0755) == 0);
-    live = blocks_live;
-
-    make_tree();
     for (unsigned i = 0; i < sizeof kinds / sizeof kinds[0]; i++) {
         int failures = check_failures;
 
@@ -1499,14 +2025,93 @@ int main(int argc, char *argv[])
     }
     test_full();
     test_refusals();
-    CHECK(blocks_live == live);
-    test_ext4(live);
-    test_journal(live);
-    CHECK(blocks_live == live);
+}
+
+static void test_written_1(long live)
+{
+    test_written(live, 0, 2, written_all);
+}
+
+static void test_written_2(long live)
+{
+    test_written(live, 1, 2, written_all);
+}
+
+static void test_changing(long live)
+{
+    test_written(live, 0, 1, test_ext4_changing);
+}
+
+static void test_cuts_1(long live)
+{
+    test_written(live, 0, 2, cut_all);
+}
+
+static void test_cuts_2(long live)
+{
+    test_written(live, 1, 2, cut_all);
+}
+
+static void test_hurt_all(long live)
+{
+    test_written(live, 0, 1, test_hurt);
+}
+
+static void test_no_writes(long live)
+{
+    test_written(live, 0, 1, failing_all);
+}
+
+int main(int argc, char *argv[])
+{
+    // each has nothing to do with the others, so that they can be run at the same time
+    static const struct {
+        const char *name;
+        void (*test)(long live);
+    } parts[] = {
+        { "ext2", test_ext2 },           { "reading", test_ext4 },        { "journal", test_journal },
+        { "written1", test_written_1 },  { "written2", test_written_2 },  { "changing", test_changing },
+        { "cuts1", test_cuts_1 },        { "cuts2", test_cuts_2 },        { "failing", test_no_writes },
+        { "hurt", test_hurt_all },
+    };
+    void *memory = aligned_alloc(PMEM_PAGE_SIZE, PAGES * PMEM_PAGE_SIZE);
+    char said[40] = "ext2";
+    long live;
+
+    if (argc < 3) {
+        fprintf(stderr, "usage: test_ext2 IGNORED DIRECTORY [PART]\n");
+        return 2;
+    }
+    work = argv[2];
+    if (getenv("EXT2_SEED"))
+        random_state = 12345 + (uint32_t)atoi(getenv("EXT2_SEED")) * 7919;
+    pmem_init((uintptr_t)memory, PAGES * PMEM_PAGE_SIZE);
+    vfs_init();
+    CHECK(vfs_mount(tmpfs_create(), "/") == 0);
+    CHECK(dev_init() == 0);
+    CHECK(bcache_init() == 0);
+    CHECK(blockdev_register(&ram) == 0);
+    CHECK(vfs_register_fs(&ext4_type) == 0);
+    CHECK(vfs_register_fs(&ext2_type) == 0);
+    CHECK(vfs_mkdirat(CWD, "/mnt", 0755) == 0);
+    live = blocks_live;
+
+    make_tree();
+    make_tree4();
+    for (unsigned i = 0; i < sizeof parts / sizeof parts[0]; i++) {
+        if (argc > 3 && strcmp(argv[3], parts[i].name) != 0)
+            continue;
+        parts[i].test(live);
+        CHECK(blocks_live == live);
+        if (argc > 3)
+            snprintf(said, sizeof said, "ext2 (%s)", parts[i].name);
+    }
 
     for (int i = 0; i < SLOTS; i++)
         free(model[i].data);
+    free(writes);
+    free(pieces);
     free(disk);
     free(memory);
-    return check_result("ext2");
+    return check_result(said);
 }

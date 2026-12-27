@@ -19,6 +19,8 @@ class Plus2W:
     serial_waits = False
     adc_pin = 42
     button = supply_voltage = trials = True
+    # whether a file system with a journal is written through it
+    journal = True
     large_shell = True
     greeting = "Welcome to Pimix.\n"
 
@@ -30,6 +32,7 @@ class Pico2W:
     serial_waits = True
     adc_pin = 28
     button = supply_voltage = trials = False
+    journal = False
     large_shell = False
     greeting = "\nPress Enter for a shell.\n\nWelcome to Pimix.\n"
 

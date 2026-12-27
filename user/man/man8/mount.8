@@ -39,15 +39,28 @@ Only root can mount.
 .Pp
 The kinds of file system are
 .Cm ext2 ,
-in which Pimix keeps its files;
+in which Pimix keeps its files, and which ext3 is mounted as;
 .Cm ext4 ,
-Linux's usual one, which Pimix can read and not write;
+Linux's usual one;
 .Cm vfat ,
 which is FAT16 and FAT32 with long file names; and
 .Cm tmpfs ,
 which keeps its files in memory and needs no device.
 A file on a FAT file system has no owner or mode of its own: all of it is
 root's, readable by everyone and writable by root.
+.Pp
+On the Pico Plus 2 W, changes to an ext3 or ext4 file system go through its
+journal, so that it is whole again after a loss of power as soon as it is
+mounted.
+What was written in the last few seconds may be missing, unless
+.Ic sync
+had been run.
+The Pico 2 W has too little memory for that: it writes them as it does ext2,
+and
+.Xr fsck.ext2 8
+has to check them after a loss of power.
+One with features that Pimix can read but not write has to be mounted with
+.Fl r .
 .Pp
 The options are:
 .Bl -tag -width Ds

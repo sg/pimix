@@ -61,36 +61,48 @@ else
     echo "fat: left out, since mkfs.fat and fsck.fat (dosfstools) are not installed"
 fi
 
-# each test is listed with the kernel sources it needs; one with @ is a source of the tests'.
-# Each is given the boot archive and a directory to keep files of its own in.
+# Each test is listed with the kernel sources it needs; one with @ is a source of the tests'. After a
+# colon come the parts it can be run in, if any. Each is given the boot archive and a directory to keep
+# files in. As many run at the same time as there are processors, each with its output kept
+# until the ones before it are done.
 while read -r name sources; do
     if [ "$name" = test_fat ] && [ $fat = 0 ]; then
         continue
     fi
     paths=""
+    parts=all
     for source in $sources; do
         case $source in
+        :*) parts=$(echo "${source#:}" | tr , ' ') ;;
         @*) paths="$paths $here/${source#@}" ;;
         *) paths="$paths $repo/kernel/$source" ;;
         esac
     done
-    # all at the same time, each with its output kept until the ones before it are done
-    {
-        ${CC:-cc} $flags -o "$work/$name" "$here/$name.c" "$here/stubs.c" $paths &&
-            "$work/$name" "$work/boot.img" "$work" && : > "$work/$name.ok"
-    } > "$work/$name.out" 2>&1 &
-    names="$names $name"
+    echo "${CC:-cc} $flags -o $work/$name $here/$name.c $here/stubs.c $paths > $work/$name.log 2>&1" > "$work/$name.build"
+    for part in $parts; do
+        run=$name-$part
+        if [ "$part" = all ]; then
+            args="$work"
+        else
+            mkdir "$work/$run"
+            args="$work/$run $part"
+        fi
+        echo "cat $work/$name.log; $work/$name $work/boot.img $args && : > $work/$run.ok" > "$work/$run.run"
+        names="$names $run"
+    done
 done <<LIST
 test_heap core/heap.c
 test_pmem core/pmem.c
 test_timer core/timer.c
 test_vfs @fs_stubs.c core/pmem.c fs/vfs.c fs/tmpfs.c fs/dev.c fs/logdev.c fs/pipe.c fs/bootfs.c block/block.c block/bcache.c
 test_block @fs_stubs.c core/pmem.c fs/vfs.c fs/tmpfs.c fs/dev.c fs/pipe.c block/block.c block/bcache.c
-test_ext2 @fs_stubs.c core/pmem.c fs/vfs.c fs/tmpfs.c fs/dev.c fs/pipe.c block/block.c block/bcache.c core/crc.c fs/journal.c fs/ext2.c
+test_ext2 :ext2,reading,journal,written1,written2,changing,cuts1,cuts2,failing,hurt @fs_stubs.c core/pmem.c fs/vfs.c fs/tmpfs.c fs/dev.c fs/pipe.c block/block.c block/bcache.c core/crc.c fs/journal.c fs/txn.c fs/ext2.c
 test_fat @fs_stubs.c core/pmem.c fs/vfs.c fs/tmpfs.c fs/dev.c fs/pipe.c fs/fat.c block/block.c block/bcache.c
 test_tty tty/tty.c
 LIST
-wait
+jobs=$(getconf _NPROCESSORS_ONLN 2> /dev/null || echo 2)
+printf '%s\n' "$work"/*.build | xargs -n 1 -P "$jobs" sh || status=1
+printf '%s\n' "$work"/*.run | xargs -n 1 -P "$jobs" sh -c 'sh "$0" > "${0%.run}.out" 2>&1' || status=1
 for name in $names; do
     cat "$work/$name.out"
     [ -e "$work/$name.ok" ] || status=1
