@@ -23,6 +23,8 @@
 
 // Longest wait for the radio between looks at whether it wants to be let sleep.
 #define SLEEP_CHECK_MS 50
+// where the boards made without a radio have their light, which is one of the radio's pins on the others
+#define PLAIN_LED_PIN 25
 
 static struct waitq wake = WAITQ_INIT(wake);
 // the radio has asked for attention, or the driver has asked to be run
@@ -119,6 +121,20 @@ uint32_t storage_read_blocks(uint8_t *dest, uint32_t block_num, uint32_t num_blo
     return 0;
 }
 
+// Lets go of the radio's pins, which a board made without one has wired to other things.
+static void no_radio(void)
+{
+    static const uint8_t used[] = { CYW43_PIN_WL_REG_ON, CYW43_PIN_WL_DATA_OUT, CYW43_PIN_WL_CLOCK };
+
+    gpio_set_irq_enabled(CYW43_PIN_WL_HOST_WAKE, GPIO_IRQ_LEVEL_HIGH, false);
+    for (unsigned i = 0; i < sizeof used; i++) {
+        gpio_init(used[i]);
+        gpio_disable_pulls(used[i]);
+    }
+    gpio_init(PLAIN_LED_PIN);
+    gpio_set_dir(PLAIN_LED_PIN, GPIO_OUT);
+}
+
 static void radio_task(void *arg)
 {
     (void)arg;
@@ -131,13 +147,15 @@ static void radio_task(void *arg)
 
     // the driver marks the interface as up only if the radio took its firmware and answered
     working = (cyw43_state.itf_state >> CYW43_ITF_STA) & 1;
+    if (!working)
+        no_radio();
     net_unlock();
     started = 1;
     waitq_wake_all(&starting);
     // said only when it fails: a message here would land in the middle of whatever is on the
     // terminals, some seconds after the system has started
     if (!working)
-        kprintf("wlan0: the radio does not answer\n");
+        kprintf("wlan0: no radio was found\n");
 
     for (;;) {
         uint32_t state = irq_save();
@@ -462,7 +480,7 @@ static int wlan_ioctl(struct file *f, unsigned long request, void *arg)
 
 static const struct file_ops wlan_ops = { .ioctl = wlan_ioctl };
 
-// The light on the processor's board is wired to the radio and not to the processor.
+// The light on the processor's board is wired to the radio, if there is one, and not to the processor.
 static uint8_t led_on;
 
 static long led_read(struct file *f, void *buf, size_t n)
@@ -478,15 +496,17 @@ static long led_write(struct file *f, const void *buf, size_t n)
 
     if (err)
         return err;
-    if (!working)
-        return -ENODEV;
     if (!n || (text[0] != '0' && text[0] != '1'))
         return -EINVAL;
-    net_lock();
-    err = cyw43_gpio_set(&cyw43_state, CYW43_WL_GPIO_LED_PIN, text[0] == '1');
-    net_unlock();
-    if (err)
-        return -EIO;
+    if (working) {
+        net_lock();
+        err = cyw43_gpio_set(&cyw43_state, CYW43_WL_GPIO_LED_PIN, text[0] == '1');
+        net_unlock();
+        if (err)
+            return -EIO;
+    } else {
+        gpio_put(PLAIN_LED_PIN, text[0] == '1');
+    }
     led_on = text[0] == '1';
     return (long)n;
 }

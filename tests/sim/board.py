@@ -21,6 +21,9 @@ class Plus2W:
     button = supply_voltage = trials = True
     # whether a file system with a journal is written through it
     journal = True
+    # what has picocalc-sim be the board that is made without a radio: it knows the Pico 2, but not the
+    # Pico Plus 2
+    without_radio = ("--no-wifi",)
     large_shell = True
     greeting = "Welcome to Pimix.\n"
 
@@ -33,6 +36,7 @@ class Pico2W:
     adc_pin = 28
     button = supply_voltage = trials = False
     journal = False
+    without_radio = ("--board", "pico2")
     large_shell = False
     greeting = "\nPress Enter for a shell.\n\nWelcome to Pimix.\n"
 

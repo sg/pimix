@@ -24,7 +24,7 @@ import urllib.error
 import urllib.request
 
 from cards import ext2, ext2_file, partitioned
-from board import BUILD
+from board import BOARD, BUILD
 from simulator import COLOURS, UF2, Simulator
 
 SYSTEM_UF2 = os.path.join(BUILD, "tests", "system", "system_test.uf2")
@@ -153,17 +153,47 @@ class RadioTest(NetworkCase):
 
 
 class NoRadioTest(NetworkCase):
-    def start(self, card=None, extra=()):
-        super().start(card, ("--no-wifi",))
+    KEYBOARD = True
 
-    def test_a_radio_that_does_not_answer(self):
+    def start(self, card=None, extra=()):
+        super().start(card, BOARD.without_radio)
+
+    def pin(self, number):
+        """Whether the processor drives a pin, and how."""
+        directory = tempfile.mkdtemp(prefix="pimix-pins-")
+        self.addCleanup(shutil.rmtree, directory, ignore_errors=True)
+        values = []
+        # the registers GPIO_OUT and GPIO_OE
+        for address in ("d0000010", "d0000030"):
+            path = os.path.join(directory, address)
+            self.sim.script(f"debug dump {path} {address} 4")
+            deadline = time.monotonic() + 10
+            found = None
+            while not found:
+                self.assertLess(time.monotonic(), deadline, self.sim.log)
+                time.sleep(0.1)
+                if os.path.exists(path):
+                    with open(path) as f:
+                        found = re.search(rf"(?mi)^\W*(?:0x)?{address}\W+((?:[0-9a-f]{{2}} ?){{4}})", f.read())
+            values.append(int.from_bytes(bytes.fromhex(found.group(1)), "little") >> number & 1)
+        return tuple(values)
+
+    def test_a_board_without_a_radio(self):
         # which takes the kernel until after the first prompt to find out
         deadline = time.monotonic() + 60
-        while self.command("wifi; echo $?") != "the radio does not answer\n1\n":
+        while self.command("wifi; echo $?") != "no radio was found\n1\n":
             self.assertLess(time.monotonic(), deadline)
             time.sleep(0.5)
-        self.assertIn("wlan0: the radio does not answer\n", self.command("dmesg"))
-        self.assertEqual(self.command("wifi scan"), "wifi: the radio does not answer\n")
+        self.assertIn("wlan0: no radio was found\n", self.command("dmesg"))
+        self.assertEqual(self.command("wifi scan"), "wifi: no radio was found\n")
+        # the light is on a pin of the processor
+        self.assertEqual(self.pin(25), (0, 1))
+        self.assertEqual(self.command("cat /dev/led; echo 1 > /dev/led; cat /dev/led"), "0\n1\n")
+        self.assertEqual(self.pin(25), (1, 1))
+        self.assertEqual(self.command("echo 0 > /dev/led; cat /dev/led"), "0\n")
+        self.assertEqual(self.pin(25), (0, 1))
+        # and what else the radio would be wired to is left alone
+        self.assertEqual([self.pin(n)[1] for n in (23, 24, 29)], [0, 0, 0])
         self.assertEqual(self.command("ifconfig"), "lo     127.0.0.1  mask 255.0.0.0\n")
         # the machine's own address needs no radio
         self.assertIn("1 sent, 1 received", self.command("ping -c 1 127.0.0.1"))

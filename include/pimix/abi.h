@@ -571,7 +571,7 @@ struct pimix_wifi_join {
 #define PIMIX_WIFI_UP       3
 
 struct pimix_wifi_status {
-    // one of PIMIX_WIFI_DOWN and the rest, or -1 if the radio does not answer
+    // one of PIMIX_WIFI_DOWN and the rest, or -1 if no radio was found
     int32_t state;
     char ssid[PIMIX_WIFI_SSID_MAX + 1];
     uint8_t mac[6];

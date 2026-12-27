@@ -37,7 +37,7 @@ static int usage(void)
 static int failed(const char *what)
 {
     if (errno == ENODEV)
-        fprintf(stderr, "wifi: the radio does not answer\n");
+        fprintf(stderr, "wifi: no radio was found\n");
     else
         fprintf(stderr, "wifi: %s: %s\n", what, strerror(errno));
     return 1;
@@ -51,7 +51,7 @@ static int show(int fd)
     if (ioctl(fd, PIMIX_WIFI_STATUS, &st) < 0)
         return failed("status");
     if (st.state < 0) {
-        printf("the radio does not answer\n");
+        printf("no radio was found\n");
         return 1;
     }
     if (st.state == PIMIX_WIFI_DOWN)
