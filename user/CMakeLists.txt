@@ -41,14 +41,21 @@ add_custom_command(OUTPUT ${SSH_PROGRAMS}
     COMMENT "Building ssh and scp for Pimix"
     VERBATIM)
 
-# Pimix's own small programs, each of one source file.
+# The check of a file system writes its journal back with the kernel's code for that.
+set(FSCK_SHARED ${CMAKE_SOURCE_DIR}/kernel/fs/journal.c ${CMAKE_SOURCE_DIR}/kernel/core/crc.c)
+pimix_program(FSCK_FILE fsck.ext2 ${CMAKE_CURRENT_LIST_DIR}/bin/fsck.ext2.c ${FSCK_SHARED}
+    HEADERS ${CMAKE_CURRENT_LIST_DIR}/bin/ext2.h ${CMAKE_SOURCE_DIR}/kernel/fs/journal.h
+            ${CMAKE_SOURCE_DIR}/kernel/core/crc.h
+    OPTIONS -I${CMAKE_SOURCE_DIR}/kernel)
+
+# Pimix's other small programs, each of one source file.
 file(GLOB BIN_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/bin/*.c)
 file(GLOB BIN_HEADERS CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/bin/*.h)
 set(BIN_FILES)
 foreach(source ${BIN_SOURCES})
     # a program's name may have a dot of its own, as mkfs.ext2 has
     get_filename_component(name ${source} NAME_WLE)
-    if(name IN_LIST PIMIX_LEFT_OUT)
+    if(name IN_LIST PIMIX_LEFT_OUT OR name STREQUAL "fsck.ext2")
         continue()
     endif()
     pimix_program(file ${name} ${source} HEADERS ${BIN_HEADERS})
@@ -87,9 +94,9 @@ set(EMPTY_DIRECTORIES --dir dev --dir home --dir mnt/fat --dir mnt/ram --dir mnt
     --mode etc/shadow=600 --mode bin/su=4755 --mode bin/passwd=4755)
 add_custom_command(OUTPUT ${PIMIX_BOOTFS}
     COMMAND ${CMAKE_CURRENT_LIST_DIR}/stage.sh ${STAGE} ${CMAKE_CURRENT_LIST_DIR}/root ${PIMIX_BOARD_DIR}
-            ${SBASE_DIR}/bin ${SH_FILE} ${KILO_FILE} ${INIT_FILE} ${TLS_FILE} ${SSH_PROGRAMS} ${BIN_FILES}
+            ${SBASE_DIR}/bin ${SH_FILE} ${KILO_FILE} ${INIT_FILE} ${TLS_FILE} ${SSH_PROGRAMS} ${FSCK_FILE} ${BIN_FILES}
     COMMAND ${CMAKE_SOURCE_DIR}/tools/mkbootfs -o ${PIMIX_BOOTFS} ${EMPTY_DIRECTORIES} ${STAGE}
-    DEPENDS ${SH_FILE} ${KILO_FILE} ${INIT_FILE} ${TLS_FILE} ${AUTHORITIES} ${SSH_PROGRAMS} ${BIN_FILES} ${SBASE_STAMP} ${ROOT_FILES} ${CMAKE_CURRENT_LIST_DIR}/stage.sh
+    DEPENDS ${SH_FILE} ${KILO_FILE} ${INIT_FILE} ${TLS_FILE} ${AUTHORITIES} ${SSH_PROGRAMS} ${FSCK_FILE} ${BIN_FILES} ${SBASE_STAMP} ${ROOT_FILES} ${CMAKE_CURRENT_LIST_DIR}/stage.sh
             ${CMAKE_CURRENT_LIST_DIR}/on-card ${PIMIX_BOARD_DIR}/memory ${PIMIX_BOARD_DIR}/board.cmake ${CMAKE_SOURCE_DIR}/tools/chmem ${CMAKE_SOURCE_DIR}/tools/mkbootfs
     VERBATIM)
 add_custom_target(pimix_bootfs DEPENDS ${PIMIX_BOOTFS})

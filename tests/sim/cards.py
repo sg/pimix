@@ -4,9 +4,10 @@ import os
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 
-from board import BUILD
+from board import BUILD, REPO
 
 SECTOR = 512
 # where partitioning tools put the first partition: 1 MB in
@@ -53,6 +54,24 @@ def ext2(path, partition, tree=None, options=(), marked=True, kind="ext2"):
     if tree:
         command += ["-d", tree]
     subprocess.run(command + [path, f"{count // 2}k"], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def cut_off(path, partition, tree, commands, kind="ext4"):
+    """Makes a file system in a partition whose power went after debugfs's commands had changed it,
+    but with the changes in the journal alone."""
+    with tempfile.TemporaryDirectory() as work:
+        before, after, result = (os.path.join(work, name) for name in ("before", "after", "result"))
+        subprocess.run(["/usr/sbin/mke2fs", "-q", "-F", "-t", kind, "-d", tree, before, f"{partition[1] // 2}k"],
+                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        shutil.copy(before, after)
+        subprocess.run(["/usr/sbin/debugfs", "-w", "-f", "-", after], input=commands, text=True, check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        sums = ["--csum", "3", "--bits64"] if kind == "ext4" else ["--csum", "0"]
+        subprocess.run([sys.executable, os.path.join(REPO, "tests", "tools", "journal.py"), before, after, result, *sums],
+                       check=True, stdout=subprocess.DEVNULL)
+        with open(path, "r+b") as image, open(result, "rb") as made:
+            image.seek(partition[0] * SECTOR)
+            shutil.copyfileobj(made, image)
 
 
 def with_programs(directory):

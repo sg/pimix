@@ -1,9 +1,11 @@
 #ifndef PIMIX_USER_BIN_EXT2_H
 #define PIMIX_USER_BIN_EXT2_H
 
+#include <stddef.h>
 #include <stdint.h>
 
-// The ext2 file system as it lies on a device, for mkfs.ext2 and fsck.ext2. Every number is
+// The ext2 file system as it lies on a device, with what ext3 and ext4 add to it, for mkfs.ext2 and
+// fsck.ext2. Every number is
 // little-endian, as the processors these programs are built for are, so the structures are
 // read and written as they stand.
 
@@ -39,11 +41,25 @@
 #define EXT2_COMPAT_EXT_ATTR      0x0008
 #define EXT2_COMPAT_RESIZE_INODE  0x0010
 #define EXT2_COMPAT_DIR_INDEX     0x0020
+#define EXT4_COMPAT_SPARSE_SUPER2 0x0200
+#define EXT4_COMPAT_ORPHAN_FILE   0x1000
 #define EXT2_INCOMPAT_FILETYPE    0x0002
 #define EXT2_RO_COMPAT_SPARSE     0x0001
 #define EXT2_RO_COMPAT_LARGE_FILE 0x0002
+#define EXT4_INCOMPAT_RECOVER     0x0004
+#define EXT4_INCOMPAT_EXTENTS     0x0040
+#define EXT4_INCOMPAT_64BIT       0x0080
+#define EXT4_INCOMPAT_FLEX_BG     0x0200
+#define EXT4_INCOMPAT_CSUM_SEED   0x2000
+#define EXT4_RO_COMPAT_HUGE_FILE  0x0008
+#define EXT4_RO_COMPAT_GDT_CSUM   0x0010
+#define EXT4_RO_COMPAT_DIR_NLINK  0x0020
+#define EXT4_RO_COMPAT_EXTRA_SIZE 0x0040
+#define EXT4_RO_COMPAT_META_CSUM  0x0400
+#define EXT4_RO_COMPAT_ORPHANS    0x10000
 
 #define EXT2_INDEX_FL       0x00001000
+#define EXT4_HUGE_FILE_FL   0x00040000
 #define EXT4_EXTENTS_FL     0x00080000
 #define EXT4_INLINE_DATA_FL 0x10000000
 
@@ -66,6 +82,17 @@
 #define EXT2_S_IFLNK 0120000
 
 #define EXT2_EA_MAGIC 0xea020000u
+
+// what is not written yet of a group: its map of inodes, its map of blocks; and whether all of its
+// inodes have been
+#define EXT4_BG_INODE_UNINIT 1
+#define EXT4_BG_BLOCK_UNINIT 2
+#define EXT4_BG_INODE_ZEROED 4
+
+#define EXT4_EXTENT_MAGIC   0xf30a
+// a longer extent has blocks that were never written, and is this much shorter
+#define EXT4_EXTENT_LEN_MAX 32768u
+#define EXT4_ORPHAN_MAGIC   0x0b10ca04u
 
 struct ext2_super {
     uint32_t inodes_count;
@@ -112,11 +139,27 @@ struct ext2_super {
     uint32_t last_orphan;
     uint32_t hash_seed[4];
     uint8_t def_hash_version;
-    uint8_t pad[3];
+    uint8_t journal_backup_type;
+    uint16_t desc_size;
     uint32_t default_mount_opts;
     uint32_t first_meta_bg;
     uint32_t mkfs_time;
-    uint8_t reserved[756];
+    uint32_t journal_blocks[17];
+    uint32_t blocks_count_high;
+    uint32_t r_blocks_count_high;
+    uint32_t free_blocks_count_high;
+    uint8_t reserved1[25];
+    uint8_t checksum_type;
+    uint8_t reserved2[202];
+    uint32_t user_quota_inum;
+    uint32_t group_quota_inum;
+    uint8_t reserved5[36];
+    uint32_t project_quota_inum;
+    uint32_t checksum_seed;
+    uint8_t reserved3[12];
+    uint32_t orphan_file_inum;
+    uint8_t reserved4[376];
+    uint32_t checksum;
 };
 
 struct ext2_group {
@@ -126,11 +169,28 @@ struct ext2_group {
     uint16_t free_blocks_count;
     uint16_t free_inodes_count;
     uint16_t used_dirs_count;
-    // these two are ext4's, and e2fsck wants them zero in ext2
+    // these are ext4's, and e2fsck wants them zero in ext2
     uint16_t flags;
-    uint32_t reserved[2];
+    uint32_t exclude_bitmap;
+    uint16_t block_bitmap_csum;
+    uint16_t inode_bitmap_csum;
     uint16_t itable_unused;
     uint16_t checksum;
+};
+
+// The upper halves of the numbers above, where descriptors have 64 bytes.
+struct ext4_group_high {
+    uint32_t block_bitmap;
+    uint32_t inode_bitmap;
+    uint32_t inode_table;
+    uint16_t free_blocks_count;
+    uint16_t free_inodes_count;
+    uint16_t used_dirs_count;
+    uint16_t itable_unused;
+    uint32_t exclude_bitmap;
+    uint16_t block_bitmap_csum;
+    uint16_t inode_bitmap_csum;
+    uint32_t reserved;
 };
 
 struct ext2_inode {
@@ -153,7 +213,36 @@ struct ext2_inode {
     // the high half of a regular file's size
     uint32_t dir_acl;
     uint32_t faddr;
-    uint8_t osd2[12];
+    uint16_t blocks_high;
+    uint16_t file_acl_high;
+    uint16_t uid_high;
+    uint16_t gid_high;
+    uint16_t checksum_low;
+    uint16_t reserved;
+};
+
+// The tree of extents, of which each node begins with the first of these and goes on with runs of
+// blocks, if its depth is 0, or with other nodes.
+struct ext4_extent_head {
+    uint16_t magic;
+    uint16_t entries;
+    uint16_t max;
+    uint16_t depth;
+    uint32_t generation;
+};
+
+struct ext4_extent {
+    uint32_t block;
+    uint16_t len;
+    uint16_t start_high;
+    uint32_t start;
+};
+
+struct ext4_extent_index {
+    uint32_t block;
+    uint32_t node;
+    uint16_t node_high;
+    uint16_t unused;
 };
 
 struct ext2_dirent {
@@ -169,10 +258,16 @@ struct ext2_ea_header {
     uint32_t refcount;
     uint32_t blocks;
     uint32_t hash;
+    uint32_t checksum;
 };
 
 _Static_assert(sizeof(struct ext2_super) == EXT2_SUPER_SIZE, "superblock layout");
-_Static_assert(sizeof(struct ext2_group) == 32, "group descriptor layout");
+_Static_assert(offsetof(struct ext2_super, desc_size) == 0xfe && offsetof(struct ext2_super, checksum_type) == 0x175 &&
+                   offsetof(struct ext2_super, checksum_seed) == 0x270 &&
+                   offsetof(struct ext2_super, user_quota_inum) == 0x240 &&
+                   offsetof(struct ext2_super, orphan_file_inum) == 0x280,
+               "superblock layout");
+_Static_assert(sizeof(struct ext2_group) == 32 && sizeof(struct ext4_group_high) == 32, "group descriptor layout");
 _Static_assert(sizeof(struct ext2_inode) == EXT2_OLD_INODE_SIZE, "inode layout");
 
 // The room an entry with a name of n bytes takes in a directory.

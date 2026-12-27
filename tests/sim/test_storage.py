@@ -10,7 +10,7 @@ import tempfile
 import time
 import unittest
 
-from cards import SECTOR, check_ext2, check_fat, ext2, ext2_file, ext2_state, fat, have_dosfstools, partitioned
+from cards import SECTOR, check_ext2, check_fat, cut_off, ext2, ext2_file, ext2_state, fat, have_dosfstools, partitioned
 from board import BUILD
 from simulator import REPO, UF2, Simulator
 
@@ -317,6 +317,12 @@ class Ext2Test(CardCase):
         self.assertEqual(ext2_state(self.image, self.second), "clean")
 
     def test_the_largest_partition_checked_at_start(self):
+        self.check_the_largest("ext2", "rw")
+
+    def test_the_largest_ext4_partition_checked_at_start(self):
+        self.check_the_largest("ext4", "ro")
+
+    def check_the_largest(self, kind, how):
         """512 MB in blocks of 1 KB is what fsck.ext2 has the memory for on every board."""
         big, tree = os.path.join(self.dir, "big.img"), os.path.join(self.dir, "tree")
         for i in range(8000):
@@ -325,7 +331,7 @@ class Ext2Test(CardCase):
             with open(os.path.join(tree, f"d{i // 100}", f"f{i}"), "w") as f:
                 f.write(str(i))
         partition = partitioned(big, megabytes=40 + 513)[1]
-        ext2(big, partition, tree, ("-b", "1024", "-i", "4096"))
+        ext2(big, partition, tree, ("-b", "1024", "-i", "4096"), kind=kind)
         # the state in the superblock says that it was not unmounted
         with open(big, "r+b") as image:
             image.seek(partition[0] * SECTOR + 1024 + 58)
@@ -333,9 +339,28 @@ class Ext2Test(CardCase):
         self.sim = Simulator(UF2, card=big, terminal=True, args=("--fast",))
         self.addCleanup(self.sim.close)
         boot = self.sim.expect(r"(?ms)(.*)" + PROMPT, timeout=120).group(1)
-        self.assertRegex(boot, r"(?m)^/dev/sd0p2: 80\d\d/131072 files, \d+/5\d{5} blocks$")
-        self.assertIn("/dev/sd0p2 on /mnt/sd type ext2 (rw)\n", self.command("mount"))
+        self.assertRegex(boot, r"(?m)^/dev/sd0p2: 80\d\d/131\d\d\d files, \d+/5\d{5} blocks")
+        self.assertIn(f"/dev/sd0p2 on /mnt/sd type {kind} ({how})\n", self.command("mount"), boot)
         self.assertEqual(self.command("cat /mnt/sd/d79/f7999; echo"), "7999\n")
+
+    def test_a_journal_written_back_at_start(self):
+        tree = os.path.join(self.dir, "tree")
+        for name in ("old", "new"):
+            with open(os.path.join(self.dir, name), "w") as f:
+                f.write(f"the {name} one\n" * 1000)
+        shutil.copy(os.path.join(self.dir, "old"), os.path.join(tree, "goes"))
+        for kind in ("ext4", "ext3"):
+            cut_off(self.image, self.second, tree, f"mkdir d\nwrite {self.dir}/new d/comes\nrm goes\n", kind=kind)
+            boot = self.start(self.image)
+            self.assertRegex(boot, r"/dev/sd0p2: was not unmounted; \d+ blocks were written back from its journal\n")
+            self.assertNotIn("damaged", boot)
+            self.assertIn("/dev/sd0p2 on /mnt/sd type " + {"ext4": "ext4 (ro)", "ext3": "ext2 (rw)"}[kind], self.command("mount"))
+            self.assertEqual(self.command("ls -d /mnt/sd/d; ls /mnt/sd/goes"),
+                             "/mnt/sd/d\nls: lstat /mnt/sd/goes: No such file or directory\n")
+            self.assertEqual(self.command("sort -u /mnt/sd/d/comes"), "the new one\n")
+            self.assertEqual(self.command("umount /home; umount /mnt/sd; fsck.ext4 -f /dev/sd0p2 | grep -c :"), "1\n")
+            self.sim.close()
+            self.check_card()
 
     def test_power_lost_during_a_copy(self):
         for wait in (0.05, 0.2, 0.6):

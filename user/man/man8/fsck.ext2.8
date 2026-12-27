@@ -1,18 +1,19 @@
-.Dd December 22, 2026
+.Dd December 27, 2026
 .Dt FSCK.EXT2 8
 .Os Pimix
 .Sh NAME
-.Nm fsck.ext2
-.Nd check and repair an ext2 file system
+.Nm fsck.ext2 ,
+.Nm fsck.ext4
+.Nd check and repair an ext2, ext3 or ext4 file system
 .Sh SYNOPSIS
-.Nm
+.Nm fsck.ext2
 .Op Fl p | Fl y | Fl n
 .Op Fl f
 .Op Fl b Ar superblock
 .Ar device
 .Sh DESCRIPTION
 .Nm
-checks the ext2 file system on
+checks the ext2, ext3 or ext4 file system on
 .Ar device ,
 such as
 .Pa /dev/sd0p2 ,
@@ -20,6 +21,14 @@ and puts right what a loss of power or a card taken out left wrong in it.
 A file system that was unmounted cleanly is passed at a glance unless
 .Fl f
 is given.
+The two programs are the same one.
+.Pp
+If the file system has a journal with changes that a loss of power kept
+from their places, they are written there first.
+That is most often all it needs, and no more is checked unless
+.Fl f
+is given or part of the journal is damaged.
+A journal that cannot be read is taken away, and all is checked.
 .Pp
 The checks are made in the order Linux's
 .Ic e2fsck
@@ -43,9 +52,12 @@ nothing, unless
 or
 .Fl y
 is given.
-A file system with a journal, as ext3 and ext4 have, or with features
+A file system with features
 .Nm
-does not know, is refused.
+does not know, such as encryption or quotas, is refused.
+Those that a PC's
+.Ic mke2fs -t ext4
+gives are known.
 .Pp
 The device must not be mounted, unless
 .Fl n
@@ -61,6 +73,8 @@ which then takes the place of the first: 8193 with blocks of 1024 bytes,
 Check the file system even if it was unmounted cleanly.
 .It Fl n
 Change nothing, and say what is wrong.
+A file system whose journal has to be written back is not looked at any
+further.
 .It Fl p
 Repair everything without asking, and say less.
 .Fl a

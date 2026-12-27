@@ -5,8 +5,11 @@
 #
 #   tests/tools/ext2.sh
 #
+# The kinds of image are tried at the same time, in as many jobs as there are processors.
+#
 # EXT2_SEEDS=20 tries that many power cuts at each of two moments on each kind of image
-# instead of 6.
+# instead of 6. EXT2_KINDS="host1k ext4" tries only those kinds, and EXT2_KEEP=DIRECTORY keeps there
+# what each repair that failed had to begin with.
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
 work=$(mktemp -d)
@@ -20,7 +23,8 @@ done
 flags="-std=c11 -D_XOPEN_SOURCE=700 -Wall -Wextra -Werror -g -O1 -fsanitize=address,undefined"
 flags="$flags -fno-sanitize-recover=undefined"
 ${CC:-cc} $flags -o "$work/mkfs.ext2" "$repo/user/bin/mkfs.ext2.c" || exit 1
-${CC:-cc} $flags -o "$work/fsck.ext2" "$repo/user/bin/fsck.ext2.c" || exit 1
+${CC:-cc} $flags -I "$repo/kernel" -o "$work/fsck.ext2" "$repo/user/bin/fsck.ext2.c" "$repo/kernel/fs/journal.c" \
+    "$repo/kernel/core/crc.c" || exit 1
 mkfs="$work/mkfs.ext2"
 fsck="$work/fsck.ext2"
 # a fault the sanitizers find must not pass for one of fsck's own exit statuses
@@ -39,6 +43,7 @@ fail()
     echo "$1: FAILED"
     echo "    $2"
     status=1
+    [ -z "$EXT2_KEEP" ] || cp --sparse=always before.img "$EXT2_KEEP/$(echo "$1" | tr -c 'a-z0-9\n' -).img" 2> /dev/null
 }
 
 # Whether e2fsck has nothing at all to say against an image.
@@ -166,6 +171,9 @@ noise 3 5000 > small.bin
 noise 4 100 > tiny.bin
 noise 5 600 > attr.bin
 : > empty.bin
+# 400 pieces with gaps between them, for which extents need a tree of two or three levels
+python3 -c 'f = open("gaps.bin", "wb")
+for i in range(400): f.seek(i * 8192); f.write(b"%04d" % i * 256)' || exit 1
 [ "$(stat -c %s big.bin)" = 300000 ] || { echo "ext2.sh: this awk does not write bytes as they are"; exit 1; }
 
 # a directory of several blocks
@@ -257,13 +265,22 @@ base() {
     host1k) truncate -s 40M "$kind.img" && mke2fs -q -F -t ext2 -b 1024 "$kind.img" ;;
     host2k) truncate -s 40M "$kind.img" && mke2fs -q -F -t ext2 -b 2048 "$kind.img" ;;
     host4k) truncate -s 160M "$kind.img" && mke2fs -q -F -t ext2 -b 4096 "$kind.img" ;;
+    # ext3, and ext4 as it is made now, with small blocks, with the newest features and as it was at first
+    ext3) truncate -s 40M "$kind.img" && mke2fs -q -F -t ext3 -b 1024 "$kind.img" ;;
+    ext4) truncate -s 160M "$kind.img" && mke2fs -q -F -t ext4 -b 4096 "$kind.img" ;;
+    ext4small) truncate -s 40M "$kind.img" && mke2fs -q -F -t ext4 -b 1024 "$kind.img" ;;
+    ext4new) truncate -s 60M "$kind.img" && mke2fs -q -F -t ext4 -b 2048 -O orphan_file,metadata_csum_seed "$kind.img" ;;
+    ext4old) truncate -s 40M "$kind.img" &&
+        mke2fs -q -F -t ext4 -b 1024 -I 128 -O ^metadata_csum,uninit_bg,^64bit,^flex_bg "$kind.img" ;;
+    ext4bare) truncate -s 40M "$kind.img" && mke2fs -q -F -t ext4 -b 1024 -O ^has_journal "$kind.img" ;;
     esac > out 2>&1 || return 1
     debugfs -w -f populate.many "$kind.img" > /dev/null 2>&1
     # e2fsck -D gives the directory of several blocks the index Linux would have given it
-    case $kind in host*) e2fsck -fyD "$kind.img" > /dev/null 2>&1 ;; esac
+    case $kind in host* | ext*) e2fsck -fyD "$kind.img" > /dev/null 2>&1 ;; esac
     debugfs -w -f populate "$kind.img" > /dev/null 2>&1
+    case $kind in ext*) printf 'write gaps.bin gaps\nwrite gaps.bin gaps2\n' | debugfs -w -f - "$kind.img" > /dev/null 2>&1 ;; esac
     # an attribute too large for the inode gets a block
-    case $kind in host*) debugfs -w -R "ea_set -f attr.bin /small user.note" "$kind.img" > /dev/null 2>&1 ;; esac
+    case $kind in host* | ext*) debugfs -w -R "ea_set -f attr.bin /small user.note" "$kind.img" > /dev/null 2>&1 ;; esac
     clean "$kind.img"
 }
 
@@ -321,8 +338,7 @@ rollback() {
     while read -r sector; do
         dd if="$2" of=case.img bs=512 skip="$sector" seek="$sector" count=1 conv=notrunc 2> /dev/null
     done < chosen
-    # a file system that was mounted for writing says so in its superblock
-    debugfs -w -R "ssv state 0" case.img > /dev/null 2>&1
+    cp --sparse=always case.img before.img
     "$fsck" -p case.img > out 2>&1
     rc=$?
     [ $rc -le 1 ] || { fail "$name" "-p gave exit status $rc: $(tail -n 2 out | tr '\n' ' ')"; return; }
@@ -345,10 +361,37 @@ for shape in "4M 1024" "300M 1024" "64M 2048" "600M 4096"; do
     rm -f shape.img
 done
 
-for kind in own1k own2k own4k host1k host2k host4k; do
+# journal_case NAME [OPTIONS...]: the changes from $kind.img to after.img are only in the journal, as
+# journal.py puts them there, some of them damaged if the options say so.
+journal_case() {
+    name="$kind: a journal to be written back, $1"
+    shift
+    python3 "$repo/tests/tools/journal.py" $kind.img after.img case.img "$@" > out 2>&1 ||
+        { fail "$name" "journal.py: $(tail -n 1 out)"; return; }
+    cp --sparse=always case.img before.img
+    "$fsck" -n case.img > out 2>&1
+    rc=$?
+    [ $rc = 4 ] || { fail "$name" "-n gave exit status $rc and not 4: $(tail -n 2 out | tr '\n' ' ')"; return; }
+    cmp -s case.img before.img || { fail "$name" "-n changed the image"; return; }
+    "$fsck" -p case.img > out 2>&1
+    rc=$?
+    [ $rc = 1 ] || { fail "$name" "-p gave exit status $rc and not 1: $(tail -n 2 out | tr '\n' ' ')"; return; }
+    clean case.img || { fail "$name" "e2fsck after the repair: $(complaint)"; return; }
+    case $* in
+    *--damage*) ;;
+    *) debugfs -R "cat e/h" case.img 2> /dev/null | cmp -s - small.bin && debugfs -R "cat many/another" case.img 2> /dev/null | cmp -s - mid.bin ||
+        { fail "$name" "what it had did not come through"; return; } ;;
+    esac
+    "$fsck" -fn case.img > out 2>&1 || { fail "$name" "a second run finds: $(head -n 2 out | tr '\n' ' ')"; return; }
+    pass "$name"
+}
+
+# Everything that is tried on one kind of image.
+try_kind() {
+    kind=$1
     if ! base $kind; then
         fail "$kind" "the image to start from could not be made: $(tail -n 1 out) $(complaint)"
-        continue
+        return
     fi
     block_size=$(field $kind.img 'Block size')
     inode_size=$(field $kind.img 'Inode size')
@@ -365,6 +408,8 @@ for kind in own1k own2k own4k host1k host2k host4k; do
     dir_at=$(($(debugfs -R "bmap /a 0" $kind.img 2> /dev/null) * block_size))
     descriptors_at=$((block_size == 1024 ? 2048 : block_size))
     backup=$((block_size * 8 + (block_size == 1024 ? 1 : 0)))
+    features=" $(field $kind.img 'Filesystem features') "
+    case $features in *" extent "*) extents=yes plain=0x80000 indexed=0x81000 ;; *) extents=no plain=0x0 indexed=0x1000 ;; esac
 
     # an image with nothing wrong
     name="$kind: nothing wrong"
@@ -393,7 +438,7 @@ for kind in own1k own2k own4k host1k host2k host4k; do
     rc=$?
     "$fsck" -p case.img > out2 2>&1
     rc2=$?
-    case $kind in host*) want=1 ;; *) want=0 ;; esac
+    case $kind in host* | ext*) want=1 ;; *) want=0 ;; esac
     if grep -q ': clean, ' out || [ $rc != $((want * 4)) ]; then
         fail "$name" "-n gave exit status $rc: $(head -n 2 out | tr '\n' ' ')"
     elif [ $rc2 != $want ]; then
@@ -453,10 +498,35 @@ write tiny.bin lost+found"; do
     damage $kind "a size smaller than the blocks" "sif /a/big size 100"
     damage $kind "a count of sectors wrong" "sif /a/big blocks 2" "a/big=big.bin"
     damage $kind "a directory's size wrong" "sif /a size 12345" "a/big=big.bin"
-    damage $kind "a block address outside the file system" "sif /a/big block[2] 99999999"
-    damage $kind "a block address in the inode table" "sif /a/big block[2] $table"
-    damage $kind "a block that two files have" "sif /small block[0] $big_block" "a/big=big.bin"
-    damage $kind "an indirect block that two files have" "$(printf 'sif /d/big2 block[IND] %s' "$(debugfs -R "stat /a/big" $kind.img 2> /dev/null | sed -n 's/.*(IND):\([0-9]*\).*/\1/p')")" "a/big=big.bin"
+    if [ $extents = yes ]; then
+        # in an inode the first extent has its place in block[3], its length in block[4] and its start in block[5]
+        gaps_node=$(debugfs -R "ex /gaps" $kind.img 2> /dev/null | awk '$1 == "0/" { print $8; exit }')
+        gaps_leaf=$(debugfs -R "ex /gaps" $kind.img 2> /dev/null | awk '$1 == $2 "/" { print last; exit } { last = $8 }')
+        damage $kind "an extent outside the file system" "sif /a/big block[5] 99999999"
+        damage $kind "an extent in the inode table" "sif /a/big block[5] $table"
+        damage $kind "an extent that two files have" "sif /small block[5] $big_block" "a/big=big.bin"
+        damage $kind "an extent with no length" "sif /small block[4] 0" "a/big=big.bin"
+        damage $kind "a directory with an extent that was never written" "sif /a/b block[4] 32769" "a/b/s1=small.bin"
+        damage $kind "a gap in a directory" "sif /a/b block[3] 1" "lost+found/#$s1=small.bin"
+        damage $kind "no list of extents" "sif /a/big block[0] 0" "small=small.bin"
+        damage $kind "a list of extents that is longer than it can be" "sif /a/big block[0] 0x9f30a" "small=small.bin"
+        damage $kind "a tree of extents that is too deep" "sif /a/big block[1] 0x90004" "small=small.bin"
+        damage $kind "a block of extents outside the file system" "sif /gaps block[4] 99999999" "gaps2=gaps.bin"
+        damage $kind "a block of extents that two files have" "sif /gaps2 block[4] $gaps_node" "gaps=gaps.bin"
+        damage $kind "a block of extents that is another file's contents" "sif /gaps2 block[4] $big_block" "gaps=gaps.bin a/big=big.bin"
+        damage $kind "a block of extents said to begin elsewhere" "sif /gaps block[3] 1" "gaps=gaps.bin"
+        fresh $kind
+        dd if=big.bin of=case.img bs=$block_size seek=$gaps_node count=1 conv=notrunc 2> /dev/null
+        smash $kind "a block of extents of noise" "gaps2=gaps.bin"
+        fresh $kind
+        poke case.img $((gaps_leaf * block_size + 12 + 12 * 5 + 4)) 9
+        smash $kind "extents that overlap" "gaps2=gaps.bin"
+    else
+        damage $kind "a block address outside the file system" "sif /a/big block[2] 99999999"
+        damage $kind "a block address in the inode table" "sif /a/big block[2] $table"
+        damage $kind "a block that two files have" "sif /small block[0] $big_block" "a/big=big.bin"
+        damage $kind "an indirect block that two files have" "$(printf 'sif /d/big2 block[IND] %s' "$(debugfs -R "stat /a/big" $kind.img 2> /dev/null | sed -n 's/.*(IND):\([0-9]*\).*/\1/p')")" "a/big=big.bin"
+    fi
     damage $kind "a directory's block address zeroed" "sif /many block[0] 0"
     damage $kind "a directory with no blocks" "sif /a/b/c block[0] 0" "a/b/s1=small.bin"
     damage $kind "a directory turned into a file" "sif /a/b mode 0100644" "lost+found/#$s1=small.bin"
@@ -508,9 +578,11 @@ write tiny.bin lost+found"; do
     fresh $kind
     dd if=big.bin of=case.img bs=$block_size seek=$((dir_at / block_size)) count=1 conv=notrunc 2> /dev/null
     smash $kind "a directory block of noise" "lost+found/#$big=big.bin lost+found/#$dir_b/s1=small.bin"
-    fresh $kind
-    dd if=big.bin of=case.img bs=$block_size seek=$(debugfs -R "stat /a/big" case.img 2> /dev/null | sed -n 's/.*(IND):\([0-9]*\).*/\1/p') count=1 conv=notrunc 2> /dev/null
-    smash $kind "an indirect block of noise" "small=small.bin d/big2=big.bin"
+    if [ $extents = no ]; then
+        fresh $kind
+        dd if=big.bin of=case.img bs=$block_size seek=$(debugfs -R "stat /a/big" case.img 2> /dev/null | sed -n 's/.*(IND):\([0-9]*\).*/\1/p') count=1 conv=notrunc 2> /dev/null
+        smash $kind "an indirect block of noise" "small=small.bin d/big2=big.bin"
+    fi
     fresh $kind
     dd if=/dev/zero of=case.img bs=$block_size seek=$table count=1 conv=notrunc 2> /dev/null
     smash $kind "the first block of inodes zeroed"
@@ -548,11 +620,11 @@ write tiny.bin lost+found"; do
     fi
 
     case $kind in
-    host*)
+    host* | ext*)
         attributes=$(debugfs -R "stat /small" $kind.img 2> /dev/null | sed -n 's/.*File ACL: \([0-9]*\).*/\1/p')
-        if [ "${attributes:-0}" = 0 ] || [ "$(debugfs -R "stat /many" $kind.img 2> /dev/null | sed -n 's/.*Flags: \(0x[0-9a-f]*\).*/\1/p')" != 0x1000 ]; then
+        if [ "${attributes:-0}" = 0 ] || [ "$(debugfs -R "stat /many" $kind.img 2> /dev/null | sed -n 's/.*Flags: \(0x[0-9a-f]*\).*/\1/p')" != $indexed ]; then
             fail "$kind" "the image has no block of attributes or no indexed directory to try"
-            continue
+            return
         fi
         fresh $kind
         poke case.img $((attributes * block_size + 4)) 5
@@ -564,7 +636,7 @@ write tiny.bin lost+found"; do
         damage $kind "a file with an attribute block cleared" "clri /small" "a/big=big.bin"
         damage $kind "a file unlinked in an indexed directory" "unlink /many/a-file-with-quite-a-long-name-180"
         damage $kind "the list of blocks to grow into damaged" "sif <7> block[DIND] 0" "small=small.bin a/big=big.bin"
-        damage $kind "an index flag on a file" "sif /small flags 0x1000" "small=small.bin"
+        damage $kind "an index flag on a file" "sif /small flags $indexed" "small=small.bin"
 
         # an index that cannot be vouched for after a crash is dropped
         name="$kind: not unmounted, with an indexed directory"
@@ -576,7 +648,7 @@ write tiny.bin lost+found"; do
             fail "$name" "-p gave exit status $rc: $(tail -n 2 out | tr '\n' ' ')"
         elif ! clean case.img; then
             fail "$name" "e2fsck after the repair: $(complaint)"
-        elif ! debugfs -R "stat /many" case.img 2> /dev/null | grep -q 'Flags: 0x0'; then
+        elif ! debugfs -R "stat /many" case.img 2> /dev/null | grep -q "Flags: $plain\$"; then
             fail "$name" "the directory is still marked as indexed"
         else
             pass "$name"
@@ -590,10 +662,88 @@ write tiny.bin lost+found"; do
     debugfs -w -f activity2 after2.img > /dev/null 2>&1
     if ! clean after.img || ! clean after2.img; then
         fail "$kind" "the image after the activity is not clean: $(complaint)"
-        continue
+        return
     fi
+    case $features in
+    *" has_journal "*)
+        sums=0
+        case $features in *" metadata_csum "*) sums=3 ;; esac
+        case $features in *" 64bit "*) wide=--bits64 ;; *) wide= ;; esac
+        journal_case "in one piece" --csum $sums $wide
+        journal_case "in five pieces, with blocks taken back, around the end" --csum $sums $wide --transactions 5 --revoke --start 1000
+        journal_case "older than the checksums" $wide --transactions 3 --tail
+        for part in descriptor commit; do
+            journal_case "with a damaged $part" --csum 3 $wide --transactions 4 --damage $part
+        done
+        journal_case "with damaged contents" --csum 3 $wide --transactions 4 --damage data
+
+        journal_at=$(debugfs -R "bmap <8> 0" $kind.img 2> /dev/null)
+        name="$kind: a journal to be written back, asked for with a copy of the superblock"
+        python3 "$repo/tests/tools/journal.py" $kind.img after.img case.img --csum $sums $wide > out 2>&1
+        dd if=/dev/zero of=case.img bs=1024 seek=1 count=1 conv=notrunc 2> /dev/null
+        "$fsck" -y -b $backup case.img > out 2>&1
+        rc=$?
+        if [ $rc != 1 ]; then
+            fail "$name" "-b $backup gave exit status $rc: $(tail -n 2 out | tr '\n' ' ')"
+        elif ! clean case.img; then
+            fail "$name" "e2fsck after the repair: $(complaint)"
+        elif ! debugfs -R "cat e/h" case.img 2> /dev/null | cmp -s - small.bin; then
+            fail "$name" "what it had did not come through"
+        else
+            pass "$name"
+        fi
+        fresh $kind
+        dd if=big.bin of=case.img bs=$block_size seek=$journal_at count=1 conv=notrunc 2> /dev/null
+        smash $kind "a journal that is not one" "a/big=big.bin"
+        damage $kind "the journal's inode zeroed" "clri <8>" "a/big=big.bin"
+        name="$kind: a journal to be written back that is not one"
+        fresh $kind
+        debugfs -w -R "feature needs_recovery" case.img > /dev/null 2>&1
+        dd if=big.bin of=case.img bs=$block_size seek=$journal_at count=1 conv=notrunc 2> /dev/null
+        if ! "$fsck" -y case.img > out 2>&1 && clean case.img; then pass "$name"; else fail "$name" "$(tail -n 2 out | tr '\n' ' ') $(complaint)"; fi
+
+        # one file with no name left and one being cut short to 5000 bytes
+        big2=$(inode_of $kind.img /d/big2)
+        damage $kind "files being deleted and cut short" "$(printf 'unlink /d/big2\nsif <%s> links_count 0\nsif <%s> dtime %s\nsif /a/big size 5000\nssv last_orphan %s' "$big2" "$big2" "$big" "$big2")" "small=small.bin"
+        ;;
+    esac
+    case $features in
+    *" metadata_csum "*)
+        inode_at=$(debugfs -R "imap /a/big" $kind.img 2> /dev/null | sed -n 's/.*located at block \([0-9]*\), offset 0x\([0-9a-f]*\).*/\1 0x\2/p')
+        fresh $kind
+        poke case.img $((${inode_at% *} * block_size + ${inode_at#* } + 16)) 1 2 3 4
+        smash $kind "a wrong checksum of an inode" "a/big=big.bin"
+        fresh $kind
+        poke case.img $((dir_at + block_size - 1)) 77
+        smash $kind "a wrong checksum of a directory" "a/big=big.bin"
+        fresh $kind
+        poke case.img $((dir_at + block_size - 5)) 0
+        smash $kind "a directory with no place for its checksum" "a/big=big.bin"
+        many_at=$(($(debugfs -R "bmap /many 0" $kind.img 2> /dev/null) * block_size))
+        fresh $kind
+        poke case.img $((many_at + 36)) 99
+        smash $kind "a wrong checksum of a directory's index" "many/a-file-with-quite-a-long-name-100=tiny.bin"
+        fresh $kind
+        poke case.img $((descriptors_at + 30)) 1 2
+        smash $kind "a wrong checksum of a group descriptor" "a/big=big.bin"
+        damage $kind "a wrong checksum of the map of blocks" "set_bg 0 block_bitmap_csum 5" "a/big=big.bin"
+        damage $kind "a wrong checksum of the map of inodes" "set_bg 0 inode_bitmap_csum 5" "a/big=big.bin"
+        fresh $kind
+        poke case.img $((1024 + 1020)) 1 2 3 4
+        smash $kind "a wrong checksum of the superblock" "a/big=big.bin"
+        fresh $kind
+        poke case.img $((attributes * block_size + 16)) 1 2 3 4
+        smash $kind "a wrong checksum of an attribute block" "small=small.bin"
+        ;;
+    esac
     seed=1
     for stage in "$kind.img after.img" "after.img after2.img"; do
+        # a file system that is mounted for writing says so in its superblock
+        for image in $stage; do
+            cp --sparse=always "$image" "mounted-$image"
+            debugfs -w -R "ssv state 0" "mounted-$image" > /dev/null 2>&1
+        done
+        stage="mounted-${stage% *} mounted-${stage#* }"
         cmp -l $stage | awk '{ s = int(($1 - 1) / 512); if (s != last) print s; last = s }' > sectors
         count=0
         while [ $count -lt "${EXT2_SEEDS:-6}" ]; do
@@ -602,7 +752,28 @@ write tiny.bin lost+found"; do
             count=$((count + 1))
         done
     done
-    rm -f $kind.img after.img after2.img
+    rm -f $kind.img after.img after2.img mounted-*.img
+}
+
+# Each kind has a directory to work in, and what it says is shown when it is done, in the order below.
+kinds=${EXT2_KINDS:-own1k own2k own4k host1k host2k host4k ext3 ext4 ext4small ext4new ext4old ext4bare}
+export EXT2_SEEDS
+for kind in $kinds; do
+    mkdir "$kind"
+    ln -s "$work"/*.bin "$work"/populate "$work"/populate.many "$work"/activity "$work"/activity2 "$kind/"
+done
+for kind in $kinds; do echo "$kind"; done | {
+    while read -r kind; do
+        # one more is begun when any has ended
+        while [ "$(ls -d ./*/running 2> /dev/null | wc -l)" -ge "$(nproc)" ]; do sleep 0.1; done
+        : > "$kind/running"
+        (cd "$kind" && { try_kind "$kind" > result 2>&1; echo "$status" > status; rm running; }) &
+    done
+    wait
+}
+for kind in $kinds; do
+    cat "$kind/result"
+    [ "$(cat "$kind/status")" = 0 ] || status=1
 done
 
 # more files without a directory than lost+found has room for until it is given more blocks

@@ -1,7 +1,10 @@
-// fsck.ext2: checks an ext2 file system, and puts right what a power cut or a pulled card left
-// wrong in it.
+// fsck.ext2: checks an ext2, ext3 or ext4 file system, and puts right what a power cut or a pulled
+// card left wrong in it. It is fsck.ext4 as well.
 //
 //   fsck.ext2 [-p|-y|-n] [-f] [-b SUPERBLOCK] DEVICE
+//
+// A journal that was not written back is written back first, and is all that most file systems that
+// have one need. Of ext4 this program knows the features that "mke2fs -t ext4" gives.
 //
 // -y repairs everything without asking, -p does the same and says less, and -n changes
 // nothing. A file system marked clean is checked only with -f. -b takes the superblock and
@@ -31,7 +34,9 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "core/crc.h"
 #include "ext2.h"
+#include "fs/journal.h"
 
 #define EXIT_FIXED  1
 #define EXIT_LEFT   4
@@ -42,10 +47,20 @@
 #define BAD_BLOCKS_MAX 12
 // the count of links kept in an inode's byte goes this high, and further in a table
 #define LINKS_IN_BYTE 31u
-// ext4's marks on a group that has not been written yet
-#define GROUP_UNINIT 3
+#define GROUP_UNINIT (EXT4_BG_INODE_UNINIT | EXT4_BG_BLOCK_UNINIT)
+#define EXTENT_DEPTH_MAX 5
+#define DIR_LINKS_MAX 65000
+#define NEVER UINT64_MAX
+
+#define INCOMPAT_KNOWN  (EXT2_INCOMPAT_FILETYPE | EXT4_INCOMPAT_RECOVER | EXT4_INCOMPAT_EXTENTS | EXT4_INCOMPAT_64BIT | \
+                         EXT4_INCOMPAT_FLEX_BG | EXT4_INCOMPAT_CSUM_SEED)
+#define RO_COMPAT_KNOWN (EXT2_RO_COMPAT_SPARSE | EXT2_RO_COMPAT_LARGE_FILE | EXT4_RO_COMPAT_HUGE_FILE | \
+                         EXT4_RO_COMPAT_GDT_CSUM | EXT4_RO_COMPAT_DIR_NLINK | EXT4_RO_COMPAT_EXTRA_SIZE | \
+                         EXT4_RO_COMPAT_META_CSUM | EXT4_RO_COMPAT_ORPHANS)
 // the marks an inode can have in ext2 that e2fsck has nothing against
 #define KNOWN_FLAGS 0x0003d7ffu
+// encryption, verity, attributes in inodes, names of either case, and directories of AFS
+#define FEATURE_FLAGS 0x40302800u
 #define FIXED_FLAGS 0x00000030u
 
 enum { ASK, YES, NO };
@@ -95,20 +110,50 @@ struct walk {
     int copy;
     uint32_t count;
     int64_t last;
+    // of a file that was being cut short, the first logical block that is let go
+    int limited;
+    uint64_t keep;
+    // the lowest logical block that the next extent can have
+    uint64_t next;
 };
 
-static const char *device;
+// The root of a tree of extents, as an inode has it in place of its block addresses.
+union extent_root {
+    uint32_t block[EXT2_N_BLOCKS];
+    struct {
+        struct ext4_extent_head h;
+        struct ext4_extent e[4];
+    } node;
+};
+
+// Blocks in a row that hold the file system's records.
+struct range {
+    uint32_t start;
+    uint32_t end;
+};
+
+static const char *device, *program = "fsck.ext2";
 static int fd, writable, answer = ASK, preen;
 static unsigned fixed, left;
 static uint32_t now;
 
 static struct ext2_super sb;
-static struct ext2_group *gd;
+static uint8_t *descriptors;
+static uint32_t desc_size;
+// what the group's descriptor says of parts not written yet is not to be believed
+static uint8_t *doubted;
+static struct range *records;
+static uint32_t record_count;
+// which checksums there are: in all of the file system's records, or in descriptors alone
+static int meta_csum, gdt_csum;
+static uint32_t csum_seed;
+static uint32_t *orphans;
+static uint32_t orphan_count;
 static uint32_t block_size, per_block_addresses, sectors_per_block, group_count, inode_size, inodes_per_block;
 static uint32_t table_blocks, gdt_blocks, first_ino, reserved_gdt, resize_dind;
 static uint64_t max_file_size;
 static unsigned long need_kb;
-static int gd_dirty, from_copy, recount, drop_indexes, large_files, rootless;
+static int gd_dirty, from_copy, suspect, recount, drop_indexes, large_files, rootless;
 
 static uint8_t *found;
 // Bytes that are mostly 0, kept in pieces that take no memory until something else is put in
@@ -128,7 +173,7 @@ static struct ea_block *eas;
 static uint32_t ea_count, ea_room;
 static uint32_t lost_found_ino;
 
-static uint8_t *itable, *dbuf, *tables[3], *map_buf[3], *spare;
+static uint8_t *itable, *dbuf, *tables[EXTENT_DEPTH_MAX], *build[EXTENT_DEPTH_MAX], *map_buf[3], *spare;
 static uint32_t itable_block, map_block[3];
 static int itable_dirty;
 
@@ -137,7 +182,7 @@ static void failed(const char *fmt, ...)
     va_list ap;
 
     fflush(stdout);
-    fprintf(stderr, "fsck.ext2: %s: ", device);
+    fprintf(stderr, "%s: %s: ", program, device);
     va_start(ap, fmt);
     vfprintf(stderr, fmt, ap);
     va_end(ap);
@@ -281,6 +326,13 @@ static void set_sparse(struct sparse *s, uint32_t n)
     *sparse_at(s, n / 8) |= (uint8_t)(1u << (n % 8));
 }
 
+static struct ext2_group *gd_of(uint32_t group)
+{
+    return (struct ext2_group *)(descriptors + (size_t)group * desc_size);
+}
+
+static int descriptors_ok(void);
+
 static uint32_t group_start(uint32_t group)
 {
     return sb.first_data_block + group * sb.blocks_per_group;
@@ -293,17 +345,21 @@ static uint32_t group_size(uint32_t group)
     return rest < sb.blocks_per_group ? rest : sb.blocks_per_group;
 }
 
-// Whether a block holds the file system's own records: a superblock, group descriptors, a
+// Whether a block holds the file system's records: a superblock, group descriptors, a
 // bitmap or inodes.
 static int is_record(uint32_t block)
 {
-    uint32_t g = (block - sb.first_data_block) / sb.blocks_per_group;
+    uint32_t from = 0, to = record_count;
 
-    if (ext2_group_has_super(&sb, g) && block < group_start(g) + 1 + gdt_blocks + reserved_gdt)
-        return 1;
-    if (block == gd[g].block_bitmap || block == gd[g].inode_bitmap)
-        return 1;
-    return block >= gd[g].inode_table && block < gd[g].inode_table + table_blocks;
+    while (from < to) {
+        uint32_t middle = (from + to) / 2;
+
+        if (records[middle].end <= block)
+            from = middle + 1;
+        else
+            to = middle;
+    }
+    return from < record_count && records[from].start <= block;
 }
 
 static int in_range(uint32_t block)
@@ -315,6 +371,97 @@ static int in_range(uint32_t block)
 static int legal(uint32_t block)
 {
     return in_range(block) && !is_record(block) && block != resize_dind;
+}
+
+// Checksums. Each begins with one of the file system or of the inode that a block belongs to, so that
+// a block of something else does not pass.
+
+static const uint8_t zeros[8];
+
+static uint16_t descriptor_sum(uint32_t group)
+{
+    const uint8_t *raw = (const uint8_t *)gd_of(group);
+    size_t before = offsetof(struct ext2_group, checksum), after = before + 2;
+    uint16_t sum;
+
+    if (meta_csum) {
+        uint32_t crc = crc32c(crc32c(csum_seed, &group, sizeof group), raw, before);
+
+        return (uint16_t)crc32c(crc32c(crc, zeros, 2), raw + after, desc_size - after);
+    }
+    sum = crc16(crc16(0xffff, sb.uuid, sizeof sb.uuid), &group, sizeof group);
+    return crc16(crc16(sum, raw, before), raw + after, desc_size - after);
+}
+
+static uint32_t inode_seed(uint32_t ino, const struct ext2_inode *in)
+{
+    return crc32c(crc32c(csum_seed, &ino, sizeof ino), &in->generation, sizeof in->generation);
+}
+
+// Where an inode has the upper half of its checksum, or NULL if it has only the lower.
+static uint16_t *inode_sum_high(struct ext2_inode *in)
+{
+    uint16_t *more = (uint16_t *)(in + 1);
+
+    return inode_size > EXT2_OLD_INODE_SIZE && more[0] >= 4 ? &more[1] : NULL;
+}
+
+// `in` is an inode in its place, with all that follows its first 128 bytes.
+static uint32_t inode_sum(uint32_t ino, struct ext2_inode *in)
+{
+    uint16_t *high = inode_sum_high(in);
+    const uint8_t *raw = (const uint8_t *)in;
+    size_t at = offsetof(struct ext2_inode, checksum_low);
+    uint32_t crc = crc32c(crc32c(inode_seed(ino, in), raw, at), zeros, 2);
+
+    at += 2;
+    if (high) {
+        crc = crc32c(crc, raw + at, EXT2_OLD_INODE_SIZE + 2 - at);
+        crc = crc32c(crc, zeros, 2);
+        at = EXT2_OLD_INODE_SIZE + 4;
+    }
+    crc = crc32c(crc, raw + at, inode_size - at);
+    return high ? crc : crc & 0xffff;
+}
+
+static int inode_sum_ok(uint32_t ino, struct ext2_inode *in)
+{
+    uint16_t *high = inode_sum_high(in);
+
+    if (!meta_csum || inode_sum(ino, in) == (in->checksum_low | (high ? (uint32_t)*high << 16 : 0)))
+        return 1;
+    // one that was never written has none
+    for (uint32_t i = 0; i < inode_size / 4; i++) {
+        if (((const uint32_t *)in)[i])
+            return 0;
+    }
+    return 1;
+}
+
+static uint32_t extents_sum(uint32_t seed, const uint8_t *node, uint32_t *at)
+{
+    *at = sizeof(struct ext4_extent_head) * (1 + ((const struct ext4_extent_head *)node)->max);
+    return crc32c(seed, node, *at);
+}
+
+static uint32_t ea_sum(uint32_t block, const uint8_t *buf)
+{
+    size_t at = offsetof(struct ext2_ea_header, checksum);
+    uint32_t place[2] = { block, 0 }, crc = crc32c(crc32c(csum_seed, place, sizeof place), buf, at);
+
+    return crc32c(crc32c(crc, zeros, 4), buf + at + 4, block_size - at - 4);
+}
+
+static uint32_t super_sum(void)
+{
+    return crc32c(~0u, &sb, offsetof(struct ext2_super, checksum));
+}
+
+static void write_super(void)
+{
+    if (meta_csum)
+        sb.checksum = super_sum();
+    write_at(EXT2_SUPER_OFFSET, &sb, sizeof sb);
 }
 
 // Inodes are read and written through the one block of an inode table that is kept, so going
@@ -329,7 +476,7 @@ static void flush_inodes(void)
 static struct ext2_inode *inode_at(uint32_t ino)
 {
     uint32_t group = (ino - 1) / sb.inodes_per_group, index = (ino - 1) % sb.inodes_per_group;
-    uint32_t block = gd[group].inode_table + index / inodes_per_block;
+    uint32_t block = gd_of(group)->inode_table + index / inodes_per_block;
 
     if (block != itable_block) {
         flush_inodes();
@@ -344,10 +491,91 @@ static void get_inode(uint32_t ino, struct ext2_inode *in)
     memcpy(in, inode_at(ino), sizeof *in);
 }
 
+// To be called after an inode was changed in its place.
+static void inode_changed(uint32_t ino)
+{
+    struct ext2_inode *in = inode_at(ino);
+
+    if (meta_csum) {
+        uint32_t sum = inode_sum(ino, in);
+
+        in->checksum_low = (uint16_t)sum;
+        if (inode_sum_high(in))
+            *inode_sum_high(in) = (uint16_t)(sum >> 16);
+    }
+    itable_dirty = 1;
+}
+
 static void put_inode(uint32_t ino, const struct ext2_inode *in)
 {
     memcpy(inode_at(ino), in, sizeof *in);
-    itable_dirty = 1;
+    inode_changed(ino);
+}
+
+// The count of an inode's sectors has 48 bits, and may be one of blocks.
+static uint64_t sectors_of(const struct ext2_inode *in)
+{
+    uint64_t n = in->blocks;
+
+    if (sb.feature_ro_compat & EXT4_RO_COMPAT_HUGE_FILE) {
+        n |= (uint64_t)in->blocks_high << 32;
+        if (in->flags & EXT4_HUGE_FILE_FL)
+            n *= sectors_per_block;
+    }
+    return n;
+}
+
+static void set_sectors(struct ext2_inode *in, uint64_t n)
+{
+    // no file here has more blocks than 32 bits can count
+    if (in->flags & EXT4_HUGE_FILE_FL)
+        n /= sectors_per_block;
+    in->blocks = (uint32_t)n;
+    in->blocks_high = (uint16_t)(n >> 32);
+}
+
+static uint32_t extent_length(const struct ext4_extent *e)
+{
+    return e->len > EXT4_EXTENT_LEN_MAX ? e->len - EXT4_EXTENT_LEN_MAX : e->len;
+}
+
+static uint32_t node_room(void)
+{
+    return (block_size - sizeof(struct ext4_extent_head)) / sizeof(struct ext4_extent);
+}
+
+static int node_ok(const struct ext4_extent_head *h, uint32_t room, unsigned depth)
+{
+    return h->magic == EXT4_EXTENT_MAGIC && h->max <= room && h->entries <= h->max && h->depth == depth &&
+           (h->entries || !depth);
+}
+
+static void empty_node(void *node, uint32_t room, unsigned depth)
+{
+    struct ext4_extent_head *h = node;
+
+    h->magic = EXT4_EXTENT_MAGIC;
+    h->entries = 0;
+    h->max = (uint16_t)room;
+    h->depth = (uint16_t)depth;
+    h->generation = 0;
+}
+
+// The buffers for nodes, of which most file systems need one or two.
+static uint8_t *node_buffer(uint8_t **buffers, unsigned depth)
+{
+    if (!buffers[depth])
+        buffers[depth] = get_memory(block_size);
+    return buffers[depth];
+}
+
+static void write_node(uint32_t seed, uint32_t block, uint8_t *node)
+{
+    uint32_t at, sum = extents_sum(seed, node, &at);
+
+    if (meta_csum)
+        *(uint32_t *)(node + at) = sum;
+    wr(block, node);
 }
 
 // e2fsck reads a time of deletion lower than the number of inodes as a link in ext3's list of
@@ -394,7 +622,8 @@ static int has_block_list(const struct ext2_inode *in)
 {
     uint8_t type = type_of(in->mode);
 
-    return type == EXT2_FT_REG || type == EXT2_FT_DIR || (type == EXT2_FT_LNK && in->size >= sizeof in->block);
+    return type == EXT2_FT_REG || type == EXT2_FT_DIR ||
+           (type == EXT2_FT_LNK && (in->size >= sizeof in->block || (in->flags & EXT4_EXTENTS_FL)));
 }
 
 // Directories.
@@ -555,7 +784,7 @@ static int claim_ea(uint32_t block)
     if (!legal(block) || test_bit(found, block))
         return 0;
     rd(block, spare);
-    if (h->magic != EXT2_EA_MAGIC || h->blocks != 1)
+    if (h->magic != EXT2_EA_MAGIC || h->blocks != 1 || (meta_csum && h->checksum != ea_sum(block, spare)))
         return 0;
     if (ea_count == ea_room) {
         ea_room = ea_room ? ea_room * 2 : 16;
@@ -572,12 +801,17 @@ static int claim_ea(uint32_t block)
 }
 
 // Gives an inode a copy of a block that another inode has as well.
+static int ask_copies(uint32_t ino)
+{
+    return fix("inode %u has blocks that another file has too, and needs copies of its own", (unsigned)ino);
+}
+
 static int copy_block(struct walk *w, uint32_t *p)
 {
     uint32_t fresh;
 
     if (w->copy < 0)
-        w->copy = fix("inode %u has blocks that another file has too, and needs copies of its own", (unsigned)w->ino);
+        w->copy = ask_copies(w->ino);
     if (!w->copy)
         return 0;
     fresh = alloc_block(*p);
@@ -601,6 +835,10 @@ static int visit(struct walk *w, uint32_t *p, int64_t logical)
     if (!block) {
         w->cut = 1;
         return 0;
+    }
+    if (logical >= 0 && (uint64_t)logical >= w->keep) {
+        *p = 0;
+        return 1;
     }
     if (w->what == COPY) {
         if (!legal(block) || !test_sparse(&shared, block))
@@ -665,6 +903,169 @@ static int visit_indirect(struct walk *w, uint32_t *p, int level, uint64_t base)
     return changed;
 }
 
+// Takes the blocks of an extent as an inode's; returns whether the inode is to keep it.
+static int walk_run(struct walk *w, struct ext4_extent *e, int *changed)
+{
+    uint32_t len = extent_length(e), wrong = 0;
+    int unwritten = e->len > EXT4_EXTENT_LEN_MAX;
+    const char *why = NULL;
+
+    if (e->block >= w->keep) {
+        *changed = 1;
+        return 0;
+    }
+    if (len > w->keep - e->block) {
+        len = (uint32_t)(w->keep - e->block);
+        e->len = (uint16_t)(len + (unwritten ? EXT4_EXTENT_LEN_MAX : 0));
+        *changed = 1;
+    }
+    if (!len || e->block + (len - 1) < e->block || e->block + (len - 1) == UINT32_MAX)
+        why = "is of a length there cannot be";
+    else if (e->block < w->next)
+        why = "is for blocks of the file that the one before it has";
+    else if (w->is_dir && e->block != w->next)
+        why = "comes after a gap, which a directory cannot have";
+    else if (e->start_high || !in_range(e->start) || len > sb.blocks_count - e->start)
+        why = "is outside the file system";
+    for (uint32_t i = 0; !why && i < len; i++) {
+        if (!legal(e->start + i)) {
+            why = "has blocks that hold the file system's records";
+            wrong = e->start + i;
+        }
+    }
+    if (why) {
+        w->bad++;
+        if (w->what != CLAIM || w->quiet || w->bad > BAD_BLOCKS_MAX)
+            return 1;
+        if (wrong ? fix("inode %u has an extent that %s, such as %u", (unsigned)w->ino, why, (unsigned)wrong)
+                  : fix("inode %u has an extent that %s", (unsigned)w->ino, why)) {
+            *changed = 1;
+            return 0;
+        }
+        return 1;
+    }
+    if (w->is_dir && unwritten && w->what == CLAIM &&
+        fix("directory inode %u has blocks marked as never written", (unsigned)w->ino)) {
+        e->len = (uint16_t)len;
+        unwritten = 0;
+        *changed = 1;
+    }
+    for (uint32_t b = e->start; b < e->start + len; b++) {
+        if (!test_bit(found, b))
+            set_bit(found, b);
+        else if (w->what == CLAIM)
+            note_shared(b);
+        else if (w->what == COPY && test_sparse(&shared, b))
+            set_sparse(&shared_first, b);
+    }
+    w->count += len;
+    w->next = (uint64_t)e->block + len;
+    // blocks that were never written may lie after the end of a file
+    if (!unwritten || w->is_dir)
+        w->last = e->block + (int64_t)(len - 1);
+    return 1;
+}
+
+static int walk_node(struct walk *w, uint32_t seed, struct ext4_extent_head *h, unsigned depth);
+
+// The same for an entry that leads to another node.
+static int walk_index(struct walk *w, uint32_t seed, struct ext4_extent_index *x, unsigned depth, int *changed)
+{
+    uint8_t *buf = node_buffer(tables, depth - 1);
+    struct ext4_extent_head *h = (struct ext4_extent_head *)buf;
+    const struct ext4_extent *first = (const struct ext4_extent *)(h + 1);
+    int below = 0, ok = !x->node_high && legal(x->node);
+    uint32_t at, sum;
+
+    if (ok) {
+        rd(x->node, buf);
+        ok = node_ok(h, node_room(), depth - 1) && h->entries;
+    }
+    if (!ok) {
+        w->bad++;
+        if (w->what != CLAIM || w->quiet || w->bad > BAD_BLOCKS_MAX ||
+            !fix("inode %u has a block of extents that is not one, and loses what it led to", (unsigned)w->ino))
+            return 1;
+        *changed = 1;
+        return 0;
+    }
+    sum = extents_sum(seed, buf, &at);
+    if (meta_csum && w->what == CLAIM && *(uint32_t *)(buf + at) != sum) {
+        if (w->quiet)
+            w->bad++;
+        else
+            below = fix("inode %u has a block of extents with a wrong checksum", (unsigned)w->ino);
+    }
+    if (!test_bit(found, x->node))
+        set_bit(found, x->node);
+    else if (w->what == CLAIM)
+        note_shared(x->node);
+    else if (w->what == COPY && test_sparse(&shared, x->node))
+        set_sparse(&shared_first, x->node);
+    w->count++;
+
+    below |= walk_node(w, seed, h, depth - 1);
+    if (!h->entries) {
+        w->count--;
+        // the block stays taken until all is counted again
+        recount = 1;
+        *changed = 1;
+        return 0;
+    }
+    if (below)
+        write_node(seed, x->node, buf);
+    if (x->block != first->block && w->what == CLAIM && !w->quiet &&
+        (below || fix("inode %u has a block of extents that begins elsewhere than is said of it", (unsigned)w->ino))) {
+        x->block = first->block;
+        *changed = 1;
+    }
+    return 1;
+}
+
+static int walk_node(struct walk *w, uint32_t seed, struct ext4_extent_head *h, unsigned depth)
+{
+    struct ext4_extent *e = (struct ext4_extent *)(h + 1);
+    int changed = 0;
+
+    for (uint32_t i = 0; i < h->entries;) {
+        int keep = depth ? walk_index(w, seed, (struct ext4_extent_index *)&e[i], depth, &changed)
+                         : walk_run(w, &e[i], &changed);
+
+        if (keep) {
+            i++;
+            continue;
+        }
+        h->entries--;
+        memmove(&e[i], &e[i + 1], (h->entries - i) * sizeof *e);
+        memset(&e[h->entries], 0, sizeof *e);
+    }
+    return changed;
+}
+
+static int walk_extents(struct walk *w, struct ext2_inode *in)
+{
+    union extent_root root;
+    int changed;
+
+    memcpy(root.block, in->block, sizeof root.block);
+    if (root.node.h.depth > EXTENT_DEPTH_MAX || !node_ok(&root.node.h, 4, root.node.h.depth)) {
+        w->bad++;
+        if (w->what != CLAIM || w->quiet ||
+            !fix("inode %u has a list of extents that is not one, and loses its contents", (unsigned)w->ino))
+            return 0;
+        memset(&root, 0, sizeof root);
+        empty_node(&root, 4, 0);
+        changed = 1;
+    } else {
+        changed = walk_node(w, inode_seed(w->ino, in), &root.node.h, root.node.h.depth);
+        if (!root.node.h.entries)
+            root.node.h.depth = 0;
+    }
+    if (changed)
+        memcpy(in->block, root.block, sizeof root.block);
+    return changed;
+}
+
 // Goes through every block address of an inode; returns whether one in the inode changed.
 static int walk_blocks(struct walk *w, struct ext2_inode *in)
 {
@@ -673,12 +1074,64 @@ static int walk_blocks(struct walk *w, struct ext2_inode *in)
 
     w->last = -1;
     w->copy = -1;
+    w->next = 0;
+    if (!w->limited)
+        w->keep = NEVER;
+    if (in->flags & EXT4_EXTENTS_FL)
+        return walk_extents(w, in);
     for (int i = 0; i < EXT2_NDIR; i++)
         changed |= visit(w, &in->block[i], i);
     changed |= visit_indirect(w, &in->block[EXT2_IND], 1, EXT2_NDIR);
     changed |= visit_indirect(w, &in->block[EXT2_DIND], 2, EXT2_NDIR + n);
     changed |= visit_indirect(w, &in->block[EXT2_TIND], 3, EXT2_NDIR + n + n * n);
     return changed;
+}
+
+// The same as bmap() below, for a file whose blocks are given by extents.
+static uint32_t extent_map(const struct ext2_inode *in, uint64_t logical)
+{
+    union extent_root root;
+    const struct ext4_extent_head *h = &root.node.h;
+    unsigned depth;
+
+    memcpy(root.block, in->block, sizeof root.block);
+    depth = h->depth;
+    if (depth > EXTENT_DEPTH_MAX || !node_ok(h, 4, depth))
+        return 0;
+    for (;;) {
+        const struct ext4_extent *e = (const struct ext4_extent *)(h + 1);
+        uint32_t from = 0, to = h->entries, node;
+        int kept;
+
+        while (from < to) {
+            uint32_t middle = (from + to) / 2;
+
+            if (e[middle].block <= logical)
+                from = middle + 1;
+            else
+                to = middle;
+        }
+        if (!to)
+            return 0;
+        e += to - 1;
+        if (!depth) {
+            uint32_t block = e->start + (uint32_t)(logical - e->block);
+
+            return logical - e->block < extent_length(e) && !e->start_high && legal(block) ? block : 0;
+        }
+        node = ((const struct ext4_extent_index *)e)->node;
+        if (!legal(node) || ((const struct ext4_extent_index *)e)->node_high)
+            return 0;
+        depth--;
+        kept = depth < 3 ? (int)depth : 2;
+        if (map_block[kept] != node) {
+            rd(node, map_buf[kept]);
+            map_block[kept] = node;
+        }
+        h = (const struct ext4_extent_head *)map_buf[kept];
+        if (!node_ok(h, node_room(), depth))
+            return 0;
+    }
 }
 
 // The block that holds a file's logical block, or 0 where there is none.
@@ -688,6 +1141,8 @@ static uint32_t bmap(const struct ext2_inode *in, uint64_t logical)
     uint32_t block;
     int level;
 
+    if (in->flags & EXT4_EXTENTS_FL)
+        return extent_map(in, logical);
     if (logical < EXT2_NDIR) {
         block = in->block[logical];
         return legal(block) ? block : 0;
@@ -719,20 +1174,187 @@ static uint32_t bmap(const struct ext2_inode *in, uint64_t logical)
     return level == 0 && legal(block) ? block : 0;
 }
 
-// Marks the blocks of the file system's own records as in use.
+// Makes a tree of extents over again: every run of the old one goes through copy_run() to add_run(),
+// which fills a node of each depth and gives it a block when the next one is begun.
+struct rebuild {
+    struct walk *w;
+    uint32_t seed;
+    // the run that is not in a node yet, as more may be added to it
+    uint32_t block, start, len;
+    int unwritten;
+    unsigned depth;
+    uint32_t count;
+    int failed;
+};
+
+static void add_to_node(struct rebuild *t, unsigned depth, const struct ext4_extent *e)
+{
+    struct ext4_extent_head *h;
+    struct ext4_extent *entries;
+
+    if (t->failed || depth >= EXTENT_DEPTH_MAX) {
+        t->failed = 1;
+        return;
+    }
+    h = (struct ext4_extent_head *)node_buffer(build, depth);
+    entries = (struct ext4_extent *)(h + 1);
+    if (depth > t->depth || !h->magic) {
+        memset(h, 0, block_size);
+        empty_node(h, node_room(), depth);
+        t->depth = depth > t->depth ? depth : t->depth;
+    }
+    if (h->entries == h->max) {
+        struct ext4_extent_index up = { .block = entries[0].block, .node = alloc_block(t->start) };
+
+        if (!up.node) {
+            t->failed = 1;
+            return;
+        }
+        t->count++;
+        write_node(t->seed, up.node, (uint8_t *)h);
+        add_to_node(t, depth + 1, (struct ext4_extent *)&up);
+        h->entries = 0;
+    }
+    entries[h->entries++] = *e;
+}
+
+static void end_run(struct rebuild *t)
+{
+    struct ext4_extent e = { t->block, (uint16_t)(t->len + (t->unwritten ? EXT4_EXTENT_LEN_MAX : 0)), 0, t->start };
+
+    if (t->len)
+        add_to_node(t, 0, &e);
+    t->len = 0;
+}
+
+static void add_run(struct rebuild *t, uint32_t block, uint32_t start, uint32_t len, int unwritten)
+{
+    if (t->len && t->block + t->len == block && t->start + t->len == start && t->unwritten == unwritten &&
+        t->len + len < EXT4_EXTENT_LEN_MAX) {
+        t->len += len;
+    } else {
+        end_run(t);
+        t->block = block;
+        t->start = start;
+        t->len = len;
+        t->unwritten = unwritten;
+    }
+    t->count += len;
+}
+
+static int copy_block(struct walk *w, uint32_t *p);
+
+static void copy_run(struct rebuild *t, const struct ext4_extent *e)
+{
+    uint32_t len = extent_length(e);
+
+    for (uint32_t i = 0; i < len; i++) {
+        uint32_t block = e->start + i;
+
+        if (t->w->what == COPY && test_sparse(&shared, block)) {
+            if (!test_sparse(&shared_first, block))
+                set_sparse(&shared_first, block);
+            else
+                copy_block(t->w, &block);
+        }
+        add_run(t, e->block + i, block, 1, e->len > EXT4_EXTENT_LEN_MAX);
+    }
+}
+
+// Calls copy_run() for each run of a tree or, without a tree to make, finds whether another inode
+// has any of its blocks.
+static int go_through(struct rebuild *t, const struct ext4_extent_head *h, unsigned depth)
+{
+    const struct ext4_extent *e = (const struct ext4_extent *)(h + 1);
+    int any = 0;
+
+    for (uint32_t i = 0; i < h->entries; i++) {
+        if (depth) {
+            uint32_t node = ((const struct ext4_extent_index *)&e[i])->node;
+            uint8_t *buf = node_buffer(tables, depth - 1);
+
+            if (!legal(node))
+                continue;
+            rd(node, buf);
+            if (test_sparse(&shared, node)) {
+                any = 1;
+                if (t && !test_sparse(&shared_first, node)) {
+                    set_sparse(&shared_first, node);
+                    // its checksum may be the one for the other file
+                    write_node(t->seed, node, buf);
+                } else if (t && t->w->copy < 0) {
+                    t->w->copy = ask_copies(t->w->ino);
+                }
+            }
+            if (node_ok((struct ext4_extent_head *)buf, node_room(), depth - 1))
+                any |= go_through(t, (struct ext4_extent_head *)buf, depth - 1);
+        } else if (t) {
+            copy_run(t, &e[i]);
+        } else {
+            for (uint32_t b = 0; b < extent_length(&e[i]) && !any; b++)
+                any |= test_sparse(&shared, e[i].start + b);
+        }
+    }
+    return any;
+}
+
+// Gives an inode a tree with copies of the blocks that another has as well, if w is for that, and
+// with the block `more` after its last, if there is one; returns whether that could be done.
+static int rebuild_extents(struct walk *w, struct ext2_inode *in, uint32_t logical, uint32_t more)
+{
+    struct rebuild t = { .w = w, .seed = inode_seed(w->ino, in) };
+    union extent_root root;
+    struct ext4_extent_head *h;
+
+    memcpy(root.block, in->block, sizeof root.block);
+    if (!node_ok(&root.node.h, 4, root.node.h.depth) || root.node.h.depth > EXTENT_DEPTH_MAX)
+        return 0;
+    for (int i = 0; i < EXTENT_DEPTH_MAX; i++) {
+        if (build[i])
+            memset(build[i], 0, sizeof *h);
+    }
+    go_through(&t, &root.node.h, root.node.h.depth);
+    if (more)
+        add_run(&t, logical, more, 1, 0);
+    end_run(&t);
+    // the nodes that are not full go into the ones above, up to one that the inode has room for
+    for (unsigned depth = 0; !t.failed; depth++) {
+        struct ext4_extent_index up;
+
+        h = (struct ext4_extent_head *)node_buffer(build, depth);
+        if (!h->magic)
+            empty_node(h, node_room(), depth);
+        if (depth == t.depth && h->entries <= 4) {
+            memset(&root, 0, sizeof root);
+            memcpy(&root, h, sizeof *h * (1 + h->entries));
+            root.node.h.max = 4;
+            break;
+        }
+        up = (struct ext4_extent_index){ .block = ((struct ext4_extent *)(h + 1))->block,
+                                         .node = alloc_block(in->block[5]) };
+        if (!up.node) {
+            t.failed = 1;
+            break;
+        }
+        t.count++;
+        write_node(t.seed, up.node, (uint8_t *)h);
+        add_to_node(&t, depth + 1, (struct ext4_extent *)&up);
+    }
+    // the blocks of the old tree, or of what there is of the new one, are free after a new count
+    recount = 1;
+    if (t.failed)
+        return 0;
+    memcpy(in->block, root.block, sizeof root.block);
+    set_sectors(in, (uint64_t)(t.count + (in->file_acl != 0)) * sectors_per_block);
+    return 1;
+}
+
+// Marks the blocks of the file system's records as in use.
 static void mark_records(void)
 {
-    for (uint32_t g = 0; g < group_count; g++) {
-        uint32_t start = group_start(g);
-
-        if (ext2_group_has_super(&sb, g)) {
-            for (uint32_t b = start; b < start + 1 + gdt_blocks + reserved_gdt && b < sb.blocks_count; b++)
-                set_bit(found, b);
-        }
-        set_bit(found, gd[g].block_bitmap);
-        set_bit(found, gd[g].inode_bitmap);
-        for (uint32_t b = 0; b < table_blocks; b++)
-            set_bit(found, gd[g].inode_table + b);
+    for (uint32_t i = 0; i < record_count; i++) {
+        for (uint32_t b = records[i].start; b < records[i].end && b < sb.blocks_count; b++)
+            set_bit(found, b);
     }
     if (resize_dind)
         set_bit(found, resize_dind);
@@ -800,6 +1422,8 @@ static void check_resize(void)
         sb.feature_compat &= ~(uint32_t)EXT2_COMPAT_RESIZE_INODE;
         sb.reserved_gdt_blocks = 0;
         reserved_gdt = 0;
+        // the blocks that were set aside are no records now
+        descriptors_ok();
     }
 }
 
@@ -812,9 +1436,119 @@ static unsigned bad_block_list(struct ext2_inode *in, int what)
     return w.bad;
 }
 
+// How the kernel's code for journals reaches this one.
+
+static int journal_block(uint32_t n, uint32_t *block)
+{
+    struct ext2_inode in;
+
+    get_inode(EXT2_JOURNAL_INO, &in);
+    *block = type_of(in.mode) == EXT2_FT_REG && in.links_count ? bmap(&in, n) : 0;
+    return *block ? 0 : -EINVAL;
+}
+
+static int log_read(void *fs, uint32_t n, void *buf)
+{
+    uint32_t block;
+    int err = journal_block(n, &block);
+
+    (void)fs;
+    if (!err)
+        rd(block, buf);
+    return err;
+}
+
+static int log_write(void *fs, uint32_t n, const void *buf)
+{
+    uint32_t block;
+    int err = journal_block(n, &block);
+
+    (void)fs;
+    if (!err)
+        wr(block, buf);
+    return err;
+}
+
+static int write_back(void *fs, uint32_t block, const void *buf)
+{
+    (void)fs;
+    write_at((uint64_t)block * block_size, buf, block_size);
+    return 0;
+}
+
+static int sync_device(void *fs)
+{
+    (void)fs;
+    if (writable && fsync(fd) < 0 && errno != EINVAL && errno != ENOSYS)
+        failed("%s", strerror(errno));
+    return 0;
+}
+
+static struct journal_io journal_access(void)
+{
+    return (struct journal_io){ .block_size = block_size, .blocks_count = sb.blocks_count, .read_log = log_read,
+                                .write_log = log_write, .write = write_back, .flush = sync_device,
+                                .alloc = malloc, .release = free };
+}
+
+// The file that lists inodes being deleted is of use only with a journal.
+static void remove_orphan_file(void)
+{
+    if (sb.orphan_file_inum >= first_ino && sb.orphan_file_inum <= sb.inodes_count) {
+        struct ext2_inode in;
+
+        get_inode(sb.orphan_file_inum, &in);
+        clear_inode(sb.orphan_file_inum, &in);
+    }
+    sb.feature_compat &= ~(uint32_t)EXT4_COMPAT_ORPHAN_FILE;
+    sb.feature_ro_compat &= ~(uint32_t)EXT4_RO_COMPAT_ORPHANS;
+    sb.orphan_file_inum = 0;
+}
+
+// The journal is a file that no directory has. One that is damaged is taken away, which leaves a file
+// system that is as good, but for having no journal.
+static void check_journal(struct ext2_inode *in)
+{
+    struct walk w = { .ino = EXT2_JOURNAL_INO, .what = CLAIM, .quiet = 1 };
+    uint32_t shared_before = shared_count;
+    int ok = sb.journal_inum == EXT2_JOURNAL_INO && type_of(in->mode) == EXT2_FT_REG && in->links_count &&
+             inode_sum_ok(EXT2_JOURNAL_INO, inode_at(EXT2_JOURNAL_INO));
+
+    if (ok) {
+        walk_blocks(&w, in);
+        // no block can be in it twice
+        ok = !w.bad && shared_count == shared_before && w.last >= 0 &&
+             sectors_of(in) == (uint64_t)w.count * sectors_per_block;
+    }
+    if (ok) {
+        struct journal_io io = journal_access();
+        int err = journal_check(&io, in->size / block_size);
+
+        // one of a kind that is not known may be in order
+        ok = !err || err == -ENOTSUP;
+    }
+    if (ok || !fix("the journal is damaged and is taken away; \"tune2fs -j\" on Linux makes another"))
+        return;
+    sb.feature_compat &= ~(uint32_t)EXT2_COMPAT_HAS_JOURNAL;
+    sb.feature_incompat &= ~(uint32_t)EXT4_INCOMPAT_RECOVER;
+    sb.journal_inum = 0;
+    sb.journal_backup_type = 0;
+    memset(sb.journal_blocks, 0, sizeof sb.journal_blocks);
+    if (sb.feature_compat & EXT4_COMPAT_ORPHAN_FILE)
+        remove_orphan_file();
+    memset(in, 0, sizeof *in);
+    put_inode(EXT2_JOURNAL_INO, in);
+    recount = 1;
+}
+
 static void reserved_inode(uint32_t ino, struct ext2_inode *in)
 {
     int used = 0;
+
+    if (ino == EXT2_JOURNAL_INO && (sb.feature_compat & EXT2_COMPAT_HAS_JOURNAL)) {
+        check_journal(in);
+        return;
+    }
 
     for (int i = 0; i < EXT2_N_BLOCKS; i++)
         used |= in->block[i] != 0;
@@ -842,17 +1576,19 @@ static int symlink_ok(const struct ext2_inode *in)
 
     if (!in->size || in->dir_acl)
         return 0;
-    if (in->size < sizeof in->block) {
+    if (in->size < sizeof in->block && !(in->flags & EXT4_EXTENTS_FL)) {
         text = (const char *)in->block;
         room = sizeof in->block;
     } else {
-        for (int i = 1; i < EXT2_N_BLOCKS; i++) {
+        uint32_t block = bmap(in, 0);
+
+        for (int i = 1; i < EXT2_N_BLOCKS && !(in->flags & EXT4_EXTENTS_FL); i++) {
             if (in->block[i])
                 return 0;
         }
-        if (!legal(in->block[0]))
+        if (!block)
             return 0;
-        rd(in->block[0], spare);
+        rd(block, spare);
         text = (const char *)spare;
         room = block_size;
     }
@@ -871,18 +1607,59 @@ static void check_extra(uint32_t ino)
     if (used && (used < 4 || used % 4 || used > inode_size - EXT2_OLD_INODE_SIZE) &&
         fix("inode %u has nonsense after its first 128 bytes, which is zeroed", (unsigned)ino)) {
         memset(raw + EXT2_OLD_INODE_SIZE, 0, inode_size - EXT2_OLD_INODE_SIZE);
-        itable_dirty = 1;
+        inode_changed(ino);
     }
+}
+
+static int is_orphan(uint32_t ino)
+{
+    for (uint32_t i = 0; i < orphan_count; i++) {
+        if (orphans[i] == ino)
+            return 1;
+    }
+    return 0;
+}
+
+// Whether an inode is in the part of its group's that has not been used yet, and may hold what was on
+// the card before.
+static int never_used(uint32_t ino)
+{
+    uint32_t group = (ino - 1) / sb.inodes_per_group, index = (ino - 1) % sb.inodes_per_group;
+    const struct ext2_group *g = gd_of(group);
+    struct ext2_inode *in;
+
+    if (!gdt_csum && !meta_csum)
+        return 0;
+    if (!doubted[group] && !(g->flags & EXT4_BG_INODE_UNINIT) && index < sb.inodes_per_group - g->itable_unused)
+        return 0;
+    // the descriptor is as it was unmounted
+    if (!doubted[group] && (sb.state & EXT2_STATE_VALID))
+        return 1;
+    if (ino < first_ino)
+        return 0;
+    // It may be older than the inodes, so an inode that agrees with its checksum counts. Without
+    // checksums any counts, unless the descriptor says that they were not zeroed at first.
+    if (!meta_csum)
+        return !doubted[group] && !(g->flags & EXT4_BG_INODE_ZEROED);
+    in = inode_at(ino);
+    return !in->links_count || !inode_sum_ok(ino, in);
 }
 
 static void check_inode(uint32_t ino)
 {
     struct walk w = { .ino = ino, .what = CLAIM, .last = -1 };
     struct ext2_inode in;
-    uint32_t ea_blocks = 0, sectors;
+    uint32_t ea_blocks = 0;
+    uint64_t sectors;
     int changed = 0;
-    uint8_t type;
+    uint8_t type, indexed;
 
+    if (never_used(ino))
+        return;
+    if (!inode_sum_ok(ino, inode_at(ino)) &&
+        !(ino == EXT2_JOURNAL_INO && (sb.feature_compat & EXT2_COMPAT_HAS_JOURNAL)) &&
+        fix("inode %u has a wrong checksum", (unsigned)ino))
+        inode_changed(ino);
     get_inode(ino, &in);
     if (ino < first_ino && ino != EXT2_ROOT_INO) {
         reserved_inode(ino, &in);
@@ -892,7 +1669,11 @@ static void check_inode(uint32_t ino)
         check_extra(ino);
     // the root is in use whatever its count of names says
     if (!in.links_count && ino != EXT2_ROOT_INO) {
-        if (in.mode && !in.dtime) {
+        if (is_orphan(ino)) {
+            // its blocks are free by not being counted
+            in.dtime = deletion_time();
+            put_inode(ino, &in);
+        } else if (in.mode && !in.dtime) {
             if (fix("inode %u was deleted and has no time of deletion", (unsigned)ino)) {
                 in.dtime = deletion_time();
                 put_inode(ino, &in);
@@ -904,14 +1685,16 @@ static void check_inode(uint32_t ino)
         }
         return;
     }
+    indexed = (in.flags & EXT2_INDEX_FL) != 0;
     type = type_of(in.mode);
     if (!type) {
         if (fix("inode %u is of no kind there is (mode %o) and is cleared", (unsigned)ino, (unsigned)in.mode))
             clear_inode(ino, &in);
         return;
     }
-    if (in.flags & (EXT4_EXTENTS_FL | EXT4_INLINE_DATA_FL)) {
-        if (fix("inode %u keeps its contents in a way ext2 does not have and is cleared", (unsigned)ino))
+    if ((in.flags & EXT4_INLINE_DATA_FL) ||
+        ((in.flags & EXT4_EXTENTS_FL) && !(sb.feature_incompat & EXT4_INCOMPAT_EXTENTS))) {
+        if (fix("inode %u keeps its contents in a way the file system does not have and is cleared", (unsigned)ino))
             clear_inode(ino, &in);
         return;
     }
@@ -930,7 +1713,18 @@ static void check_inode(uint32_t ino)
             }
         }
     }
-    if ((in.flags & ~KNOWN_FLAGS) && fix("inode %u has marks that ext2 does not have", (unsigned)ino)) {
+    if ((in.flags & EXT4_EXTENTS_FL) && !has_block_list(&in) &&
+        fix("inode %u is a special file marked as having extents", (unsigned)ino)) {
+        in.flags &= ~(uint32_t)EXT4_EXTENTS_FL;
+        changed = 1;
+    }
+    if ((sb.feature_incompat & EXT4_INCOMPAT_EXTENTS) && (in.flags & FEATURE_FLAGS) &&
+        fix("inode %u has marks of features that the file system does not have", (unsigned)ino)) {
+        in.flags &= ~FEATURE_FLAGS;
+        changed = 1;
+    }
+    if (!(sb.feature_incompat & EXT4_INCOMPAT_EXTENTS) && (in.flags & ~KNOWN_FLAGS) &&
+        fix("inode %u has marks that ext2 does not have", (unsigned)ino)) {
         in.flags &= KNOWN_FLAGS;
         changed = 1;
     }
@@ -958,9 +1752,10 @@ static void check_inode(uint32_t ino)
         in.faddr = 0;
         changed = 1;
     }
-    if (sb.creator_os != EXT2_OS_HURD && (in.osd2[0] | in.osd2[1] | in.osd2[2] | in.osd2[3]) &&
-        fix("inode %u has the high halves of numbers that are whole in ext2", (unsigned)ino)) {
-        memset(in.osd2, 0, 4);
+    if (sb.creator_os != EXT2_OS_HURD &&
+        (in.file_acl_high || (in.blocks_high && !(sb.feature_ro_compat & EXT4_RO_COMPAT_HUGE_FILE))) &&
+        fix("inode %u has the high halves of numbers that are whole here", (unsigned)ino)) {
+        in.blocks_high = in.file_acl_high = 0;
         changed = 1;
     }
 
@@ -974,6 +1769,10 @@ static void check_inode(uint32_t ino)
     }
     if (has_block_list(&in)) {
         w.is_dir = type == EXT2_FT_DIR;
+        if (type == EXT2_FT_REG && is_orphan(ino)) {
+            w.limited = 1;
+            w.keep = ((in.size | (uint64_t)in.dir_acl << 32) + block_size - 1) / block_size;
+        }
         changed |= walk_blocks(&w, &in);
     }
     if (w.bad > BAD_BLOCKS_MAX) {
@@ -998,9 +1797,10 @@ static void check_inode(uint32_t ino)
         }
     } else if (type != EXT2_FT_LNK) {
         uint64_t size = in.size | (uint64_t)in.dir_acl << 32, least = (uint64_t)(w.last < 0 ? 0 : w.last) * block_size;
+        uint64_t most = (in.flags & EXT4_EXTENTS_FL) ? (uint64_t)UINT32_MAX * block_size : max_file_size;
 
         // a device or a pipe has no size
-        if ((size < least || size > max_file_size || (size && type != EXT2_FT_REG)) &&
+        if ((size < least || size > most || (size && type != EXT2_FT_REG)) &&
             fix("inode %u has size %llu, which its blocks do not go with", (unsigned)ino, (unsigned long long)size)) {
             size = (uint64_t)(w.last + 1) * block_size;
             in.size = (uint32_t)size;
@@ -1010,17 +1810,17 @@ static void check_inode(uint32_t ino)
         if (type == EXT2_FT_REG && size >= 0x80000000u)
             large_files = 1;
     }
-    sectors = (w.count + ea_blocks) * sectors_per_block;
-    if (in.blocks != sectors &&
-        fix("inode %u counts %u sectors and has %u", (unsigned)ino, (unsigned)in.blocks, (unsigned)sectors)) {
-        in.blocks = sectors;
+    sectors = (uint64_t)(w.count + ea_blocks) * sectors_per_block;
+    if (sectors_of(&in) != sectors && fix("inode %u counts %llu sectors and has %llu", (unsigned)ino,
+                                          (unsigned long long)sectors_of(&in), (unsigned long long)sectors)) {
+        set_sectors(&in, sectors);
         changed = 1;
     }
     if (changed)
         put_inode(ino, &in);
     *state_at(ino) = type;
     if (type == EXT2_FT_DIR)
-        dir_add(ino)->indexed = (in.flags & EXT2_INDEX_FL) != 0;
+        dir_add(ino)->indexed = indexed;
 }
 
 // Gives every inode but the first met with it a copy of each block claimed more than once.
@@ -1037,10 +1837,31 @@ static void copy_shared_blocks(void)
         if (ino == EXT2_BAD_INO) {
             get_inode(ino, &in);
             bad_block_list(&in, COPY);
+        } else if (ino == EXT2_JOURNAL_INO && (sb.feature_compat & EXT2_COMPAT_HAS_JOURNAL)) {
+            w.quiet = 1;
+            get_inode(ino, &in);
+            walk_blocks(&w, &in);
         } else if (state_of(ino)) {
             get_inode(ino, &in);
-            if (has_block_list(&in) && walk_blocks(&w, &in))
+            if (!has_block_list(&in))
+                continue;
+            if (in.flags & EXT4_EXTENTS_FL) {
+                union extent_root root;
+
+                memcpy(root.block, in.block, sizeof root.block);
+                w.copy = -1;
+                if (!go_through(NULL, &root.node.h, root.node.h.depth))
+                    continue;
+                if (rebuild_extents(&w, &in, 0, 0)) {
+                    if (w.copy > 0)
+                        put_inode(ino, &in);
+                } else {
+                    printf("%s: no room for copies of the blocks of inode %u\n", device, (unsigned)ino);
+                    left++;
+                }
+            } else if (walk_blocks(&w, &in)) {
                 put_inode(ino, &in);
+            }
         }
     }
     for (uint32_t i = 0; i <= sb.blocks_count / 8 / PIECE; i++)
@@ -1049,8 +1870,106 @@ static void copy_shared_blocks(void)
     shared_first.piece = NULL;
 }
 
+static int add_orphan(uint32_t ino)
+{
+    if (ino < first_ino || ino > sb.inodes_count || is_orphan(ino))
+        return 0;
+    // room for 64 more at a time
+    if (orphan_count % 64 == 0) {
+        orphans = realloc(orphans, (orphan_count + 64) * sizeof *orphans);
+        if (!orphans)
+            failed("not enough memory");
+    }
+    orphans[orphan_count++] = ino;
+    return 1;
+}
+
+static uint32_t orphan_sum(uint32_t seed, uint32_t block, const uint8_t *buf)
+{
+    uint32_t place[2] = { block, 0 };
+
+    return crc32c(crc32c(seed, place, sizeof place), buf, block_size - 8);
+}
+
+// Goes through the file that lists inodes being deleted, or with clear set empties it; returns
+// whether it is as it should be.
+static int orphan_file(int clear)
+{
+    uint32_t *list = (uint32_t *)dbuf, words = block_size / 4, seed;
+    struct ext2_inode in;
+    uint64_t blocks;
+
+    get_inode(sb.orphan_file_inum, &in);
+    blocks = in.size / block_size;
+    seed = inode_seed(sb.orphan_file_inum, &in);
+    if (type_of(in.mode) != EXT2_FT_REG || !in.links_count || !blocks || blocks > sb.blocks_count)
+        return 0;
+    for (uint64_t n = 0; n < blocks; n++) {
+        uint32_t block = bmap(&in, n);
+
+        if (!block)
+            return 0;
+        rd(block, dbuf);
+        if (clear) {
+            memset(dbuf, 0, block_size - 8);
+            list[words - 2] = EXT4_ORPHAN_MAGIC;
+            list[words - 1] = orphan_sum(seed, block, dbuf);
+            wr(block, dbuf);
+            continue;
+        }
+        if (list[words - 2] != EXT4_ORPHAN_MAGIC || (meta_csum && list[words - 1] != orphan_sum(seed, block, dbuf)))
+            return 0;
+        for (uint32_t i = 0; i < words - 2; i++) {
+            if (list[i])
+                add_orphan(list[i]);
+        }
+    }
+    return 1;
+}
+
+// Files that lost their last name while they were open, or were being cut short, are kept in a list
+// until that is finished: one that the superblock and the times of deletion make, or a file.
+static void find_orphans(void)
+{
+    struct ext2_inode in;
+    int bad = 0;
+
+    for (uint32_t ino = sb.last_orphan; ino && !bad; ino = in.dtime) {
+        bad = !add_orphan(ino);
+        if (!bad)
+            get_inode(ino, &in);
+    }
+    if (bad && !fix("the list of files that were being deleted is damaged, and is let go"))
+        return;
+    if (sb.feature_compat & EXT4_COMPAT_ORPHAN_FILE) {
+        if (sb.orphan_file_inum < first_ino || sb.orphan_file_inum > sb.inodes_count || !orphan_file(0)) {
+            if (!fix("the file that lists files being deleted is damaged, and is taken away"))
+                return;
+            remove_orphan_file();
+        }
+    }
+    if (orphan_count && !fix("%u files were being deleted or cut short, which is finished", (unsigned)orphan_count)) {
+        orphan_count = 0;
+        return;
+    }
+    if (orphan_count && (sb.feature_compat & EXT4_COMPAT_ORPHAN_FILE))
+        orphan_file(1);
+    sb.last_orphan = 0;
+    sb.feature_ro_compat &= ~(uint32_t)EXT4_RO_COMPAT_ORPHANS;
+    // a time of deletion that was a link of the list says nothing
+    for (uint32_t i = 0; i < orphan_count; i++) {
+        get_inode(orphans[i], &in);
+        if (in.links_count && in.dtime) {
+            in.dtime = 0;
+            put_inode(orphans[i], &in);
+        }
+    }
+}
+
 static void pass1(void)
 {
+    if (sb.feature_compat & EXT2_COMPAT_HAS_JOURNAL)
+        find_orphans();
     check_resize();
     mark_records();
     for (uint32_t ino = 1; ino <= sb.inodes_count; ino++)
@@ -1060,6 +1979,107 @@ static void pass1(void)
 }
 
 // Pass 2.
+
+// Where in a block of a directory's index the index begins, or 0 for a block that has names. An index
+// is hidden behind an entry that seems to fill the block, after '.' in the first one.
+static uint32_t index_at(const uint8_t *buf)
+{
+    const struct ext2_dirent *first = (const struct ext2_dirent *)buf, *second = (const struct ext2_dirent *)(buf + 12);
+
+    if (!first->inode && first->rec_len == block_size)
+        return 8;
+    if (first->rec_len == 12 && second->rec_len == block_size - 12 && !*(const uint32_t *)(buf + 24) && buf[29] == 8)
+        return 32;
+    return 0;
+}
+
+// Where the names in a directory's block end: its checksum is after them, in what looks like an entry
+// that is not in use.
+static uint32_t names_end(void)
+{
+    return meta_csum ? block_size - 12 : block_size;
+}
+
+static uint32_t entries_end(const uint8_t *buf)
+{
+    return meta_csum && !index_at(buf) ? block_size - 12 : block_size;
+}
+
+// The checksum of a block of a directory; *place is where it goes, or NULL if there is no room for it.
+static uint32_t dir_sum(uint32_t dir, uint8_t *buf, uint32_t **place)
+{
+    static uint32_t seed, seed_of;
+    uint32_t at = index_at(buf);
+
+    if (seed_of != dir) {
+        struct ext2_inode in;
+
+        get_inode(dir, &in);
+        seed = inode_seed(dir, &in);
+        seed_of = dir;
+    }
+    if (at) {
+        uint16_t limit = *(uint16_t *)(buf + at), count = *(uint16_t *)(buf + at + 2);
+        uint32_t end = at + limit * 8u;
+
+        *place = NULL;
+        if (count > limit || end > block_size - 8)
+            return 0;
+        *place = (uint32_t *)(buf + end + 4);
+        return crc32c(crc32c(crc32c(seed, buf, at + count * 8u), buf + end, 4), zeros, 4);
+    }
+    *place = (uint32_t *)(buf + block_size - 4);
+    return crc32c(seed, buf, block_size - 12);
+}
+
+static int has_tail(const uint8_t *buf)
+{
+    const struct ext2_dirent *tail = (const struct ext2_dirent *)(buf + block_size - 12);
+
+    return !tail->inode && tail->rec_len == 12 && !tail->name_len && tail->file_type == 0xde;
+}
+
+static void write_dir(uint32_t dir, uint32_t block, uint8_t *buf)
+{
+    uint32_t sum, *place;
+
+    if (meta_csum) {
+        if (!index_at(buf)) {
+            struct ext2_dirent *tail = (struct ext2_dirent *)(buf + block_size - 12);
+
+            tail->inode = 0;
+            tail->rec_len = 12;
+            tail->name_len = 0;
+            tail->file_type = 0xde;
+        }
+        sum = dir_sum(dir, buf, &place);
+        if (place)
+            *place = sum;
+    }
+    wr(block, buf);
+}
+
+// Turns the blocks of a directory's index into blocks with no names, as they are read once the
+// directory is not marked as having an index. Without checksums they are read so as they are.
+static void remove_index(uint32_t dir, const struct ext2_inode *in)
+{
+    for (uint64_t logical = 0; meta_csum && logical < in->size / block_size; logical++) {
+        uint32_t block = bmap(in, logical), at;
+        struct ext2_dirent *last;
+
+        if (!block)
+            continue;
+        rd(block, dbuf);
+        at = index_at(dbuf);
+        if (!at)
+            continue;
+        // the entry the index is behind is "..", or one that is not in use
+        last = (struct ext2_dirent *)(dbuf + (at == 32 ? 12 : 0));
+        last->rec_len = (uint16_t)(names_end() - (at == 32 ? 12 : 0));
+        memset(dbuf + (at == 32 ? 24 : 8), 0, block_size - (at == 32 ? 24 : 8));
+        write_dir(dir, block, dbuf);
+    }
+}
 
 static uint8_t entry_type(uint32_t ino)
 {
@@ -1224,14 +2244,34 @@ static int check_entry(struct dir *d, const uint8_t *buf, struct ext2_dirent *de
 
 static int check_dir_block(uint32_t index, uint64_t logical, uint8_t *buf)
 {
-    unsigned offset = 0, position = 0;
+    unsigned offset = 0, position = 0, end = entries_end(buf);
     struct ext2_dirent *before = NULL;
+    uint32_t sum, *place;
     int changed = 0;
 
-    while (offset < block_size) {
+    if (!logical && dirs[index].indexed && index_at(buf) != 32 &&
+        fix("directory inode %u has no index where it should begin", (unsigned)dirs[index].ino))
+        changed = 1;
+    if (meta_csum && index_at(buf) && !dirs[index].indexed &&
+        fix("block %llu of directory inode %u is of an index, and it has none", (unsigned long long)logical,
+            (unsigned)dirs[index].ino)) {
+        dirs[index].indexed = 1;
+        changed = 1;
+    }
+    if (meta_csum) {
+        sum = dir_sum(dirs[index].ino, buf, &place);
+        if ((!place || *place != sum || (!index_at(buf) && !has_tail(buf))) &&
+            fix("block %llu of directory inode %u has a wrong checksum", (unsigned long long)logical,
+                (unsigned)dirs[index].ino))
+            changed = 1;
+    }
+    while (offset < end) {
         struct ext2_dirent *de = (struct ext2_dirent *)(buf + offset);
-        unsigned room = block_size - offset;
+        unsigned room = end - offset;
 
+        // the last entry gives up the room that a checksum has to have
+        if (meta_csum && changed && de->rec_len == room + 12 && ext2_dirent_size(de->name_len) <= room)
+            de->rec_len = (uint16_t)room;
         if (!entry_ok(de, room)) {
             if (!fix("directory inode %u has a damaged entry in its block %llu, from which on the block is emptied",
                      (unsigned)dirs[index].ino, (unsigned long long)logical))
@@ -1274,13 +2314,17 @@ static void pass2(void)
                 continue;
             rd(block, dbuf);
             if (check_dir_block(i, logical, dbuf)) {
-                wr(block, dbuf);
+                write_dir(dirs[i].ino, block, dbuf);
                 // an index of the names no longer describes a directory that was changed
                 if (in.flags & EXT2_INDEX_FL) {
                     in.flags &= ~(uint32_t)EXT2_INDEX_FL;
                     put_inode(dirs[i].ino, &in);
                 }
             }
+        }
+        if (dirs[i].indexed && !(in.flags & EXT2_INDEX_FL)) {
+            remove_index(dirs[i].ino, &in);
+            dirs[i].indexed = 0;
         }
     }
 }
@@ -1298,15 +2342,16 @@ static uint32_t find_entry(uint32_t dir, const char *name, uint32_t ino, int cle
     blocks = in.size / block_size;
     for (uint64_t logical = 0; logical < blocks; logical++) {
         uint32_t block = bmap(&in, logical);
-        unsigned offset = 0, position = 0;
+        unsigned offset = 0, position = 0, end;
 
         if (!block)
             continue;
         rd(block, dbuf);
-        while (offset < block_size) {
+        end = entries_end(dbuf);
+        while (offset < end) {
             struct ext2_dirent *de = (struct ext2_dirent *)(dbuf + offset);
 
-            if (!entry_ok(de, block_size - offset))
+            if (!entry_ok(de, end - offset))
                 break;
             // the first two entries of a directory are its own
             if (de->inode && !(logical == 0 && position < 2) && (name ? is_name(de, name) : de->inode == ino)) {
@@ -1314,7 +2359,7 @@ static uint32_t find_entry(uint32_t dir, const char *name, uint32_t ino, int cle
 
                 if (clear) {
                     de->inode = 0;
-                    wr(block, dbuf);
+                    write_dir(dir, block, dbuf);
                 }
                 return got;
             }
@@ -1337,11 +2382,17 @@ static void fill_entry(struct ext2_dirent *de, const char *name, uint32_t ino, u
 static int add_entry(uint32_t dir, const char *name, uint32_t ino, uint8_t type)
 {
     unsigned need = ext2_dirent_size((unsigned)strlen(name));
-    uint32_t fresh, *slot, *table = (uint32_t *)tables[0];
+    uint32_t fresh = 0, *slot, *table = (uint32_t *)tables[0];
     struct ext2_inode in;
     uint64_t blocks;
 
     get_inode(dir, &in);
+    // an index does not have the new name, and the blocks it is in have no room for one
+    if (in.flags & EXT2_INDEX_FL) {
+        in.flags &= ~(uint32_t)EXT2_INDEX_FL;
+        put_inode(dir, &in);
+        remove_index(dir, &in);
+    }
     blocks = in.size / block_size;
     for (uint64_t logical = 0; logical < blocks; logical++) {
         uint32_t block = bmap(&in, logical);
@@ -1350,11 +2401,11 @@ static int add_entry(uint32_t dir, const char *name, uint32_t ino, uint8_t type)
         if (!block)
             continue;
         rd(block, dbuf);
-        while (offset < block_size) {
+        while (offset < names_end()) {
             struct ext2_dirent *de = (struct ext2_dirent *)(dbuf + offset);
             unsigned used = ext2_dirent_size(de->name_len);
 
-            if (!entry_ok(de, block_size - offset))
+            if (!entry_ok(de, names_end() - offset))
                 break;
             if (!de->inode && de->rec_len >= need) {
                 fill_entry(de, name, ino, type);
@@ -1368,12 +2419,19 @@ static int add_entry(uint32_t dir, const char *name, uint32_t ino, uint8_t type)
                 offset += de->rec_len;
                 continue;
             }
-            wr(block, dbuf);
+            write_dir(dir, block, dbuf);
             goto added;
         }
     }
 
-    if (blocks < EXT2_NDIR) {
+    if (in.flags & EXT4_EXTENTS_FL) {
+        struct walk w = { .ino = dir, .what = RECOUNT };
+
+        fresh = alloc_block(bmap(&in, 0));
+        if (!fresh || !rebuild_extents(&w, &in, (uint32_t)blocks, fresh))
+            return -1;
+        slot = NULL;
+    } else if (blocks < EXT2_NDIR) {
         slot = &in.block[blocks];
     } else if (blocks < EXT2_NDIR + per_block_addresses) {
         if (!in.block[EXT2_IND]) {
@@ -1391,21 +2449,24 @@ static int add_entry(uint32_t dir, const char *name, uint32_t ino, uint8_t type)
     } else {
         return -1;
     }
-    fresh = alloc_block(in.block[0]);
-    if (!fresh)
-        return -1;
+    if (slot) {
+        fresh = alloc_block(in.block[0]);
+        if (!fresh)
+            return -1;
+    }
     memset(dbuf, 0, block_size);
-    ((struct ext2_dirent *)dbuf)->rec_len = (uint16_t)block_size;
+    ((struct ext2_dirent *)dbuf)->rec_len = (uint16_t)names_end();
     fill_entry((struct ext2_dirent *)dbuf, name, ino, type);
-    wr(fresh, dbuf);
-    *slot = fresh;
-    if (blocks >= EXT2_NDIR)
-        wr(in.block[EXT2_IND], table);
+    write_dir(dir, fresh, dbuf);
+    if (slot) {
+        *slot = fresh;
+        if (blocks >= EXT2_NDIR)
+            wr(in.block[EXT2_IND], table);
+        in.blocks += sectors_per_block;
+    }
     in.size += block_size;
-    in.blocks += sectors_per_block;
 
 added:
-    in.flags &= ~(uint32_t)EXT2_INDEX_FL;
     in.mtime = in.ctime = now;
     put_inode(dir, &in);
     return 0;
@@ -1426,19 +2487,16 @@ static uint32_t make_dir(uint32_t ino, uint32_t parent, uint16_t permissions)
     }
     if (!ino)
         return 0;
-    block = alloc_block(gd[(ino - 1) / sb.inodes_per_group].inode_table);
+    block = alloc_block(gd_of((ino - 1) / sb.inodes_per_group)->inode_table);
     if (!block)
         return 0;
     *state_at(ino) = EXT2_FT_DIR;
 
-    memset(dbuf, 0, block_size);
-    de->rec_len = 12;
-    fill_entry(de, ".", ino, EXT2_FT_DIR);
-    de = (struct ext2_dirent *)(dbuf + 12);
-    de->rec_len = (uint16_t)(block_size - 12);
-    fill_entry(de, "..", parent, EXT2_FT_DIR);
-    wr(block, dbuf);
-
+    // before the directory's block, whose checksum goes with the inode; what the inode was used for
+    // last is of no account
+    memset(inode_at(ino), 0, inode_size);
+    if (inode_size > EXT2_OLD_INODE_SIZE)
+        *(uint16_t *)(inode_at(ino) + 1) = 32;
     memset(&in, 0, sizeof in);
     in.mode = EXT2_S_IFDIR | permissions;
     in.size = block_size;
@@ -1447,6 +2505,14 @@ static uint32_t make_dir(uint32_t ino, uint32_t parent, uint16_t permissions)
     in.blocks = sectors_per_block;
     in.block[0] = block;
     put_inode(ino, &in);
+
+    memset(dbuf, 0, block_size);
+    de->rec_len = 12;
+    fill_entry(de, ".", ino, EXT2_FT_DIR);
+    de = (struct ext2_dirent *)(dbuf + 12);
+    de->rec_len = (uint16_t)(names_end() - 12);
+    fill_entry(de, "..", parent, EXT2_FT_DIR);
+    write_dir(ino, block, dbuf);
 
     d = dir_add(ino);
     d->dotdot = parent;
@@ -1529,7 +2595,7 @@ static void set_dotdot(uint32_t dir, uint32_t parent)
     if (!entry_ok(de, block_size - (unsigned)((uint8_t *)de - dbuf)) || !is_name(de, ".."))
         return;
     de->inode = parent;
-    wr(block, dbuf);
+    write_dir(dir, block, dbuf);
 }
 
 static void pass3(void)
@@ -1612,8 +2678,15 @@ static void pass4(void)
 
         if (!state_of(ino))
             continue;
+        // no directory has this one
+        if ((sb.feature_compat & EXT4_COMPAT_ORPHAN_FILE) && ino == sb.orphan_file_inum)
+            continue;
         links = links_of(ino);
         get_inode(ino, &in);
+        // a directory that once had more directories in it than can be counted says 1
+        if ((sb.feature_ro_compat & EXT4_RO_COMPAT_DIR_NLINK) && kind(ino) == EXT2_FT_DIR && in.links_count == 1 &&
+            links > 1 && ((in.flags & EXT2_INDEX_FL) || links >= DIR_LINKS_MAX))
+            continue;
         if (!links) {
             if (!in.size && !in.dir_acl) {
                 if (fix("inode %u is empty and in no directory, and is cleared", (unsigned)ino))
@@ -1649,6 +2722,9 @@ static void recount_blocks(void)
         if (ino == EXT2_BAD_INO) {
             get_inode(ino, &in);
             bad_block_list(&in, RECOUNT);
+        } else if (ino == EXT2_JOURNAL_INO && (sb.feature_compat & EXT2_COMPAT_HAS_JOURNAL)) {
+            get_inode(ino, &in);
+            walk_blocks(&w, &in);
         } else if (state_of(ino)) {
             get_inode(ino, &in);
             e = in.file_acl ? ea_find(in.file_acl) : NULL;
@@ -1673,6 +2749,8 @@ static void check_ea_counts(void)
                 (unsigned)eas[i].users, (unsigned)eas[i].recorded)) {
             rd(eas[i].block, spare);
             h->refcount = eas[i].users;
+            if (meta_csum)
+                h->checksum = ea_sum(eas[i].block, spare);
             wr(eas[i].block, spare);
         }
     }
@@ -1691,19 +2769,77 @@ static void drop_all_indexes(void)
         if (in.flags & EXT2_INDEX_FL) {
             in.flags &= ~(uint32_t)EXT2_INDEX_FL;
             put_inode(dirs[i].ino, &in);
+            remove_index(dirs[i].ino, &in);
         }
     }
 }
 
 // Pass 5.
 
+// Whether the map of blocks or of inodes of a group is what is in `spare`, on the device or, for one
+// that was never written, by what else the descriptor says.
+static int map_ok(uint32_t group, uint32_t block, uint16_t unwritten, uint32_t bytes, uint32_t free, uint32_t recorded)
+{
+    const struct ext2_group *g = gd_of(group);
+    const struct ext4_group_high *high = desc_size >= 64 ? (const struct ext4_group_high *)(g + 1) : NULL;
+    int inodes = unwritten == EXT4_BG_INODE_UNINIT;
+    uint32_t sum;
+
+    if ((gdt_csum || meta_csum) && !doubted[group] && (g->flags & unwritten))
+        return free == recorded;
+    rd(block, dbuf);
+    if (memcmp(spare, dbuf, block_size) != 0)
+        return 0;
+    if (!meta_csum)
+        return 1;
+    sum = crc32c(csum_seed, spare, bytes);
+    return (inodes ? g->inode_bitmap_csum : g->block_bitmap_csum) == (uint16_t)sum &&
+           (!high || (inodes ? high->inode_bitmap_csum : high->block_bitmap_csum) == (uint16_t)(sum >> 16));
+}
+
+static void write_map(uint32_t group, uint32_t block, uint16_t unwritten, uint32_t bytes)
+{
+    struct ext2_group *g = gd_of(group);
+    struct ext4_group_high *high = desc_size >= 64 ? (struct ext4_group_high *)(g + 1) : NULL;
+    uint32_t sum = meta_csum ? crc32c(csum_seed, spare, bytes) : 0;
+
+    wr(block, spare);
+    if (unwritten == EXT4_BG_INODE_UNINIT) {
+        g->inode_bitmap_csum = (uint16_t)sum;
+        if (high)
+            high->inode_bitmap_csum = (uint16_t)(sum >> 16);
+    } else {
+        g->block_bitmap_csum = (uint16_t)sum;
+        if (high)
+            high->block_bitmap_csum = (uint16_t)(sum >> 16);
+    }
+    g->flags &= (uint16_t)~unwritten;
+    gd_dirty = 1;
+}
+
+// Zeroes what is left from another file system among the first inodes of a group, of which more are
+// in use than its descriptor said.
+static void clear_leftovers(uint32_t group, uint32_t used)
+{
+    for (uint32_t i = 0; i < used; i++) {
+        uint32_t ino = group * sb.inodes_per_group + i + 1;
+
+        if (!state_of(ino) && ino >= first_ino && !inode_sum_ok(ino, inode_at(ino))) {
+            memset(inode_at(ino), 0, inode_size);
+            inode_changed(ino);
+        }
+    }
+}
+
 static void pass5(void)
 {
     uint32_t free_blocks = 0, free_inodes = 0, bits = 8 * block_size;
-    int maps = -1, counts = -1;
+    int maps = -1, counts = -1, lazy = gdt_csum || meta_csum;
 
     for (uint32_t g = 0; g < group_count; g++) {
-        uint32_t start = group_start(g), size = group_size(g), blocks_free = 0, inodes_free = 0, dirs_here = 0;
+        uint32_t start = group_start(g), size = group_size(g), blocks_free = 0, inodes_free = 0, dirs_here = 0, used = 0;
+        struct ext2_group *d = gd_of(g);
+        uint32_t unused;
 
         memset(spare, 0, block_size);
         for (uint32_t i = 0; i < bits; i++) {
@@ -1713,12 +2849,11 @@ static void pass5(void)
             else
                 blocks_free++;
         }
-        rd(gd[g].block_bitmap, dbuf);
-        if (memcmp(spare, dbuf, block_size) != 0) {
+        if (!map_ok(g, d->block_bitmap, EXT4_BG_BLOCK_UNINIT, sb.blocks_per_group / 8, blocks_free, d->free_blocks_count)) {
             if (maps < 0)
                 maps = fix("the maps of the blocks and inodes in use differ from what the files have");
             if (maps)
-                wr(gd[g].block_bitmap, spare);
+                write_map(g, d->block_bitmap, EXT4_BG_BLOCK_UNINIT, sb.blocks_per_group / 8);
         }
 
         memset(spare, 0, block_size);
@@ -1729,27 +2864,39 @@ static void pass5(void)
                 set_bit(spare, i);
             else
                 inodes_free++;
+            if (i < sb.inodes_per_group && (ino < first_ino || state_of(ino)))
+                used = i + 1;
             if (i < sb.inodes_per_group && kind(ino) == EXT2_FT_DIR)
                 dirs_here++;
         }
-        rd(gd[g].inode_bitmap, dbuf);
-        if (memcmp(spare, dbuf, block_size) != 0) {
+        if (!map_ok(g, d->inode_bitmap, EXT4_BG_INODE_UNINIT, sb.inodes_per_group / 8, inodes_free, d->free_inodes_count)) {
             if (maps < 0)
                 maps = fix("the maps of the blocks and inodes in use differ from what the files have");
             if (maps)
-                wr(gd[g].inode_bitmap, spare);
+                write_map(g, d->inode_bitmap, EXT4_BG_INODE_UNINIT, sb.inodes_per_group / 8);
         }
 
-        if (gd[g].free_blocks_count != blocks_free || gd[g].free_inodes_count != inodes_free ||
-            gd[g].used_dirs_count != dirs_here || (gd[g].flags & GROUP_UNINIT) || gd[g].itable_unused) {
+        // how many inodes at the end of the group were never used, of which there is no more to know
+        // than that none of them is now
+        unused = lazy ? d->itable_unused : 0;
+        if (lazy && (doubted[g] || unused > sb.inodes_per_group - used))
+            unused = sb.inodes_per_group - used;
+        if (d->free_blocks_count != blocks_free || d->free_inodes_count != inodes_free || d->used_dirs_count != dirs_here ||
+            (!lazy && (d->flags & GROUP_UNINIT)) || d->itable_unused != unused || (lazy && doubted[g])) {
             if (counts < 0)
                 counts = fix("the counts of free blocks, free inodes and directories in the groups are wrong");
             if (counts) {
-                gd[g].free_blocks_count = (uint16_t)blocks_free;
-                gd[g].free_inodes_count = (uint16_t)inodes_free;
-                gd[g].used_dirs_count = (uint16_t)dirs_here;
-                gd[g].flags &= (uint16_t)~GROUP_UNINIT;
-                gd[g].itable_unused = 0;
+                d->free_blocks_count = (uint16_t)blocks_free;
+                d->free_inodes_count = (uint16_t)inodes_free;
+                d->used_dirs_count = (uint16_t)dirs_here;
+                if (lazy && (doubted[g] || unused < d->itable_unused))
+                    clear_leftovers(g, used);
+                d->itable_unused = (uint16_t)unused;
+                if (!lazy)
+                    d->flags &= (uint16_t)~GROUP_UNINIT;
+                else if (doubted[g])
+                    // Linux then goes over the unused inodes and zeroes them
+                    d->flags = 0;
                 gd_dirty = 1;
             }
         }
@@ -1770,7 +2917,11 @@ static void check_super(void)
     if (sb.r_blocks_count > sb.blocks_count / 2 &&
         fix("more than half of the blocks are kept back for the superuser, and none are from now on"))
         sb.r_blocks_count = 0;
-    if (sb.last_orphan && fix("the superblock has a list of files to delete, which ext2 has none of"))
+    if ((sb.user_quota_inum || sb.group_quota_inum || sb.project_quota_inum) &&
+        fix("the superblock has files of quotas, which the file system is not one for"))
+        sb.user_quota_inum = sb.group_quota_inum = sb.project_quota_inum = 0;
+    if (sb.last_orphan && !(sb.feature_compat & EXT2_COMPAT_HAS_JOURNAL) &&
+        fix("the superblock has a list of files to delete, which ext2 has none of"))
         sb.last_orphan = 0;
     if (large_files && (!(sb.feature_ro_compat & EXT2_RO_COMPAT_LARGE_FILE) || !sb.rev_level) &&
         fix("there are files of 2 GB or more and the file system is not marked as having any")) {
@@ -1797,7 +2948,8 @@ static void read_super(uint32_t copy_at)
     if (!copy_at) {
         read_at(EXT2_SUPER_OFFSET, &sb, sizeof sb);
         if (!super_ok(&sb))
-            failed("no ext2 file system was found; if there was one, -b 8193 or -b 32768 may find a copy of its superblock");
+            failed("no ext2, ext3 or ext4 file system was found; if there was one, -b 8193 or -b 32768 may find a copy "
+                   "of its superblock");
         return;
     }
     // the copy is at a block number, and the size of a block is written in the copy
@@ -1812,51 +2964,187 @@ static void read_super(uint32_t copy_at)
     failed("there is no copy of the superblock at block %u", (unsigned)copy_at);
 }
 
-// Whether each group's maps and inodes are in the group, clear of each other and of the copies
-// of the superblock and descriptors that some groups begin with.
-static int descriptors_ok(const struct ext2_group *d)
+static int by_start(const void *a, const void *b)
 {
-    for (uint32_t g = 0; g < group_count; g++) {
-        uint32_t start = group_start(g), end = start + group_size(g);
-        uint32_t first = start + (ext2_group_has_super(&sb, g) ? 1 + gdt_blocks + reserved_gdt : 0);
-        uint32_t blocks = d[g].block_bitmap, inodes = d[g].inode_bitmap, table = d[g].inode_table;
+    uint32_t x = ((const struct range *)a)->start, y = ((const struct range *)b)->start;
 
-        if (blocks < first || blocks >= end || inodes < first || inodes >= end || table < first ||
-            table + table_blocks > end || blocks == inodes || (blocks >= table && blocks < table + table_blocks) ||
-            (inodes >= table && inodes < table + table_blocks))
+    return (x > y) - (x < y);
+}
+
+// Makes the list of where the file system's records are, and says whether each group's maps and
+// inodes are clear of each other and of the copies of the superblock and descriptors that some
+// groups begin with, and in the group if they have to be.
+static int descriptors_ok(void)
+{
+    int anywhere = (sb.feature_incompat & EXT4_INCOMPAT_FLEX_BG) != 0;
+    uint32_t n = 0;
+
+    if (!records)
+        records = get_memory(4 * (size_t)group_count * sizeof *records);
+    record_count = 0;
+    for (uint32_t g = 0; g < group_count; g++) {
+        const struct ext2_group *d = gd_of(g);
+        const struct ext4_group_high *high = (const struct ext4_group_high *)(d + 1);
+        uint32_t start = anywhere ? sb.first_data_block : group_start(g);
+        uint32_t end = anywhere ? sb.blocks_count : group_start(g) + group_size(g);
+
+        if (ext2_group_has_super(&sb, g))
+            records[n++] = (struct range){ group_start(g), group_start(g) + 1 + gdt_blocks + reserved_gdt };
+        records[n++] = (struct range){ d->block_bitmap, d->block_bitmap + 1 };
+        records[n++] = (struct range){ d->inode_bitmap, d->inode_bitmap + 1 };
+        records[n++] = (struct range){ d->inode_table, d->inode_table + table_blocks };
+        if (d->block_bitmap < start || d->block_bitmap >= end || d->inode_bitmap < start || d->inode_bitmap >= end ||
+            d->inode_table < start || d->inode_table >= end || table_blocks > end - d->inode_table ||
+            (desc_size >= 64 && (high->block_bitmap || high->inode_bitmap || high->inode_table)))
             return 0;
+    }
+    qsort(records, n, sizeof *records, by_start);
+    record_count = 1;
+    for (uint32_t i = 1; i < n; i++) {
+        struct range *last = &records[record_count - 1];
+
+        if (records[i].start < last->end)
+            return 0;
+        if (records[i].start == last->end)
+            last->end = records[i].end;
+        else
+            records[record_count++] = records[i];
     }
     return 1;
 }
 
-// Reads the superblock and group descriptors and refuses what this program does not know.
-static void open_fs(uint32_t copy_at)
+static void read_descriptors(uint32_t super_at, uint8_t *to)
 {
-    off_t length = lseek(fd, 0, SEEK_END);
-    size_t bytes;
+    read_at((uint64_t)(super_at + 1) * block_size, to, (size_t)gdt_blocks * block_size);
+}
+
+// Finds which descriptors agree with their checksums and with their copy in group 1, and has the
+// others corrected as far as the copy knows.
+static void check_descriptors(int copied)
+{
+    size_t bytes = (size_t)gdt_blocks * block_size;
+    uint8_t *mine = descriptors, *copy = NULL;
+    uint32_t wrong = 0;
+    int differ = 0, copy_ok = 0;
+
+    memset(doubted, copied, group_count);
+    if (!copied && group_count > 1) {
+        copy = get_memory(bytes);
+        read_descriptors(group_start(1), copy);
+        descriptors = copy;
+        copy_ok = descriptors_ok();
+        descriptors = mine;
+    }
+    for (uint32_t g = 0; g < group_count; g++) {
+        struct ext2_group *d = gd_of(g), *c = copy_ok ? (struct ext2_group *)(copy + (size_t)g * desc_size) : NULL;
+
+        if (!copied && (gdt_csum || meta_csum) && d->checksum != descriptor_sum(g)) {
+            doubted[g] = 1;
+            wrong++;
+        }
+        differ |= c && (d->block_bitmap != c->block_bitmap || d->inode_bitmap != c->inode_bitmap ||
+                        d->inode_table != c->inode_table);
+    }
+    if (wrong && fix("the descriptors of %u groups have a wrong checksum", (unsigned)wrong))
+        gd_dirty = 1;
+    // Where the maps and inodes are is written when a file system is made and never again, and the
+    // first descriptors are rewritten all the time, so the copy is the one to believe; the counts it
+    // has are old, and are made anew at the end.
+    if (differ) {
+        gd_dirty |= fix("the group descriptors do not say what their copy says of where the maps and inodes are, "
+                        "and the copy is believed");
+        memcpy(mine, copy, bytes);
+        memset(doubted, 1, group_count);
+    }
+    suspect |= wrong || differ;
+    free(copy);
+    if (!descriptors_ok())
+        failed("the group descriptors are damaged%s", copied ? "" : "; -b 8193 or -b 32768 may find a copy that is not");
+}
+
+static void read_geometry(uint32_t copy_at, off_t length);
+
+// Writes back what a journal holds from before a loss of power, and reads the superblock and the
+// descriptors again, which are most often among it.
+static void recover(uint32_t copy_at, off_t length)
+{
+    struct journal_io io = journal_access();
+    struct journal_result result;
+    int wanted = (sb.feature_incompat & EXT4_INCOMPAT_RECOVER) != 0, err;
+    uint8_t *head = get_memory(block_size);
+
+    // A journal in use says where it begins, which a copy of the superblock does not know of.
+    if (!wanted && log_read(NULL, 0, head) == 0)
+        wanted = *(uint32_t *)head == 0x98393bc0u && *(uint32_t *)(head + 28);
+    free(head);
+    if (!wanted)
+        return;
+    if (!writable) {
+        printf("%s: was not unmounted, and its journal has to be written back before it can be checked\n", device);
+        exit(EXIT_LEFT);
+    }
+    err = journal_replay(&io, &result);
+    if (err == -ENOTSUP)
+        failed("the journal has features this program does not know; e2fsck on Linux can write it back");
+    if (err == -ENOMEM)
+        failed("not enough memory to write the journal back");
+    if (err) {
+        // the check that follows takes the journal away
+        if (!fix("the journal cannot be read, and what it holds is lost"))
+            exit(EXIT_LEFT);
+        suspect = 1;
+    } else {
+        memset(map_block, 0, sizeof map_block);
+        itable_block = 0;
+        if (!copy_at)
+            read_geometry(0, length);
+        printf("%s: was not unmounted; %u blocks were written back from its journal%s\n", device, (unsigned)result.blocks,
+               result.damaged ? ", part of which is damaged" : "");
+        fixed++;
+        suspect |= result.damaged;
+    }
+    if (meta_csum && !copy_at && sb.checksum != super_sum())
+        suspect = 1;
+    sb.feature_incompat &= ~(uint32_t)EXT4_INCOMPAT_RECOVER;
+    if (suspect)
+        sb.state |= EXT2_STATE_ERROR;
+    if (!copy_at) {
+        write_super();
+        sync_device(NULL);
+    }
+}
+
+// Reads the superblock and group descriptors, and refuses what this program does not know.
+static void read_geometry(uint32_t copy_at, off_t length)
+{
     uint64_t n;
 
-    if (length < EXT2_SUPER_OFFSET + EXT2_SUPER_SIZE)
-        failed("too small to hold a file system");
     read_super(copy_at);
     block_size = 1024u << sb.log_block_size;
     per_block_addresses = block_size / 4;
     sectors_per_block = block_size / 512;
+    if (!sb.rev_level)
+        sb.feature_compat = sb.feature_incompat = sb.feature_ro_compat = 0;
     first_ino = sb.rev_level ? sb.first_ino : EXT2_OLD_FIRST_INO;
     inode_size = sb.rev_level ? sb.inode_size : EXT2_OLD_INODE_SIZE;
+    desc_size = (sb.feature_incompat & EXT4_INCOMPAT_64BIT) ? sb.desc_size : sizeof(struct ext2_group);
+    meta_csum = (sb.feature_ro_compat & EXT4_RO_COMPAT_META_CSUM) != 0;
+    gdt_csum = (sb.feature_ro_compat & EXT4_RO_COMPAT_GDT_CSUM) != 0;
+    csum_seed = (sb.feature_incompat & EXT4_INCOMPAT_CSUM_SEED) ? sb.checksum_seed : crc32c(~0u, sb.uuid, sizeof sb.uuid);
     n = per_block_addresses;
     max_file_size = (EXT2_NDIR + n + n * n + n * n * n) * block_size;
 
-    if (sb.feature_compat & EXT2_COMPAT_HAS_JOURNAL)
-        failed("has a journal (ext3 or ext4), which this program does not check");
-    if (sb.feature_incompat & ~(uint32_t)EXT2_INCOMPAT_FILETYPE)
+    if (sb.feature_incompat & ~(uint32_t)INCOMPAT_KNOWN)
         failed("has features this program does not know (incompat %#x)", (unsigned)sb.feature_incompat);
-    if (sb.feature_ro_compat & ~(uint32_t)(EXT2_RO_COMPAT_SPARSE | EXT2_RO_COMPAT_LARGE_FILE))
+    if (sb.feature_ro_compat & ~(uint32_t)RO_COMPAT_KNOWN)
         failed("has features this program does not know (ro_compat %#x)", (unsigned)sb.feature_ro_compat);
+    if (sb.feature_compat & EXT4_COMPAT_SPARSE_SUPER2)
+        failed("has a feature this program does not know (sparse_super2)");
     if (inode_size < EXT2_OLD_INODE_SIZE || inode_size > block_size || (inode_size & (inode_size - 1)) ||
         first_ino < EXT2_OLD_FIRST_INO || sb.blocks_per_group > 8 * block_size ||
         sb.inodes_per_group > 8 * block_size || sb.first_data_block != (block_size == 1024 ? 1u : 0u) ||
-        sb.blocks_count <= sb.first_data_block)
+        sb.blocks_count_high || sb.blocks_count <= sb.first_data_block || desc_size < sizeof(struct ext2_group) ||
+        desc_size > block_size || (desc_size & (desc_size - 1)) || (meta_csum && sb.checksum_type != 1))
         failed("the superblock makes no sense; -b 8193 or -b 32768 may find a copy that does");
     if ((uint64_t)sb.blocks_count * block_size > (uint64_t)length)
         failed("the file system is %u blocks of %u bytes, which is more than the device holds", (unsigned)sb.blocks_count,
@@ -1865,39 +3153,49 @@ static void open_fs(uint32_t copy_at)
     inodes_per_block = block_size / inode_size;
     table_blocks = (sb.inodes_per_group + inodes_per_block - 1) / inodes_per_block;
     group_count = (sb.blocks_count - sb.first_data_block + sb.blocks_per_group - 1) / sb.blocks_per_group;
-    gdt_blocks = (group_count * (uint32_t)sizeof *gd + block_size - 1) / block_size;
+    gdt_blocks = (group_count * desc_size + block_size - 1) / block_size;
     reserved_gdt = (sb.feature_compat & EXT2_COMPAT_RESIZE_INODE) ? sb.reserved_gdt_blocks : 0;
     if (first_ino > sb.inodes_per_group * group_count)
         failed("the superblock makes no sense; -b 8193 or -b 32768 may find a copy that does");
-    bytes = (size_t)gdt_blocks * block_size;
+}
 
-    gd = get_memory(bytes);
-    read_at((uint64_t)((copy_at ? copy_at : sb.first_data_block) + 1) * block_size, gd, bytes);
-    if (!copy_at && group_count > 1) {
-        struct ext2_group *copy = get_memory(bytes);
-        int differ = 0;
+static void open_fs(uint32_t copy_at)
+{
+    off_t length = lseek(fd, 0, SEEK_END);
 
-        read_at((uint64_t)(group_start(1) + 1) * block_size, copy, bytes);
-        for (uint32_t g = 0; g < group_count; g++)
-            differ |= gd[g].block_bitmap != copy[g].block_bitmap || gd[g].inode_bitmap != copy[g].inode_bitmap ||
-                      gd[g].inode_table != copy[g].inode_table;
-        // Where the maps and inodes are is written when a file system is made and never
-        // again, and the first descriptors are rewritten all the time, so the copy is the
-        // one to believe; the counts it has are old, and are made anew at the end.
-        if (differ && descriptors_ok(copy)) {
-            from_copy = fix("the group descriptors do not say what their copy says of where the maps and inodes are, "
-                            "and the copy is believed");
-            memcpy(gd, copy, bytes);
-        }
-        free(copy);
+    if (length < EXT2_SUPER_OFFSET + EXT2_SUPER_SIZE)
+        failed("too small to hold a file system");
+    read_geometry(copy_at, length);
+    descriptors = get_memory((size_t)gdt_blocks * block_size);
+    doubted = get_memory(group_count);
+    itable = get_memory(block_size);
+    // a damaged entry at the very end of a directory block is looked at a little past the end
+    dbuf = get_memory(block_size + 8);
+    spare = get_memory(block_size);
+    for (int i = 0; i < 3; i++) {
+        tables[i] = get_memory(block_size);
+        map_buf[i] = get_memory(block_size);
     }
-    if (!descriptors_ok(gd))
-        failed("the group descriptors are damaged%s", copy_at ? "" : "; -b 8193 or -b 32768 may find a copy that is not");
+
+    read_descriptors(copy_at ? copy_at : sb.first_data_block, descriptors);
+    if (sb.feature_compat & EXT2_COMPAT_HAS_JOURNAL) {
+        // to find the journal, a copy of the descriptors is as good
+        if (!descriptors_ok() && group_count > 1)
+            read_descriptors(group_start(1), descriptors);
+        if (descriptors_ok())
+            recover(copy_at, length);
+        read_descriptors(copy_at ? copy_at : sb.first_data_block, descriptors);
+    }
+    if (meta_csum && !copy_at && sb.checksum != super_sum()) {
+        fix("the superblock has a wrong checksum");
+        suspect = 1;
+    }
+    check_descriptors(copy_at != 0);
 }
 
 static void usage(void)
 {
-    fprintf(stderr, "usage: fsck.ext2 [-p|-y|-n] [-f] [-b superblock] device\n");
+    fprintf(stderr, "usage: %s [-p|-y|-n] [-f] [-b superblock] device\n", program);
     exit(EXIT_USAGE);
 }
 
@@ -1906,6 +3204,11 @@ int main(int argc, char **argv)
     uint32_t copy_at = 0;
     int force = 0, opt;
     char *end;
+
+    if (argc && strrchr(argv[0], '/'))
+        program = strrchr(argv[0], '/') + 1;
+    else if (argc)
+        program = argv[0];
 
     while ((opt = getopt(argc, argv, "apynfb:")) != -1) {
         switch (opt) {
@@ -1943,17 +3246,17 @@ int main(int argc, char **argv)
     writable = answer != NO;
     fd = open(device, writable ? O_RDWR : O_RDONLY);
     if (fd < 0) {
-        fprintf(stderr, "fsck.ext2: %s: %s%s\n", device, strerror(errno),
+        fprintf(stderr, "%s: %s: %s%s\n", program, device, strerror(errno),
                 errno == EBUSY ? " (it is mounted, and can be looked at with -n)" : "");
         exit(EXIT_FAILED);
     }
     now = (uint32_t)time(NULL);
     open_fs(copy_at);
 
-    if (!force && !from_copy && (sb.state & EXT2_STATE_VALID) && !(sb.state & EXT2_STATE_ERROR)) {
+    if (!force && !from_copy && !suspect && (sb.state & EXT2_STATE_VALID) && !(sb.state & EXT2_STATE_ERROR)) {
         printf("%s: clean, %u/%u files, %u/%u blocks\n", device, (unsigned)(sb.inodes_count - sb.free_inodes_count),
                (unsigned)sb.inodes_count, (unsigned)(sb.blocks_count - sb.free_blocks_count), (unsigned)sb.blocks_count);
-        return 0;
+        return fixed ? EXIT_FIXED : 0;
     }
     if (copy_at) {
         printf("%s: the copy of the superblock at block %u takes the place of the first\n", device, (unsigned)copy_at);
@@ -1978,14 +3281,6 @@ int main(int argc, char **argv)
     need_kb = (sb.blocks_count / 8 + sb.inodes_count + 9 * block_size + gdt_blocks * block_size) / 1024 + 16;
     found = get_memory((sb.blocks_count + 7) / 8);
     sparse_new(&istate, sb.inodes_count);
-    itable = get_memory(block_size);
-    // a damaged entry at the very end of a directory block is looked at a little past the end
-    dbuf = get_memory(block_size + 8);
-    spare = get_memory(block_size);
-    for (int i = 0; i < 3; i++) {
-        tables[i] = get_memory(block_size);
-        map_buf[i] = get_memory(block_size);
-    }
 
     pass1();
     pass2();
@@ -2001,8 +3296,11 @@ int main(int argc, char **argv)
         drop_all_indexes();
     flush_inodes();
 
-    if (gd_dirty || from_copy)
-        write_at((uint64_t)(sb.first_data_block + 1) * block_size, gd, (size_t)gdt_blocks * block_size);
+    if (gd_dirty || from_copy) {
+        for (uint32_t g = 0; g < group_count && (gdt_csum || meta_csum); g++)
+            gd_of(g)->checksum = descriptor_sum(g);
+        write_at((uint64_t)(sb.first_data_block + 1) * block_size, descriptors, (size_t)gdt_blocks * block_size);
+    }
     if (left) {
         sb.state |= EXT2_STATE_ERROR;
     } else {
@@ -2011,9 +3309,8 @@ int main(int argc, char **argv)
     }
     sb.lastcheck = sb.wtime = now;
     sb.mnt_count = 0;
-    write_at(EXT2_SUPER_OFFSET, &sb, sizeof sb);
-    if (writable && fsync(fd) < 0 && errno != EINVAL && errno != ENOSYS)
-        failed("%s", strerror(errno));
+    write_super();
+    sync_device(NULL);
     close(fd);
 
     printf("%s: %u/%u files, %u/%u blocks", device, (unsigned)(sb.inodes_count - sb.free_inodes_count),
