@@ -21,8 +21,12 @@
 // how much is kept of what the kernel has said, a power of two
 #define BOARD_LOG 8192
 // what the network has: packets of 1.5 KB received and not yet read, and bytes to send from
-#define BOARD_PACKETS 24
+#define BOARD_PACKETS 72
 #define BOARD_NET_HEAP (24 * 1024)
+// How many full packets a connection may be sent before the sender has to wait for an answer, which takes
+// tens of milliseconds to reach a server on the Internet. A program that stops reading keeps this many of
+// the packets above, so there have to be enough for several of those.
+#define BOARD_WINDOW 12
 // how much of the mainboard's PSRAM the kernel keeps from /dev/ram0 for itself
 #define BOARD_RAM0_SYSTEM 0u
 

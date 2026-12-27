@@ -45,7 +45,7 @@
 #define LWIP_DHCP_DOES_ACD_CHECK        0
 
 #define TCP_MSS                         1460
-#define TCP_WND                         (4 * TCP_MSS)
+#define TCP_WND                         (BOARD_WINDOW * TCP_MSS)
 #define TCP_SND_BUF                     (4 * TCP_MSS)
 #define TCP_SND_QUEUELEN                ((4 * TCP_SND_BUF) / TCP_MSS)
 #define TCP_LISTEN_BACKLOG              1
@@ -70,7 +70,8 @@
 #define DEFAULT_THREAD_STACKSIZE        2048
 #define DEFAULT_RAW_RECVMBOX_SIZE       8
 #define DEFAULT_UDP_RECVMBOX_SIZE       12
-#define DEFAULT_TCP_RECVMBOX_SIZE       12
+// more than the window's full packets, as a sender may send smaller ones
+#define DEFAULT_TCP_RECVMBOX_SIZE       (BOARD_WINDOW + 8)
 #define DEFAULT_ACCEPTMBOX_SIZE         8
 
 #define LWIP_CHKSUM_ALGORITHM           3

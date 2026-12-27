@@ -24,7 +24,7 @@ import urllib.error
 import urllib.request
 
 from cards import ext2, ext2_file, partitioned
-from board import BOARD, BUILD
+from board import BOARD, BUILD, needs
 from simulator import COLOURS, UF2, Simulator
 
 SYSTEM_UF2 = os.path.join(BUILD, "tests", "system", "system_test.uf2")
@@ -739,6 +739,24 @@ class WebTest(NetworkCase):
         self.sim.expect(r"The system has stopped\.\n")
         self.sim.close()
         self.assertEqual(ext2_file(image, second, "big.bin"), data)
+
+    @needs("large_shell")
+    def test_programs_that_stop_reading(self):
+        web = os.path.join(self.dir, "web")
+        os.mkdir(web)
+        with open(os.path.join(web, "big.bin"), "wb") as f:
+            f.write(bytes(300000))
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), lambda *a: Web(*a, directory=web))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        there = f"http://10.0.2.2:{server.server_address[1]}"
+        self.start()
+        self.join()
+        # each keeps as many packets as a connection may, and the others still have to get some
+        for _ in range(4):
+            self.command(f"wget -q -O - {there}/big.bin | sleep 1000 &")
+            time.sleep(1)
+        self.assertEqual(self.command(f"wget -q -O - {there}/big.bin | wc -c", timeout=30).strip(), "300000")
 
     def test_httpd(self):
         self.start()

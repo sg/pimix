@@ -28,6 +28,8 @@
 // what the network has: packets of 1.5 KB received and not yet read, and bytes to send from
 #define BOARD_PACKETS 12
 #define BOARD_NET_HEAP (14 * 1024)
+// how many full packets a connection may be sent before the sender has to wait for an answer
+#define BOARD_WINDOW 4
 // How much of the mainboard's PSRAM the kernel keeps from /dev/ram0 for what the pool is too small
 // for: 512 KB for the lines that leave the top of the terminals, and 200 for what /dev/fb0 shows.
 #define BOARD_RAM0_SYSTEM (712u * 1024)
