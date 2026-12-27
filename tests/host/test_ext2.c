@@ -31,6 +31,9 @@ static char image[600];
 static uint8_t *disk;
 static uint32_t disk_sectors;
 static int fail_writes;
+// if not negative, how many more writes are taken before the power goes
+static long writes_left = -1;
+static long writes_done;
 // what the image in use is to be found to be
 static const char *kind = "ext2";
 // if not NULL, a byte for each sector that is set when it is read
@@ -50,8 +53,10 @@ static int ram_write(struct blockdev *dev, uint32_t sector, uint32_t count, cons
 {
     (void)dev;
     CHECK(sector + count <= disk_sectors);
-    if (fail_writes)
+    if (fail_writes || !writes_left)
         return -EIO;
+    writes_left -= writes_left > 0;
+    writes_done++;
     memcpy(disk + (size_t)sector * SECTOR_SIZE, buf, (size_t)count * SECTOR_SIZE);
     return 0;
 }
@@ -1136,6 +1141,10 @@ static int read_all(void)
     for (unsigned i = 0; i < sizeof files / sizeof files[0]; i++) {
         int how = file_after(files[i].path, files[i].data, files[i].n);
 
+        // the text of a symbolic link has no checksum either
+        if (how == WRONG && i == 1)
+            how = ONE_BIT;
+
         worst = how > worst ? how : worst;
     }
     err = each_name("/mnt/many", NULL, NULL);
@@ -1234,12 +1243,6 @@ static void test_ext4_refusals(void)
         CHECK(mount_image(0) == -ENOTSUP && !ram.mounted);
     }
 
-    make_image("", 16, NULL);
-    CHECK(sh("/usr/sbin/debugfs -w -R 'feature needs_recovery' %s > /dev/null 2>&1", image) == 0);
-    image_load();
-    logged[0] = 0;
-    CHECK(mount_image(PIMIX_MS_RDONLY) == -ENOTSUP && strstr(logged, "ram0: ext4, but with a journal that has not been written back"));
-
     // times that 32 bits do not hold
     make_image("", 16, "tree/dir");
     CHECK(sh("(echo sif /sub mtime @0x10000000; echo sif /sub mtime_extra 1) > %s/requests", work) == 0);
@@ -1261,6 +1264,143 @@ static void test_ext4_refusals(void)
     CHECK(sh("/usr/sbin/debugfs -R 'stat /sub' %s 2>/dev/null > %s/stat.out; grep -q 'mtime: 0x10000000:00000001' %s/stat.out && "
              "grep -q 'atime: 0x[0-9a-f]*:00001000' %s/stat.out", image, work, work, work) == 0);
     kind = "ext4";
+}
+
+// Whether the device is as `other`, which e2fsck left, but for the superblock and the first
+// block of the journal, which have the time and what the next transaction's number is.
+static int same_but_heads(const uint8_t *other)
+{
+    unsigned differ = 0;
+
+    for (size_t at = 0; at < (size_t)disk_sectors * SECTOR_SIZE; at += 1024)
+        differ += memcmp(disk + at, other + at, 1024) != 0;
+    return differ <= 2;
+}
+
+// Writing back a journal, against e2fsck doing the same.
+static void test_journal(long live)
+{
+    static const struct {
+        const char *kind, *options, *journal;
+        int damaged;
+    } kinds[] = {
+        { "ext4", "-b 4096", "", 0 },
+        { "ext4", "-b 1024", "--bits64 --revoke --tail --sequence 4294967294", 0 },
+        { "ext4", "-b 2048", "--csum 2 --bits64 --start 1000 --revoke --written 0.5", 0 },
+        { "ext4", "-b 1024 -O ^metadata_csum,^64bit", "--csum 0 --start 1000 --revoke --tail", 0 },
+        { "ext3", "-b 1024", "--csum 0 --revoke --tail --written 0.3", 0 },
+        { "ext3", "-b 4096", "--csum 2 --transactions 1", 0 },
+        { "ext4", "-b 1024", "--damage data", 1 },
+        { "ext4", "-b 1024", "--damage descriptor", 1 },
+        { "ext4", "-b 1024", "--damage commit", 1 },
+    };
+    const char *tools = getenv("PIMIX_TEST_TOOLS");
+    char path[700], reference[700];
+    uint8_t *before, *right, *escaped;
+    long writes;
+    size_t size;
+
+    CHECK(tools);
+    // a block of a file that begins as the journal's blocks do
+    escaped = malloc(9000);
+    fill(escaped, 9000, 4);
+    memcpy(escaped + 4096, "\xc0\x3b\x39\x98", 4);
+    snprintf(path, sizeof path, "%s/escaped", work);
+    host_write(path, escaped, 9000);
+    snprintf(path, sizeof path, "%s/journal.act", work);
+    CHECK(sh("(echo rm big.bin; echo write %s/escaped escaped; echo mkdir new; echo symlink new/l /hello.txt; "
+             "for f in $(ls %s/tree/many | head -n 4); do echo rm many/$f; done; "
+             "echo write %s/tree/big.bin new/big) > %s", work, work, work, path) == 0);
+
+    for (unsigned i = 0; i < sizeof kinds / sizeof kinds[0]; i++) {
+        int failures = check_failures;
+
+        kind = kinds[i].kind;
+        snprintf(image, sizeof image, "%s/journal%u.img", work, i);
+        snprintf(reference, sizeof reference, "%s/journal%u.ref", work, i);
+        make_image(kinds[i].options, 16, "tree");
+        CHECK(sh("cp %s %s && /usr/sbin/debugfs -w -f %s/journal.act %s > /dev/null 2>&1", image, reference, work, reference) == 0);
+        CHECK(sh("python3 %s/journal.py %s %s %s %s > %s/journal.log", tools, image, reference, image, kinds[i].journal, work) == 0);
+        CHECK(sh("cp %s %s; /usr/sbin/e2fsck -y -E journal_only %s > /dev/null 2>&1", image, reference, reference) >= 0);
+        right = host_read(reference, &size);
+        before = host_read(image, &size);
+
+        image_load();
+        ram.readonly = 1;
+        logged[0] = 0;
+        CHECK(mount_image(PIMIX_MS_RDONLY) == -ENOTSUP && strstr(logged, "a journal to be written back"));
+        ram.readonly = 0;
+        CHECK(memcmp(disk, before, size) == 0);
+
+        logged[0] = 0;
+        writes_done = 0;
+        CHECK(mount_image(PIMIX_MS_RDONLY) == 0 && strstr(logged, "blocks were written back from its journal"));
+        writes = writes_done;
+        CHECK((strstr(logged, "part of which is damaged") != NULL) == kinds[i].damaged);
+        if (!kinds[i].damaged) {
+            CHECK(file_is("/mnt/escaped", escaped, 9000) && file_is("/mnt/new/big", big, sizeof big));
+            CHECK(mode_of("/mnt/big.bin") == 0 && each_name("/mnt/many", NULL, NULL) == MANY - 4);
+        }
+        CHECK(vfs_umount("/mnt") == 0);
+        if (!kinds[i].damaged) {
+            CHECK(same_but_heads(right) && fsck_ok());
+        } else {
+            image_store();
+            CHECK(host_number("/usr/sbin/dumpe2fs -h %s 2>&1 | grep -c '^Filesystem state: *clean with errors$'", image) == 1);
+        }
+        // nothing is left for a second time
+        logged[0] = 0;
+        CHECK(mount_image(PIMIX_MS_RDONLY) == 0 && !logged[0] && vfs_umount("/mnt") == 0);
+
+        // the power may go again at any moment of this
+        for (long n = 0; n < writes && !kinds[i].damaged; n++) {
+            memcpy(disk, before, size);
+            blockdev_changed(&ram, disk_sectors);
+            writes_left = n;
+            CHECK(mount_image(PIMIX_MS_RDONLY) == -EIO && !ram.mounted);
+            writes_left = -1;
+            blockdev_changed(&ram, disk_sectors);
+            CHECK(mount_image(PIMIX_MS_RDONLY) == 0 && vfs_umount("/mnt") == 0 && same_but_heads(right));
+        }
+        for (long n = 1; n < 12; n++) {
+            memcpy(disk, before, size);
+            blockdev_changed(&ram, disk_sectors);
+            fail_at = n;
+            int err = mount_image(PIMIX_MS_RDONLY);
+            fail_at = 0;
+            CHECK(err == 0 || err == -ENOMEM);
+            CHECK((err || vfs_umount("/mnt") == 0) && mount_image(PIMIX_MS_RDONLY) == 0 && vfs_umount("/mnt") == 0);
+            CHECK(kinds[i].damaged || same_but_heads(right));
+        }
+        CHECK(blocks_live == live);
+
+        // whatever is in the journal, nothing worse than an error comes of it
+        for (unsigned t = 0; t < 60; t++) {
+            memcpy(disk, before, size);
+            for (unsigned n = 0; n < 4; n++) {
+                static const uint8_t head[4] = { 0xc0, 0x3b, 0x39, 0x98 };
+                uint32_t at = rnd(disk_sectors / 2) * 2;
+
+                // in one of the journal's blocks, which all but the contents begin with the same
+                for (uint32_t tried = 0; tried < disk_sectors && memcmp(disk + (size_t)at * SECTOR_SIZE, head, 4) != 0; tried += 2)
+                    at = (at + 2) % (disk_sectors & ~1u);
+                disk[(size_t)at * SECTOR_SIZE + 4 + rnd(n < 2 ? 60 : 1000)] ^= (uint8_t)(1 + rnd(255));
+            }
+            blockdev_changed(&ram, disk_sectors);
+            if (mount_image(PIMIX_MS_RDONLY) == 0) {
+                each_name("/mnt/many", NULL, NULL);
+                CHECK(vfs_umount("/mnt") == 0);
+            }
+        }
+        CHECK(blocks_live == live);
+        free(before);
+        free(right);
+        if (check_failures != failures)
+            printf("the failures above are with mke2fs -t %s %s and journal.py %s\n", kinds[i].kind, kinds[i].options, kinds[i].journal);
+    }
+
+    free(escaped);
+    kind = "ext2";
 }
 
 static void test_ext4(long live)
@@ -1361,6 +1501,7 @@ int main(int argc, char *argv[])
     test_refusals();
     CHECK(blocks_live == live);
     test_ext4(live);
+    test_journal(live);
     CHECK(blocks_live == live);
 
     for (int i = 0; i < SLOTS; i++)

@@ -14,14 +14,16 @@
 #include "core/kprintf.h"
 #include "core/ktime.h"
 #include "core/sched.h"
+#include "fs/journal.h"
 
 // The second extended file system, as Linux's mke2fs makes it and as its e2fsck checks it:
 // revision 0 or 1, blocks of 1, 2 or 4 KB, with or without the file type in directory
 // entries, sparse copies of the superblock and files of 2 GB and more.
 //
 // Of ext4, what "mke2fs -t ext4" makes can be read and not written: extents, descriptors of 64
-// bytes, bitmaps and tables outside their group, and checksums, which are checked. There is no
-// journal here, so one that was not written back is refused.
+// bytes, bitmaps and tables outside their group, and checksums, which are checked. A journal that
+// was not written back, which ext3 may have too, is written back when the file system is mounted.
+// None is kept here after that.
 //
 // The structures below are as they lie on the device, which is little-endian, as both the
 // processors this is built for are. Every field is at a multiple of its own size in a block,
@@ -34,6 +36,7 @@
 
 #define MAGIC          0xef53
 #define ROOT_INO       2
+#define JOURNAL_INO    8
 #define SUPER_SECTOR   2
 #define GOOD_OLD_INODE 128
 #define GOOD_OLD_FIRST 11
@@ -107,7 +110,9 @@ struct ext2_super {
     uint32_t feature_incompat;
     uint32_t feature_ro_compat;
     uint8_t uuid[16];
-    uint8_t unused1[134];
+    uint8_t unused1[104];
+    uint32_t journal_inum;
+    uint8_t unused7[26];
     uint16_t desc_size;
     uint8_t unused2[80];
     uint32_t blocks_count_high;
@@ -212,7 +217,8 @@ struct ext2_dirent {
 _Static_assert(sizeof(struct ext2_super) == 1024, "the superblock's fields are not where the device has them");
 _Static_assert(sizeof(struct ext2_group) == 32, "a group's fields are not where the device has them");
 _Static_assert(sizeof(struct ext2_inode) == 128, "an inode's fields are not where the device has them");
-_Static_assert(offsetof(struct ext2_super, desc_size) == 0xfe && offsetof(struct ext2_super, checksum_type) == 0x175 &&
+_Static_assert(offsetof(struct ext2_super, desc_size) == 0xfe && offsetof(struct ext2_super, journal_inum) == 0xe0 &&
+                   offsetof(struct ext2_super, checksum_type) == 0x175 &&
                    offsetof(struct ext2_super, overhead_blocks) == 0x248 &&
                    offsetof(struct ext2_super, checksum_seed) == 0x270,
                "the superblock's fields are not where the device has them");
@@ -303,7 +309,7 @@ static int fs_error(struct ext2_fs *fs, const char *fmt, ...)
     va_end(ap);
     if (!fs->errors) {
         kprintf("%s: %s; the file system is now read-only and needs %s\n", fs->dev->name, text,
-                fs->read_only_features ? "e2fsck, on Linux" : "fsck.ext2");
+                fs->read_only_features ? "fsck.ext4" : "fsck.ext2");
         fs->errors = 1;
         if (!(fs->mount.flags & PIMIX_MS_RDONLY)) {
             super_write(fs, 0);
@@ -2125,6 +2131,127 @@ static int has_super(uint32_t group, int sparse)
     return 0;
 }
 
+// The file system's journal, for journal.c.
+struct log {
+    struct ext2_fs *fs;
+    struct enode inode;
+};
+
+static int log_block(struct log *l, uint32_t n, int flags, struct buf *b)
+{
+    uint32_t block;
+    int err = bmap(l->fs, &l->inode, n, 0, &block, NULL);
+
+    if (!err && !block)
+        err = -EINVAL;
+    return err ? err : block_get(l->fs, block, flags, b);
+}
+
+static int log_read(void *arg, uint32_t n, void *to)
+{
+    struct log *l = arg;
+    struct buf b;
+    int err = log_block(l, n, BUF_READ, &b);
+
+    if (err)
+        return err;
+    memcpy(to, b.data, l->fs->block_size);
+    buf_put(&b);
+    return 0;
+}
+
+static void replace(struct ext2_fs *fs, struct buf *b, const void *from)
+{
+    memcpy(b->data, from, fs->block_size);
+    // not as BUF_META, since what was found out about the block's checksum no longer holds
+    buf_dirty(b, 0);
+    buf_put(b);
+}
+
+static int log_write(void *arg, uint32_t n, const void *from)
+{
+    struct log *l = arg;
+    struct buf b;
+    int err = log_block(l, n, 0, &b);
+
+    if (!err)
+        replace(l->fs, &b, from);
+    return err;
+}
+
+static int log_write_back(void *arg, uint32_t block, const void *from)
+{
+    struct ext2_fs *fs = ((struct log *)arg)->fs;
+    struct buf b;
+    // block 0 is before the first of a file system only where that has blocks of 1 KB
+    int err = buf_get(fs->dev, block * fs->sectors_per_block, fs->sectors_per_block, 0, &b);
+
+    if (!err)
+        replace(fs, &b, from);
+    return err;
+}
+
+static int log_flush(void *arg)
+{
+    struct ext2_fs *fs = ((struct log *)arg)->fs;
+    int err = bcache_sync(fs->dev);
+
+    // the task that writes in the background may have been the one to lose something
+    return err ? err : fs->dev->lost_writes == fs->lost_before ? 0 : -EIO;
+}
+
+// Writes back what the journal holds, and then takes away the mark that says it holds something.
+static int recover(struct ext2_fs *fs, uint32_t inum)
+{
+    // an inode in memory is too large for a kernel stack
+    struct log *l = kzalloc(sizeof *l);
+    struct journal_io io = { .fs = l, .block_size = fs->block_size, .blocks_count = fs->blocks_count,
+                             .read_log = log_read, .write_log = log_write, .write = log_write_back,
+                             .flush = log_flush, .alloc = kmalloc, .release = kfree };
+    struct journal_result result;
+    struct ext2_super *sb;
+    struct buf b;
+    int err;
+
+    if (!l)
+        return -ENOMEM;
+    l->fs = fs;
+    fs->lost_before = fs->dev->lost_writes;
+    // so that an error does not have the superblock written, whose counts are not known yet
+    fs->mount.flags |= PIMIX_MS_RDONLY;
+    // no other inode is ever given to a journal inside the file system
+    err = inum == JOURNAL_INO ? enode_load(fs, inum, &l->inode) : -EINVAL;
+    if (!err && (!S_ISREG(l->inode.v.mode) || !l->inode.v.nlink))
+        err = -EINVAL;
+    if (!err)
+        err = journal_replay(&io, &result);
+    kfree(l);
+    if (err) {
+        kprintf("%s: the journal could not be written back: %s\n", fs->dev->name,
+                err == -ENOTSUP  ? "it has features that are not supported"
+                : err == -EINVAL ? "it is damaged"
+                                 : "the device failed, or there is not enough memory");
+        return err;
+    }
+    err = buf_get(fs->dev, SUPER_SECTOR, 2, BUF_READ, &b);
+    if (err)
+        return err;
+    sb = (struct ext2_super *)b.data;
+    if (fs->meta_csum && crc32c(~0u, sb, offsetof(struct ext2_super, checksum)) != sb->checksum)
+        result.damaged = 1;
+    sb->feature_incompat &= ~(uint32_t)INCOMPAT_RECOVER;
+    if (result.damaged)
+        sb->state |= STATE_ERROR;
+    if (fs->meta_csum)
+        sb->checksum = crc32c(~0u, sb, offsetof(struct ext2_super, checksum));
+    buf_dirty(&b, BUF_META);
+    buf_put(&b);
+    kprintf("%s: was not unmounted; %u blocks were written back from its journal%s\n", fs->dev->name,
+            (unsigned)result.blocks, result.damaged ? ", part of which is damaged: check it" : "");
+    fs->lost_before = fs->dev->lost_writes;
+    return bcache_sync(fs->dev);
+}
+
 static int refuse(struct blockdev *dev, const char *kind, const char *why)
 {
     kprintf("%s: %s, but %s\n", dev->name, kind, why);
@@ -2153,7 +2280,8 @@ static const char *unknown_feature(const struct ext2_super *s)
     return (s->feature_ro_compat & RO_COMPAT_BIGALLOC) ? "bigalloc" : NULL;
 }
 
-// `s` is a copy of the superblock.
+// `s` is a copy of the superblock. If the journal had to be written back, -EAGAIN is returned, and
+// the superblock is to be read again.
 static int mount_super(struct blockdev *dev, uint32_t flags, struct ext2_super *s, int want_ext4, struct mount **out)
 {
     struct ext2_fs *fs;
@@ -2185,11 +2313,13 @@ static int mount_super(struct blockdev *dev, uint32_t flags, struct ext2_super *
         kprintf("%s: %s, but with a feature that is not supported: %s\n", dev->name, kind, feature);
         return -ENOTSUP;
     }
-    if ((s->feature_ro_compat & RO_COMPAT_META_CSUM) &&
+    // The superblock is in two sectors, and the loss of power may have come between them; the
+    // journal then has all of it, and what finds the journal is never changed.
+    if ((s->feature_ro_compat & RO_COMPAT_META_CSUM) && !(s->feature_incompat & INCOMPAT_RECOVER) &&
         (s->checksum_type != CHECKSUM_CRC32C || crc32c(~0u, s, offsetof(struct ext2_super, checksum)) != s->checksum))
         return refuse(dev, kind, "with a superblock whose checksum is wrong");
-    if (s->feature_incompat & INCOMPAT_RECOVER)
-        return refuse(dev, kind, "with a journal that has not been written back");
+    if ((s->feature_incompat & INCOMPAT_RECOVER) && dev->readonly)
+        return refuse(dev, kind, "with a journal to be written back, on a device that cannot be written");
     if (is_ext4 && !(flags & PIMIX_MS_RDONLY)) {
         kprintf("%s: ext4, which can be mounted read-only and no more\n", dev->name);
         return -EROFS;
@@ -2243,6 +2373,12 @@ static int mount_super(struct blockdev *dev, uint32_t flags, struct ext2_super *
         return refuse(dev, kind, "with a superblock that cannot be right");
     }
 
+    if (s->feature_incompat & INCOMPAT_RECOVER) {
+        err = recover(fs, s->journal_inum);
+        kfree(fs);
+        return err ? err : -EAGAIN;
+    }
+
     // the counts in the groups are kept up as blocks are taken and freed, and the ones in
     // the superblock only when it is written, so the first are the ones to believe
     table_blocks = (s->inodes_per_group * s->inode_size + block_size - 1) / block_size;
@@ -2288,21 +2424,26 @@ static int mount_kind(struct blockdev *dev, uint32_t flags, int want_ext4, struc
     // too large for a kernel stack
     struct ext2_super *s;
     struct buf b;
-    int err;
+    int err = 0;
 
     if (dev->sectors < 2 * SUPER_SECTOR)
         return -EINVAL;
     s = kmalloc(sizeof *s);
     if (!s)
         return -ENOMEM;
-    err = buf_get(dev, SUPER_SECTOR, 2, BUF_READ, &b);
-    if (!err) {
+    // a second time if the journal was written back, and never a third
+    for (int tries = 0; tries < 2; tries++) {
+        err = buf_get(dev, SUPER_SECTOR, 2, BUF_READ, &b);
+        if (err)
+            break;
         memcpy(s, b.data, sizeof *s);
         buf_put(&b);
         err = mount_super(dev, flags, s, want_ext4, out);
+        if (err != -EAGAIN)
+            break;
     }
     kfree(s);
-    return err;
+    return err == -EAGAIN ? -EIO : err;
 }
 
 static int ext2_mount(struct blockdev *dev, uint32_t flags, const char *options, struct mount **out)

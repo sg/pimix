@@ -16,6 +16,8 @@ flags="$flags -D_DEFAULT_SOURCE -DPIMIX_HOST_TEST -I$repo/kernel -I$repo/include
 flags="$flags -I$repo/boards/${PIMIX_BOARD:-plus2w}"
 status=0
 names=
+# where test_ext2 finds what makes a journal
+export PIMIX_TEST_TOOLS="$repo/tests/tools"
 
 # a small tree for the boot archive that the file layer's test unpacks
 mkdir -p "$work/root/etc" "$work/root/bin"
@@ -84,7 +86,7 @@ test_pmem core/pmem.c
 test_timer core/timer.c
 test_vfs @fs_stubs.c core/pmem.c fs/vfs.c fs/tmpfs.c fs/dev.c fs/logdev.c fs/pipe.c fs/bootfs.c block/block.c block/bcache.c
 test_block @fs_stubs.c core/pmem.c fs/vfs.c fs/tmpfs.c fs/dev.c fs/pipe.c block/block.c block/bcache.c
-test_ext2 @fs_stubs.c core/pmem.c fs/vfs.c fs/tmpfs.c fs/dev.c fs/pipe.c block/block.c block/bcache.c core/crc.c fs/ext2.c
+test_ext2 @fs_stubs.c core/pmem.c fs/vfs.c fs/tmpfs.c fs/dev.c fs/pipe.c block/block.c block/bcache.c core/crc.c fs/journal.c fs/ext2.c
 test_fat @fs_stubs.c core/pmem.c fs/vfs.c fs/tmpfs.c fs/dev.c fs/pipe.c fs/fat.c block/block.c block/bcache.c
 test_tty tty/tty.c
 LIST
