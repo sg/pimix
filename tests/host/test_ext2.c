@@ -15,6 +15,7 @@
 #include "block/bcache.h"
 #include "block/block.h"
 #include "check.h"
+#include "core/crc.h"
 #include "core/pmem.h"
 #include "fs/dev.h"
 #include "fs/ext2.h"
@@ -30,12 +31,18 @@ static char image[600];
 static uint8_t *disk;
 static uint32_t disk_sectors;
 static int fail_writes;
+// what the image in use is to be found to be
+static const char *kind = "ext2";
+// if not NULL, a byte for each sector that is set when it is read
+static uint8_t *was_read;
 
 static int ram_read(struct blockdev *dev, uint32_t sector, uint32_t count, void *buf)
 {
     (void)dev;
     CHECK(sector + count <= disk_sectors);
     memcpy(buf, disk + (size_t)sector * SECTOR_SIZE, (size_t)count * SECTOR_SIZE);
+    if (was_read)
+        memset(was_read + sector, 1, count);
     return 0;
 }
 
@@ -185,8 +192,10 @@ static void make_image(const char *options, unsigned megabytes, const char *tree
 
     if (tree)
         snprintf(populate, sizeof populate, "-d %s/%s", work, tree);
-    CHECK(sh("rm -f %s && truncate -s %uM %s && /usr/sbin/mke2fs -q -F -t ext2 %s %s %s > %s/mke2fs.log 2>&1", image,
-             megabytes, image, options, populate, image, work) == 0);
+    // not of zeros, so that reading what was never written shows
+    CHECK(sh("rm -f %s && head -c %uM /dev/zero | tr '\\000' '\\245' > %s", image, megabytes, image) == 0);
+    CHECK(sh("/usr/sbin/mke2fs -q -F -E nodiscard -t %s %s %s %s > %s/mke2fs.log 2>&1", kind, options, populate, image,
+             work) == 0);
     image_load();
 }
 
@@ -260,13 +269,13 @@ static int each_name(const char *path, void (*each)(const char *name, uint8_t ty
         }
     }
     vfs_close(fd);
-    CHECK(dots == 2);
+    CHECK(got < 0 || dots == 2);
     return got < 0 ? (int)got : count;
 }
 
 static int mount_image(uint32_t flags)
 {
-    return vfs_mount_at("/dev/ram0", "/mnt", "ext2", flags, NULL);
+    return vfs_mount_at("/dev/ram0", "/mnt", "auto", flags, NULL);
 }
 
 static uint64_t free_blocks(void)
@@ -429,7 +438,7 @@ static void test_reading(void)
     CHECK(vfs_open("/mnt/hello.txt", PIMIX_O_WRONLY, 0) == -EROFS);
     CHECK(vfs_open("/mnt/new", PIMIX_O_WRONLY | PIMIX_O_CREAT, 0644) == -EROFS);
     CHECK(vfs_mkdirat(CWD, "/mnt/newdir", 0755) == -EROFS && rm("/mnt/hello.txt") == -EROFS);
-    CHECK(vfs_statfs("/mnt", &fs) == 0 && strcmp(fs.type, "ext2") == 0 && (fs.flags & PIMIX_MS_RDONLY));
+    CHECK(vfs_statfs("/mnt", &fs) == 0 && strcmp(fs.type, kind) == 0 && (fs.flags & PIMIX_MS_RDONLY));
     CHECK(fs.blocks > fs.bfree && fs.bfree >= fs.bavail && fs.bfree > 0 && fs.files > fs.ffree && fs.namemax == 255);
     CHECK(fs.bfree == (uint64_t)host_number("/usr/sbin/dumpe2fs -h %s 2>/dev/null | sed -n 's/^Free blocks: *//p'", image));
     CHECK(fs.ffree == (uint64_t)host_number("/usr/sbin/dumpe2fs -h %s 2>/dev/null | sed -n 's/^Free inodes: *//p'", image));
@@ -906,14 +915,6 @@ static void test_refusals(void)
     CHECK(mount_image(0) == -EINVAL && vfs_mount_at("/dev/ram0", "/mnt", NULL, 0, NULL) == -EINVAL);
     CHECK(!ram.mounted);
 
-    // ext4 keeps where a file's blocks are in another way
-    CHECK(sh("/usr/sbin/mke2fs -q -F -t ext4 %s > /dev/null 2>&1", image) == 0);
-    image_load();
-    logged[0] = 0;
-    CHECK(mount_image(0) == -ENOTSUP && mount_image(PIMIX_MS_RDONLY) == -ENOTSUP && strstr(logged, "ram0: ext2, but with"));
-    // found to be a file system by a mount that was not told what kind to expect, too
-    CHECK(vfs_mount_at("/dev/ram0", "/mnt", "auto", 0, NULL) == -ENOTSUP && !ram.mounted);
-
     // ext3 that was unmounted is ext2 with a journal that has nothing in it
     CHECK(sh("/usr/sbin/mke2fs -q -F -t ext3 %s > /dev/null 2>&1", image) == 0);
     image_load();
@@ -923,7 +924,7 @@ static void test_refusals(void)
     // a feature that only matters to what writes
     make_image("-b 1024 -O huge_file", 4, "tree/dir");
     logged[0] = 0;
-    CHECK(mount_image(0) == -EROFS && strstr(logged, "read-only") && mount_image(PIMIX_MS_RDONLY) == 0);
+    CHECK(mount_image(0) == -EROFS && strstr(logged, "ram0: ext4, which can be mounted read-only") && mount_image(PIMIX_MS_RDONLY) == 0);
     CHECK(file_is("/mnt/sub/deep/file", (const uint8_t *)"deep\n", 5));
     CHECK(vfs_mount_at(NULL, "/mnt", NULL, PIMIX_MS_REMOUNT, NULL) == -EROFS && vfs_umount("/mnt") == 0);
 
@@ -1004,6 +1005,313 @@ static void test_refusals(void)
     CHECK(vfs_umount("/mnt") == 0 && fsck_ok());
 }
 
+// What ext4 adds, which is read and not written.
+
+#define PIECES      1500
+#define PIECE_STEP  8192u
+#define PIECES_SIZE (PIECES * PIECE_STEP)
+#define WIDE        3500
+#define ROOM_SIZE   60000u
+
+static uint8_t *pieces, room[ROOM_SIZE];
+
+// The tree with a file of many extents, and a directory whose index has more than one level.
+static void make_tree4(void)
+{
+    char path[700];
+    int fd;
+
+    pieces = calloc(1, PIECES_SIZE);
+    CHECK(sh("cp -a %s/tree %s/tree4 && mkdir %s/tree4/dir/sub/wide", work, work, work) == 0);
+    snprintf(path, sizeof path, "%s/tree4/dir/sub/pieces.bin", work);
+    fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    CHECK(fd >= 0 && ftruncate(fd, PIECES_SIZE) == 0);
+    for (unsigned i = 0; i < PIECES; i++) {
+        uint32_t at = i * PIECE_STEP + rnd(1000);
+
+        fill(pieces + at, 20, i);
+        CHECK(pwrite(fd, pieces + at, 20, at) == 20);
+    }
+    close(fd);
+    for (unsigned i = 0; i < WIDE; i++) {
+        snprintf(path, sizeof path, "%s/tree4/dir/sub/wide/a-name-of-some-length-to-fill-the-blocks-%04u", work, i);
+        fd = open(path, O_WRONLY | O_CREAT, 0644);
+        CHECK(fd >= 0 && close(fd) == 0);
+    }
+}
+
+// Writes a file into the image that has more blocks than were written.
+static void add_room(unsigned block_size)
+{
+    char path[700];
+    long block;
+
+    fill(room, 3000, 9);
+    snprintf(path, sizeof path, "%s/room", work);
+    host_write(path, room, 3000);
+    CHECK(sh("(echo cd /dir/sub; echo write %s room; echo fallocate room 5 30; echo sif room size %u) > %s/requests", path,
+             ROOM_SIZE, work) == 0);
+    CHECK(sh("/usr/sbin/debugfs -w -f %s/requests %s > %s/debugfs.log 2>&1", work, image, work) == 0);
+    CHECK(sh("/usr/sbin/debugfs -R 'ex /dir/sub/room' %s 2>/dev/null | grep -q Uninit", image) == 0);
+    block = host_number("/usr/sbin/debugfs -R 'bmap /dir/sub/room 12' %s 2>/dev/null", image);
+    image_load();
+    CHECK(block > 0 && disk[(size_t)block * block_size] == 0xa5);
+}
+
+static void test_ext4_reading(unsigned block_size)
+{
+    struct pimix_stat st;
+    char path[128];
+
+    CHECK(mount_image(0) == -EROFS && !ram.mounted);
+    CHECK(vfs_mount_at("/dev/ram0", "/mnt", "ext2", PIMIX_MS_RDONLY, NULL) == -ENOTSUP && !ram.mounted);
+    CHECK(vfs_mount_at("/dev/ram0", "/mnt", "ext4", PIMIX_MS_RDONLY, NULL) == 0 && vfs_umount("/mnt") == 0);
+    logged[0] = 0;
+    test_reading();
+    CHECK(!logged[0]);
+
+    CHECK(mount_image(PIMIX_MS_RDONLY) == 0);
+    CHECK(file_is("/mnt/dir/sub/pieces.bin", pieces, PIECES_SIZE));
+    CHECK(file_is("/mnt/dir/sub/room", room, sizeof room) || sizeof room > 35 * block_size);
+    CHECK(each_name("/mnt/dir/sub/wide", NULL, NULL) == WIDE);
+    for (unsigned i = 0; i < WIDE; i += 97) {
+        snprintf(path, sizeof path, "/mnt/dir/sub/wide/a-name-of-some-length-to-fill-the-blocks-%04u", i);
+        CHECK(vfs_stat(path, 0, &st) == 0 && st.size == 0);
+    }
+    CHECK(vfs_mount_at(NULL, "/mnt", NULL, PIMIX_MS_REMOUNT, NULL) == -EROFS);
+    CHECK(vfs_umount("/mnt") == 0 && !logged[0]);
+}
+
+enum { RIGHT, ONE_BIT, REPORTED, WRONG };
+
+// How a file that may be damaged reads: as it was, with one bit changed, with an error, or as
+// something else.
+static int file_after(const char *path, const uint8_t *data, size_t n)
+{
+    static uint8_t buf[16384];
+    struct pimix_stat st;
+    int fd = vfs_open(path, PIMIX_O_RDONLY, 0), bits = 0;
+    size_t done = 0;
+
+    if (fd < 0)
+        return fd == -EIO ? REPORTED : WRONG;
+    if (vfs_fstat(fd, &st) || st.size != n)
+        bits = 100;
+    while (bits < 2 && done < n) {
+        long got = vfs_read(fd, buf, sizeof buf);
+
+        if (got <= 0 || (size_t)got > n - done) {
+            vfs_close(fd);
+            return got == -EIO ? REPORTED : WRONG;
+        }
+        if (memcmp(buf, data + done, (size_t)got) != 0) {
+            for (long i = 0; i < got; i++)
+                bits += __builtin_popcount(buf[i] ^ data[done + (size_t)i]);
+        }
+        done += (size_t)got;
+    }
+    vfs_close(fd);
+    return bits == 0 ? RIGHT : bits == 1 ? ONE_BIT : WRONG;
+}
+
+// Reads all that the tree has from a file system that may be damaged; the worst that was found.
+static int read_all(void)
+{
+    const struct {
+        const char *path;
+        const uint8_t *data;
+        size_t n;
+    } files[] = {
+        { "/mnt/hello.txt", (const uint8_t *)"hello\n", 6 },
+        { "/mnt/longlink", (const uint8_t *)"hello\n", 6 },
+        { "/mnt/dir/sub/deep/file", (const uint8_t *)"deep\n", 5 },
+        { "/mnt/big.bin", big, sizeof big },
+        { "/mnt/holes.bin", holes, sizeof holes },
+        { "/mnt/dir/sub/pieces.bin", pieces, PIECES_SIZE },
+    };
+    int worst = RIGHT, err = mount_image(PIMIX_MS_RDONLY);
+
+    if (err)
+        return REPORTED;
+    for (unsigned i = 0; i < sizeof files / sizeof files[0]; i++) {
+        int how = file_after(files[i].path, files[i].data, files[i].n);
+
+        worst = how > worst ? how : worst;
+    }
+    err = each_name("/mnt/many", NULL, NULL);
+    if (err != MANY)
+        worst = err == -EIO && worst < WRONG ? REPORTED : WRONG;
+    CHECK(vfs_umount("/mnt") == 0);
+    return worst;
+}
+
+static int sector_order(const void *a, const void *b)
+{
+    return memcmp(*(const uint8_t *const *)a, *(const uint8_t *const *)b, SECTOR_SIZE);
+}
+
+// Lists the sectors that the driver reads for read_all() and that are not files' contents.
+static uint32_t list_records(uint32_t *list)
+{
+    const struct {
+        const uint8_t *data;
+        size_t n;
+    } files[] = { { big, sizeof big }, { holes, sizeof holes }, { pieces, PIECES_SIZE } };
+    const uint8_t **contents = malloc((sizeof big + sizeof holes + PIECES_SIZE) / SECTOR_SIZE * sizeof *contents);
+    uint8_t *sectors = calloc(1, disk_sectors);
+    uint32_t count = 0, known = 0;
+
+    for (unsigned i = 0; i < 3; i++) {
+        for (size_t at = 0; at + SECTOR_SIZE <= files[i].n; at += SECTOR_SIZE)
+            contents[known++] = files[i].data + at;
+    }
+    qsort(contents, known, sizeof *contents, sector_order);
+    was_read = sectors;
+    CHECK(read_all() == RIGHT);
+    was_read = NULL;
+    for (uint32_t i = 0; i < disk_sectors; i++) {
+        const uint8_t *sector = disk + (size_t)i * SECTOR_SIZE;
+
+        if (sectors[i] && !bsearch(&sector, contents, known, sizeof *contents, sector_order))
+            list[count++] = i;
+    }
+    free(sectors);
+    free(contents);
+    return count;
+}
+
+// Changes what the driver reads: with checksums, a single bit and never without its being found
+// unless it is in a file's contents; without them, more, and only a crash is a failure.
+static void test_ext4_damage(int checksums, unsigned times)
+{
+    uint32_t *list = malloc(disk_sectors * sizeof *list), count = list_records(list);
+    unsigned found[4] = { 0 };
+
+    for (unsigned t = 0; t < times; t++) {
+        uint32_t at[8], n = checksums ? 1 : 1 + rnd(8);
+        uint8_t bit[8];
+        int how;
+
+        for (uint32_t i = 0; i < n; i++) {
+            at[i] = list[rnd(count)] * SECTOR_SIZE + rnd(SECTOR_SIZE);
+            bit[i] = checksums ? (uint8_t)(1u << rnd(8)) : (uint8_t)(1 + rnd(255));
+            disk[at[i]] ^= bit[i];
+        }
+        blockdev_changed(&ram, disk_sectors);
+        how = read_all();
+        found[how]++;
+        if (checksums && how == WRONG)
+            printf("bit %#x of byte %#x changed, and what is read is wrong\n", bit[0], (unsigned)at[0]);
+        CHECK(!checksums || how != WRONG);
+        for (uint32_t i = 0; i < n; i++)
+            disk[at[i]] ^= bit[i];
+    }
+    blockdev_changed(&ram, disk_sectors);
+    CHECK(found[REPORTED] > times / 20);
+    CHECK(read_all() == RIGHT);
+    if (getenv("EXT4_VERBOSE"))
+        printf("%u changes: %u of no effect, %u in contents, %u reported, %u wrong\n", times, found[0], found[1], found[2], found[3]);
+    free(list);
+}
+
+static void test_ext4_refusals(void)
+{
+    static const char *const features[][2] = {
+        { "inline_data", "inline_data" }, { "bigalloc", "bigalloc" }, { "meta_bg,^resize_inode", "meta_bg" },
+        { "mmp", "mmp" }, { "encrypt", "encrypt" }, { "casefold", "casefold" }, { "ea_inode", "ea_inode" },
+        { "large_dir", "large_dir" },
+    };
+    char options[100], said[100];
+    struct pimix_stat st;
+
+    snprintf(image, sizeof image, "%s/odd4.img", work);
+    for (unsigned i = 0; i < sizeof features / sizeof features[0]; i++) {
+        snprintf(options, sizeof options, "-b 1024 -O %s", features[i][0]);
+        make_image(options, 16, NULL);
+        snprintf(said, sizeof said, "ram0: ext4, but with a feature that is not supported: %s", features[i][1]);
+        logged[0] = 0;
+        CHECK(mount_image(PIMIX_MS_RDONLY) == -ENOTSUP && strstr(logged, said));
+        CHECK(mount_image(0) == -ENOTSUP && !ram.mounted);
+    }
+
+    make_image("", 16, NULL);
+    CHECK(sh("/usr/sbin/debugfs -w -R 'feature needs_recovery' %s > /dev/null 2>&1", image) == 0);
+    image_load();
+    logged[0] = 0;
+    CHECK(mount_image(PIMIX_MS_RDONLY) == -ENOTSUP && strstr(logged, "ram0: ext4, but with a journal that has not been written back"));
+
+    // times that 32 bits do not hold
+    make_image("", 16, "tree/dir");
+    CHECK(sh("(echo sif /sub mtime @0x10000000; echo sif /sub mtime_extra 1) > %s/requests", work) == 0);
+    CHECK(sh("/usr/sbin/debugfs -w -f %s/requests %s > /dev/null 2>&1", work, image) == 0);
+    image_load();
+    CHECK(mount_image(PIMIX_MS_RDONLY) == 0 && vfs_stat("/mnt/sub", 0, &st) == 0 && st.mtime.sec == 0x110000000ll);
+    CHECK(vfs_umount("/mnt") == 0);
+
+    // written, too, where there is room, and the nanoseconds of a time that stays are kept
+    kind = "ext2";
+    make_image("-I 256", 16, "tree/dir");
+    CHECK(sh("(echo sif /sub atime_extra 0x1000; echo sif /sub mtime_extra 0x1000) > %s/requests", work) == 0);
+    CHECK(sh("/usr/sbin/debugfs -w -f %s/requests %s > /dev/null 2>&1", work, image) == 0);
+    image_load();
+    CHECK(mount_image(0) == 0 && vfs_stat("/mnt/sub", 0, &st) == 0);
+    CHECK(vfs_utimens("/mnt/sub", (struct pimix_timespec[2]){ st.atime, { .sec = 0x110000000ll } }) == 0);
+    CHECK(vfs_umount("/mnt") == 0 && mount_image(0) == 0 && vfs_stat("/mnt/sub", 0, &st) == 0);
+    CHECK(st.mtime.sec == 0x110000000ll && vfs_umount("/mnt") == 0 && fsck_ok());
+    CHECK(sh("/usr/sbin/debugfs -R 'stat /sub' %s 2>/dev/null > %s/stat.out; grep -q 'mtime: 0x10000000:00000001' %s/stat.out && "
+             "grep -q 'atime: 0x[0-9a-f]*:00001000' %s/stat.out", image, work, work, work) == 0);
+    kind = "ext4";
+}
+
+static void test_ext4(long live)
+{
+    static const struct {
+        const char *options;
+        unsigned megabytes, block_size;
+        int extents, checksums, indexed;
+        unsigned damage;
+    } kinds[] = {
+        { "-b 4096", 48, 4096, 1, 1, 0, 200 },
+        { "-b 1024", 48, 1024, 1, 1, 1, 200 },
+        { "-b 2048 -I 128 -O metadata_csum_seed,orphan_file", 48, 2048, 1, 1, 1, 100 },
+        { "-b 1024 -O ^metadata_csum,uninit_bg", 48, 1024, 1, 0, 1, 100 },
+        { "-b 4096 -O ^metadata_csum,^64bit,^flex_bg", 48, 4096, 1, 0, 0, 200 },
+        { "-b 1024 -O ^extent,^64bit", 48, 1024, 0, 1, 0, 0 },
+    };
+
+    CHECK(~crc32c(~0u, "123456789", 9) == 0xe3069283u && crc16(0, "123456789", 9) == 0xbb3d);
+    kind = "ext4";
+    make_tree4();
+    for (unsigned i = 0; i < sizeof kinds / sizeof kinds[0]; i++) {
+        int failures = check_failures;
+
+        snprintf(image, sizeof image, "%s/four%u.img", work, i);
+        make_image(kinds[i].options, kinds[i].megabytes, "tree4");
+        // which gives directories an index
+        if (kinds[i].indexed)
+            CHECK(sh("/usr/sbin/e2fsck -f -y -D %s > /dev/null 2>&1; test $? -le 1", image) == 0);
+        if (kinds[i].extents) {
+            add_room(kinds[i].block_size);
+        } else {
+            char path[700];
+
+            snprintf(path, sizeof path, "%s/room", work);
+            host_write(path, room, sizeof room);
+            CHECK(sh("/usr/sbin/debugfs -w -R 'write %s dir/sub/room' %s > /dev/null 2>&1", path, image) == 0);
+            image_load();
+        }
+        test_ext4_reading(kinds[i].block_size);
+        if (kinds[i].damage)
+            test_ext4_damage(kinds[i].checksums, kinds[i].damage);
+        CHECK(blocks_live == live);
+        if (check_failures != failures)
+            printf("the failures above are with mke2fs -t ext4 %s\n", kinds[i].options);
+    }
+    test_ext4_refusals();
+    free(pieces);
+    kind = "ext2";
+}
+
 int main(int argc, char *argv[])
 {
     static const struct {
@@ -1031,6 +1339,7 @@ int main(int argc, char *argv[])
     CHECK(dev_init() == 0);
     CHECK(bcache_init() == 0);
     CHECK(blockdev_register(&ram) == 0);
+    CHECK(vfs_register_fs(&ext4_type) == 0);
     CHECK(vfs_register_fs(&ext2_type) == 0);
     CHECK(vfs_mkdirat(CWD, "/mnt", 0755) == 0);
     live = blocks_live;
@@ -1050,6 +1359,8 @@ int main(int argc, char *argv[])
     }
     test_full();
     test_refusals();
+    CHECK(blocks_live == live);
+    test_ext4(live);
     CHECK(blocks_live == live);
 
     for (int i = 0; i < SLOTS; i++)

@@ -40,6 +40,9 @@ Only root can mount.
 The kinds of file system are
 .Cm ext2 ,
 in which Pimix keeps its files;
+.Cm ext4 ,
+Linux's usual one, which Pimix can read and not write, and only if it was
+unmounted before the card was taken out;
 .Cm vfat ,
 which is FAT16 and FAT32 with long file names; and
 .Cm tmpfs ,

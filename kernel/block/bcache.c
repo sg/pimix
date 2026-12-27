@@ -32,6 +32,8 @@ struct bpiece {
     uint8_t valid;
     uint8_t dirty;
     uint8_t meta;
+    // found by a file system to agree with their checksum
+    uint8_t checked;
     // being read or written, which only one task does to a piece at a time
     uint8_t busy;
 };
@@ -64,7 +66,7 @@ static void unhash(struct bpiece *p)
         at = &(*at)->hash_next;
     *at = p->hash_next;
     p->dev = NULL;
-    p->valid = p->dirty = p->meta = 0;
+    p->valid = p->dirty = p->meta = p->checked = 0;
 }
 
 // Sleeps until some piece is no longer busy or pinned.
@@ -240,10 +242,24 @@ void buf_dirty(struct buf *b, int flags)
     if (!p->dev)
         return;
     p->dirty |= b->mask;
-    if (flags & BUF_META)
+    if (flags & BUF_META) {
         p->meta |= b->mask;
-    else
+    } else {
         p->meta &= (uint8_t)~b->mask;
+        p->checked &= (uint8_t)~b->mask;
+    }
+}
+
+int buf_checked(const struct buf *b)
+{
+    return (b->piece->checked & b->mask) == b->mask;
+}
+
+void buf_set_checked(struct buf *b)
+{
+    // a piece whose medium went while the caller slept is empty, and may be given to another
+    if (b->piece->dev)
+        b->piece->checked |= b->mask;
 }
 
 void buf_put(struct buf *b)

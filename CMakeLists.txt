@@ -58,6 +58,7 @@ set(PIMIX_KERNEL_SOURCES
 
 # What runs programs: processes, system calls and memory protection.
 set(PIMIX_PROCESS_SOURCES
+    ${CMAKE_SOURCE_DIR}/kernel/core/crc.c
     ${CMAKE_SOURCE_DIR}/kernel/core/elf.c
     ${CMAKE_SOURCE_DIR}/kernel/core/ktime.c
     ${CMAKE_SOURCE_DIR}/kernel/core/mpu.c

@@ -77,6 +77,8 @@ static void boot(void *arg)
     if (!err)
         err = vfs_register_fs(&tmpfs_type);
     if (!err)
+        err = vfs_register_fs(&ext4_type);
+    if (!err)
         err = vfs_register_fs(&ext2_type);
     if (!err)
         err = vfs_register_fs(&fat_type);

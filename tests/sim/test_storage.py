@@ -1,5 +1,6 @@
 """The SD card: the card and its partitions as devices, and the file systems on it."""
 
+import hashlib
 import os
 import random
 import re
@@ -161,6 +162,32 @@ class Ext2Test(CardCase):
         self.assertEqual(ext2_state(self.image, self.second), "clean")
         with open(os.path.join(STAGE, "bin", "sh"), "rb") as shell:
             self.assertEqual(ext2_file(self.image, self.second, "/sh2"), shell.read())
+
+    def test_ext4(self):
+        """What "mke2fs -t ext4" makes is read, programs on it run, and it is not written."""
+        tree = os.path.join(self.dir, "tree")
+        contents = random.Random(4).randbytes(3000000)
+        with open(os.path.join(tree, "docs", "large"), "wb") as f:
+            f.write(contents)
+        ext2(self.image, self.second, tree, kind="ext4")
+        with open(self.image, "rb") as f:
+            before = hashlib.sha256(f.read()).digest()
+        self.start(self.image)
+        self.assertIn("/dev/sd0p2 on /mnt/sd type ext4 (ro)\n", self.command("mount"))
+        self.assertEqual(self.command("cat /mnt/sd/docs/note.txt; /mnt/sd/echo2 run from the card"),
+                         "kept on the card\nrun from the card\n")
+        self.assertEqual(self.command("sha256sum < /mnt/sd/docs/large", timeout=60).split()[0],
+                         hashlib.sha256(contents).hexdigest())
+        self.assertEqual(self.command("touch /mnt/sd/x"), "touch: open /mnt/sd/x: Read-only file system\n")
+        self.assertIn("Read-only file system", self.command("mount -o remount,rw /mnt/sd"))
+        self.assertEqual(self.command("umount /home; umount /mnt/sd"), "")
+        said = self.command("mount /dev/sd0p2 /mnt/sd")
+        self.assertIn("sd0p2: ext4, which can be mounted read-only and no more\n", said)
+        self.assertIn("Read-only file system", said)
+        self.assertEqual(self.command("mount -r /dev/sd0p2 /mnt/sd; cat /mnt/sd/docs/note.txt"), "kept on the card\n")
+        self.sim.close()
+        with open(self.image, "rb") as f:
+            self.assertEqual(hashlib.sha256(f.read()).digest(), before)
 
     def test_etc_on_the_card(self):
         tree = os.path.join(self.dir, "tree")

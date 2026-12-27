@@ -34,6 +34,10 @@ int buf_get(struct blockdev *dev, uint32_t sector, unsigned count, int flags, st
 // To be called after changing the data, which is written to the device some seconds later.
 void buf_dirty(struct buf *b, int flags);
 void buf_put(struct buf *b);
+// Whether buf_set_checked() has been called for these sectors since they were read, so that a
+// checksum need not be worked out at every use.
+int buf_checked(const struct buf *b);
+void buf_set_checked(struct buf *b);
 // Writes what is waiting for one device, or for all of them if dev is NULL: first files'
 // contents and then file systems' records, each from the lowest sector upwards. Returns the
 // first error.

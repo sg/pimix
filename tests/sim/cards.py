@@ -43,13 +43,13 @@ def set_up(tree):
         shutil.copytree(os.path.join(BUILD, "user", "stage", "etc"), shipped)
 
 
-def ext2(path, partition, tree=None, options=(), marked=True):
-    """Makes an ext2 file system in a partition of an image, as (first sector, sectors), with
-    the files of the directory tree in it if one is given."""
+def ext2(path, partition, tree=None, options=(), marked=True, kind="ext2"):
+    """Makes an ext2 file system, or another of its kind, in a partition of an image, as (first
+    sector, sectors), with the files of the directory tree in it if one is given."""
     start, count = partition
     if tree and marked:
         set_up(tree)
-    command = ["/usr/sbin/mke2fs", "-q", "-F", "-t", "ext2", "-E", f"offset={start * SECTOR}", *options]
+    command = ["/usr/sbin/mke2fs", "-q", "-F", "-t", kind, "-E", f"offset={start * SECTOR}", *options]
     if tree:
         command += ["-d", tree]
     subprocess.run(command + [path, f"{count // 2}k"], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
