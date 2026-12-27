@@ -68,7 +68,7 @@ The card has an MBR partition table with two partitions:
 | `/dev/sd0p1` | FAT32 | `/mnt/fat` | files to share with a PC, and the uf2loader's files if you use it |
 | `/dev/sd0p2` | ext2 | `/mnt/sd` | `etc`, `root`, `usr`, `home` and `var`, which are bind-mounted on `/etc`, `/root`, `/usr`, `/home` and `/var` |
 
-ext3 and ext4 are not supported.
+ext4 and ext3 made on Linux also work; on the Pico Plus 2 W they recover from a power cut without a full check.
 
 ### 3. Keep `/etc` and `/root` on the card
 
