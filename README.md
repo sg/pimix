@@ -18,6 +18,9 @@ install it and where it differs. On the device, `man COMMAND` has the details.
 There is also a build for the Raspberry Pi Pico 2W. It has only been tested on
 [picocalc-sim](https://github.com/sg/picocalc-sim), and not on a real board yet.
 
+The same builds should also run on the boards without a W, the Pico Plus 2 and the Pico 2, just without
+networking. That has only been tried on picocalc-sim too.
+
 | | Pico Plus 2W | Pico 2W |
 | --- | --- | --- |
 | Memory for programs | 8 MB | 304 KB |
