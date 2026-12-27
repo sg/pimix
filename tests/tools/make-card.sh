@@ -29,12 +29,15 @@ said() {
 check "no device" "$(said | cut -c1-11)" "usage: sudo"
 check "two devices" "$(said /dev/one /dev/two | cut -c1-11)" "usage: sudo"
 check "an unknown board" "$(said -b pico9 /dev/one | cut -c1-11)" "usage: sudo"
+check "an unknown type" "$(said -t fat32 /dev/one | cut -c1-11)" "usage: sudo"
+check "another type for a card that has one" "$(said -t ext4 --update /dev/one | cut -c1-11)" "usage: sudo"
 check "nothing built" "$(said /dev/one)" "make-card: $work/build is not complete; run ./build.sh card first (PIMIX_BOARD=pico2w ./build.sh card for the Pico 2 W)"
 touch "$work/build/card/mnt/fat/pico2-apps/pimix-pim2w.uf2"
 check "no such device" "$(said /dev/nothing)" "make-card: /dev/nothing is not a disk"
 touch "$work/file"
 check "a file" "$(said "$work/file")" "make-card: $work/file is not a disk"
 check "another device" "$(said /dev/null)" "make-card: /dev/null is not a disk"
+check "ext4" "$(said -t ext4 /dev/null)" "make-card: /dev/null is not a disk"
 if [ "$(id -u)" != 0 ]; then
     for disk in $(lsblk -dnro NAME,TYPE | awk '$2 == "disk" { print $1 }'); do
         case "$(said "/dev/$disk")" in

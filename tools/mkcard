@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Makes an SD card image for Pimix, for picocalc-sim's --card or to copy to a card.
 
-    mkcard [-s MEGABYTES] [-f MEGABYTES] [--label NAME] [--system STAGE] IMAGE [DIRECTORY]
+    mkcard [-s MEGABYTES] [-f MEGABYTES] [-t TYPE] [--label NAME] [--system STAGE] IMAGE [DIRECTORY]
 
 The image has a partition table with two partitions: a FAT32 one of -f megabytes (half the
 card unless given), which is where the PicoCalc's boot loader looks for programs and which a
-PC reads, and an ext2 one that takes the rest, which Pimix mounts at /mnt/sd. DIRECTORY, such as
+PC reads, and one of TYPE, ext2 or ext4, that takes the rest, which Pimix mounts at /mnt/sd. TYPE is
+ext2 unless given. DIRECTORY, such as
 build/card, is laid out as Pimix sees the card: what is in its mnt/fat goes into the first partition
 and what is in its mnt/sd into the second. Without one the second gets empty home, root, usr/bin and
 var directories, which Pimix then uses as /home, /root, /usr and /var. As in the archive mkbootfs
@@ -197,7 +198,8 @@ def main():
     parser = argparse.ArgumentParser(prog="mkcard", description="Makes an SD card image for Pimix.")
     parser.add_argument("-s", "--size", type=int, default=128, metavar="MEGABYTES", help="the size of the card (128)")
     parser.add_argument("-f", "--fat", type=int, metavar="MEGABYTES", help="the size of the FAT32 partition (half the card)")
-    parser.add_argument("--label", default="PIMIX", help="the name of the FAT32 partition, and of the ext2 one in small letters")
+    parser.add_argument("-t", "--type", choices=("ext2", "ext4"), default="ext2", help="the file system of the second partition (ext2)")
+    parser.add_argument("--label", default="PIMIX", help="the name of the FAT32 partition, and of the other in small letters")
     parser.add_argument("--system", metavar="STAGE", help="also put the etc of this directory and a root on the card")
     parser.add_argument("image")
     parser.add_argument("directory", nargs="?", help="what the card is to hold, in mnt/fat and mnt/sd")
@@ -213,14 +215,14 @@ def main():
         if directory and not os.path.isdir(directory):
             fail(f"{directory} is not a directory")
     if args.directory and not os.path.isdir(os.path.join(args.directory, "mnt", "sd")):
-        fail(f"{args.directory} has no mnt/sd in it, which is where the files for the ext2 partition go")
+        fail(f"{args.directory} has no mnt/sd in it, which is where the files for the second partition go")
 
     sectors = args.size * 2048
     first = (ALIGN, fat_megabytes * 2048)
     second_start = first[0] + first[1]
     second = (second_start, sectors - second_start)
     if second[1] < 2 * 2048:
-        fail("no room is left for the ext2 partition")
+        fail("no room is left for the second partition")
 
     table = bytearray(SECTOR)
     for i, (kind, (start, count)) in enumerate(((0x0c, first), (0x83, second))):
@@ -248,7 +250,7 @@ def main():
             shutil.copytree(os.path.join(args.directory, "mnt", "sd"), tree, symlinks=True)
         if args.system:
             add_system(args.system, tree)
-        run([tool("mke2fs"), "-q", "-F", "-t", "ext2", "-L", args.label.lower()[:16], "-E",
+        run([tool("mke2fs"), "-q", "-F", "-t", args.type, "-L", args.label.lower()[:16], "-E",
              f"offset={second[0] * SECTOR},root_owner=0:0", "-d", tree, args.image, f"{second[1] // 2}k"])
         # mke2fs gives each file the owner and mode it has here
         commands = []
@@ -267,7 +269,7 @@ def main():
                 script.write("\n".join(commands) + "\n")
                 script.flush()
                 run([tool("debugfs"), "-w", "-f", script.name, f"{args.image}?offset={second[0] * SECTOR}"])
-    print(f"{args.image}: {args.size} MB, FAT32 of {fat_megabytes} MB and ext2 of {second[1] // 2048} MB")
+    print(f"{args.image}: {args.size} MB, FAT32 of {fat_megabytes} MB and {args.type} of {second[1] // 2048} MB")
 
 
 if __name__ == "__main__":

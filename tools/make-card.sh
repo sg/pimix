@@ -1,13 +1,16 @@
 #!/bin/sh
 # Makes an SD card for Pimix, or brings one up to date.
 #
-#   sudo tools/make-card.sh [-b BOARD] DEVICE
+#   sudo tools/make-card.sh [-b BOARD] [-t TYPE] DEVICE
 #   sudo tools/make-card.sh [-b BOARD] --update DEVICE
 #
 # DEVICE is the whole card, such as /dev/sdb. It gets an MBR partition table with two partitions: a
-# FAT32 one with Pimix's UF2 in pico2-apps, and at the end 512 MB of ext2 with the compiler, the
+# FAT32 one with Pimix's UF2 in pico2-apps, and at the end 512 MB of TYPE with the compiler, the
 # manual pages, /etc and /root. Everything on the card is lost but the boot loader's BOOT2350.* and
 # BOOT2040.* files.
+#
+# TYPE is ext2 unless given, or ext4, which Pimix on the Pico Plus 2 W writes through its journal, so that
+# the card need not be checked after a loss of power. Pimix up to v0.2.0 cannot use it.
 #
 # With --update only the UF2 and what Pimix has put in /usr are replaced. Pimix itself brings /etc up
 # to date when it next starts.
@@ -30,6 +33,7 @@ LARGEST_MB=2097152
 LIST=var/lib/pimix/files
 
 board=plus2w
+type=
 update=
 device=
 work=
@@ -46,7 +50,7 @@ fail() {
 }
 
 usage() {
-    echo "usage: sudo $0 [-b plus2w|pico2w] [--update] DEVICE" >&2
+    echo "usage: sudo $0 [-b plus2w|pico2w] [-t ext2|ext4 | --update] DEVICE" >&2
     exit 2
 }
 
@@ -55,9 +59,9 @@ finish() {
     trap - EXIT
     [ -n "$work" ] || exit $status
     umount "$work/fat" 2> /dev/null || true
-    umount "$work/ext2" 2> /dev/null || true
+    umount "$work/system" 2> /dev/null || true
     # rmdir takes only what is empty, so a file system that could not be unmounted is not touched
-    rmdir "$work/fat" "$work/ext2" 2> /dev/null || true
+    rmdir "$work/fat" "$work/system" 2> /dev/null || true
     if [ $status -ne 0 ] && [ -n "$erased" ] && [ -n "$saved" ]; then
         say "the card is not finished; its boot loader files are in $work/saved"
     else
@@ -70,6 +74,7 @@ finish() {
 while [ $# -gt 0 ]; do
     case "$1" in
     -b) [ $# -gt 1 ] || usage; board=$2; shift ;;
+    -t) [ $# -gt 1 ] || usage; type=$2; shift ;;
     --update) update=1 ;;
     -*) usage ;;
     *) [ -z "$device" ] || usage; device=$1 ;;
@@ -77,6 +82,13 @@ while [ $# -gt 0 ]; do
     shift
 done
 [ -n "$device" ] || usage
+# a card that is brought up to date keeps the type it has
+[ -z "$type" ] || [ -z "$update" ] || usage
+case "$type" in
+'') type=ext2 ;;
+ext2 | ext4) ;;
+*) usage ;;
+esac
 
 case "$board" in
 plus2w) BUILD=$ROOT/build; UF2=pimix-pim2w.uf2 ;;
@@ -108,10 +120,10 @@ if [ "$kind" = loop ] && [ "$(cat "/sys/block/$short/loop/partscan")" = 0 ]; the
 fi
 
 # Anything in use for more than files that a desktop has opened is part of a running system.
-for type in $(lsblk -nro TYPE "$device"); do
-    case "$type" in
+for part in $(lsblk -nro TYPE "$device"); do
+    case "$part" in
     disk | loop | part) ;;
-    *) fail "$device is in use by the system ($type)" ;;
+    *) fail "$device is in use by the system ($part)" ;;
     esac
 done
 mounted() {
@@ -127,10 +139,10 @@ done
 
 [ "$(id -u)" = 0 ] || fail "only root can write to $device; run it with sudo"
 for part in $(lsblk -nrpo NAME "$device"); do
-    type=$(blkid -o value -s TYPE "$part" || true)
-    case "$type" in
+    found=$(blkid -o value -s TYPE "$part" || true)
+    case "$found" in
     LVM2_member | linux_raid_member | zfs_member | crypto_LUKS | swap)
-        fail "$part is part of a system ($type)" ;;
+        fail "$part is part of a system ($found)" ;;
     esac
 done
 [ "$(blockdev --getro "$device")" = 0 ] || fail "$device cannot be written; is the card's lock switch on?"
@@ -147,7 +159,11 @@ if [ -n "$update" ]; then
         fail "$device does not have the two partitions of a card for Pimix"
     fi
     [ "$(blkid -o value -s TYPE "$first")" = vfat ] || fail "$first is not a FAT file system"
-    [ "$(blkid -o value -s TYPE "$second")" = ext2 ] || fail "$second is not an ext2 file system"
+    type=$(blkid -o value -s TYPE "$second" || true)
+    case "$type" in
+    ext2 | ext4) ;;
+    *) fail "$second is not an ext2 or ext4 file system" ;;
+    esac
 fi
 
 echo
@@ -168,7 +184,7 @@ read -r answer || answer=
 trap finish EXIT
 trap 'exit 1' HUP INT TERM
 work=$(mktemp -d)
-mkdir "$work/fat" "$work/ext2" "$work/saved"
+mkdir "$work/fat" "$work/system" "$work/saved"
 
 unmount_all() {
     for place in $(mounted); do
@@ -187,51 +203,51 @@ put_uf2() {
 # Copies build/card/mnt/sd/usr, whose files belong to whoever built them, as root's.
 put_usr() {
     (cd "$TREE" && find usr ! -type d | sort) > "$work/files"
-    if [ -f "$work/ext2/$LIST" ]; then
+    if [ -f "$work/system/$LIST" ]; then
         # what an earlier Pimix put there and this one no longer has
-        sort "$work/ext2/$LIST" | comm -23 - "$work/files" | while read -r old; do
+        sort "$work/system/$LIST" | comm -23 - "$work/files" | while read -r old; do
             case "$old" in
             *..* | /*) ;;
-            usr/*) rm -f "$work/ext2/$old" ;;
+            usr/*) rm -f "$work/system/$old" ;;
             esac
         done
     fi
     (cd "$TREE" && find usr -type d) | while read -r directory; do
-        [ -d "$work/ext2/$directory" ] || mkdir "$work/ext2/$directory"
-        chown 0:0 "$work/ext2/$directory"
-        chmod 755 "$work/ext2/$directory"
+        [ -d "$work/system/$directory" ] || mkdir "$work/system/$directory"
+        chown 0:0 "$work/system/$directory"
+        chmod 755 "$work/system/$directory"
     done
     while read -r file; do
-        rm -f "$work/ext2/$file"
-        cp -P "$TREE/$file" "$work/ext2/$file"
-        chown -h 0:0 "$work/ext2/$file"
-        if [ -L "$work/ext2/$file" ]; then
+        rm -f "$work/system/$file"
+        cp -P "$TREE/$file" "$work/system/$file"
+        chown -h 0:0 "$work/system/$file"
+        if [ -L "$work/system/$file" ]; then
             continue
         elif [ -x "$TREE/$file" ]; then
-            chmod 755 "$work/ext2/$file"
+            chmod 755 "$work/system/$file"
         else
-            chmod 644 "$work/ext2/$file"
+            chmod 644 "$work/system/$file"
         fi
     done < "$work/files"
-    mkdir -p "$work/ext2/var/lib/pimix"
-    cp "$work/files" "$work/ext2/$LIST"
-    chmod 644 "$work/ext2/$LIST"
+    mkdir -p "$work/system/var/lib/pimix"
+    cp "$work/files" "$work/system/$LIST"
+    chmod 644 "$work/system/$LIST"
 }
 
 put_system() {
     for directory in home var var/lib var/lib/pimix var/log; do
-        mkdir -m 755 "$work/ext2/$directory"
+        mkdir -m 755 "$work/system/$directory"
     done
-    mkdir -m 700 "$work/ext2/root"
-    cp -r "$STAGE/etc" "$work/ext2/etc"
+    mkdir -m 700 "$work/system/root"
+    cp -r "$STAGE/etc" "$work/system/etc"
     # what cardsetup compares with a later firmware's, to tell its changes from the user's
-    cp -r "$STAGE/etc" "$work/ext2/var/lib/pimix/etc"
-    chown -R 0:0 "$work/ext2/etc" "$work/ext2/var"
-    chmod -R u=rwX,go=rX "$work/ext2/etc" "$work/ext2/var"
-    chmod 600 "$work/ext2/etc/shadow" "$work/ext2/var/lib/pimix/etc/shadow"
-    chmod 700 "$work/ext2/var/lib/pimix/etc"
-    printf 'format=1\ncreated=%s\netc=card\nroot=card\n' "$(date +%F)" > "$work/ext2/.pimix"
-    chmod 644 "$work/ext2/.pimix"
+    cp -r "$STAGE/etc" "$work/system/var/lib/pimix/etc"
+    chown -R 0:0 "$work/system/etc" "$work/system/var"
+    chmod -R u=rwX,go=rX "$work/system/etc" "$work/system/var"
+    chmod 600 "$work/system/etc/shadow" "$work/system/var/lib/pimix/etc/shadow"
+    chmod 700 "$work/system/var/lib/pimix/etc"
+    printf 'format=1\ncreated=%s\netc=card\nroot=card\n' "$(date +%F)" > "$work/system/.pimix"
+    chmod 644 "$work/system/.pimix"
 }
 
 unmount_all
@@ -239,8 +255,8 @@ if [ -n "$update" ]; then
     # 1 is for errors that it has put right
     e2fsck -p "$second" || [ $? -eq 1 ] || fail "$second has errors; run e2fsck on it first"
     mount -t vfat "$first" "$work/fat"
-    mount -t ext2 "$second" "$work/ext2"
-    if [ ! -f "$work/ext2/.pimix" ] && [ ! -e "$work/ext2/etc/ttys" ] && [ ! -d "$work/ext2/usr/lib/tcc" ]; then
+    mount -t "$type" "$second" "$work/system"
+    if [ ! -f "$work/system/.pimix" ] && [ ! -e "$work/system/etc/ttys" ] && [ ! -d "$work/system/usr/lib/tcc" ]; then
         fail "$device is not a card for Pimix; nothing was changed"
     fi
 else
@@ -279,10 +295,10 @@ TABLE
     # a desktop may have opened what it took for old file systems
     unmount_all
     mkfs.fat -F 32 -n PIMIX "$first" > /dev/null
-    mke2fs -q -F -t ext2 -L pimix "$second"
+    mke2fs -q -F -t "$type" -L pimix "$second"
     unmount_all
     mount -t vfat "$first" "$work/fat"
-    mount -t ext2 "$second" "$work/ext2"
+    mount -t "$type" "$second" "$work/system"
     for file in "$work/saved"/*; do
         if [ -f "$file" ]; then cp "$file" "$work/fat/"; fi
     done
@@ -293,7 +309,7 @@ put_uf2
 put_usr
 echo "Writing them to the card..."
 umount "$work/fat"
-umount "$work/ext2"
+umount "$work/system"
 unmount_all
 sync
 

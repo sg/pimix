@@ -381,7 +381,7 @@ int main(int argc, char **argv)
     openlog("cardsetup", LOG_PERROR, LOG_DAEMON);
     if (!card_is_in()) {
         if (!booting)
-            fprintf(stderr, "cardsetup: nothing is mounted at " AT ", which is where a card's ext2 partition goes\n");
+            fprintf(stderr, "cardsetup: nothing is mounted at " AT ", which is where a card's second partition goes\n");
         return !booting;
     }
     card_read(AT, &card);

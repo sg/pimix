@@ -281,14 +281,16 @@ class Ext2Test(CardCase):
         with open(os.path.join(tree, "mnt", "sd", "home", "note"), "w") as note:
             note.write("made on another machine\n")
         image = os.path.join(self.dir, "made.img")
-        subprocess.run([os.path.join(REPO, "tools", "mkcard"), "-s", "80", "-f", "40", image, tree],
-                       check=True, capture_output=True)
-        boot = self.start(image)
-        self.assertIn("sd0: SDHC card, 80 MB\nsd0p1: 40 MB, FAT32\nsd0p2: 39 MB, Linux\n", boot)
-        self.assertEqual(self.command("mount | grep -v ram0 | tail -n 3"), "/dev/sd0p2 on /mnt/sd type ext2 (rw)\n"
-                         "/dev/sd0p1 on /mnt/fat type vfat (rw)\n/mnt/sd/home on /home type ext2 (bind)\n")
-        self.assertRegex(self.command("cat /home/note; ls -l /home/note"),
-                         r"^made on another machine\n-rw-r--r-- +1 root +root +24 .* /home/note\n$")
+        for kind in ("ext2", "ext4"):
+            subprocess.run([os.path.join(REPO, "tools", "mkcard"), "-s", "80", "-f", "40", "-t", kind, image, tree],
+                           check=True, capture_output=True)
+            boot = self.start(image)
+            self.assertIn("sd0: SDHC card, 80 MB\nsd0p1: 40 MB, FAT32\nsd0p2: 39 MB, Linux\n", boot)
+            self.assertEqual(self.command("mount | grep -v ram0 | tail -n 3"), f"/dev/sd0p2 on /mnt/sd type {kind} (rw)\n"
+                             f"/dev/sd0p1 on /mnt/fat type vfat (rw)\n/mnt/sd/home on /home type {kind} (bind)\n")
+            self.assertRegex(self.command("cat /home/note; ls -l /home/note"),
+                             r"^made on another machine\n-rw-r--r-- +1 root +root +24 .* /home/note\n$")
+            self.sim.close()
 
     def test_stopping_the_machine_leaves_the_card_clean(self):
         self.start(self.image)
