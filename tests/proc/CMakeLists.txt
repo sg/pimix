@@ -1,7 +1,7 @@
 # The firmware that tests processes and system calls: a kernel task starts the programs
 # under user/, which are carried in the image, and checks how each one ends.
 
-set(TEST_PROGRAMS hello args regs heap crash files spawn show signals ids)
+set(TEST_PROGRAMS hello args regs heap copy crash files spawn show signals ids)
 # these allocate as much as 64 KB, whatever the board gives a program that does not ask
 set(LARGE_PROGRAMS heap files spawn)
 set(TEST_PROGRAM_FILES)

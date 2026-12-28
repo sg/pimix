@@ -33,6 +33,7 @@ class ProcessTest(unittest.TestCase):
             self.assertRegex(out, r"hello: pid \d+, parent 0, 1 arguments, called hello")
             self.assertIn("args: 0 failures", out)
             self.assertIn("heap: 0 failures", out)
+            self.assertIn("copy: 0 failures", out)
             for seed in "1234":
                 self.assertIn(f"regs {seed}: 6 rounds, 0 registers changed", out)
             self.assertRegex(out, rf"pid \d+ \(crash\) killed: {REFUSED}, pc 1[0-9a-f]{{7}}, address 30000000")

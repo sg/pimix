@@ -31,6 +31,7 @@ PROGRAM(hello);
 PROGRAM(args);
 PROGRAM(regs);
 PROGRAM(heap);
+PROGRAM(copy);
 PROGRAM(crash);
 extern const uint8_t bootfs_start[], bootfs_end[];
 
@@ -83,6 +84,7 @@ static void one_pass(void)
     const char *const args_argv[] = { "args", "one", "", "a longer third argument", NULL };
     const char *const args_env[] = { "HOME=/", "TERM=vt100", NULL };
     const char *const heap_argv[] = { "heap", NULL };
+    const char *const copy_argv[] = { "copy", NULL };
     int status, pid;
 
     pid = SPAWN(hello, hello_argv, no_env);
@@ -97,6 +99,10 @@ static void one_pass(void)
     pid = SPAWN(heap, heap_argv, no_env);
     status = ended(pid);
     CHECK(status == STATUS_EXITED(0), "heap ended with %#x", (unsigned)status);
+
+    pid = SPAWN(copy, copy_argv, no_env);
+    status = ended(pid);
+    CHECK(status == STATUS_EXITED(0), "copy ended with %#x", (unsigned)status);
 
     // four at once, so that each is switched away from in the middle of its checks
     static const char *const seeds[] = { "1", "2", "3", "4" };

@@ -15,6 +15,7 @@ program_\name\()_end:
     program args
     program regs
     program heap
+    program copy
     program crash
 
     // the archive of files the test starts with, which holds the same programs under /bin
