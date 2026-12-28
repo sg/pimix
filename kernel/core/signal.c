@@ -262,10 +262,12 @@ struct sigrecord {
         int32_t code;
         uint32_t value;
     } info;
-    uint32_t pad;
+    uint32_t r9;
 };
 
 #define SIGRECORD_MAGIC 0x53494752
+// the place of r9 in struct uregs
+#define R9              5
 #define XPSR_THUMB      (1u << 24)
 #define FRAME_BASIC     (8 * 4)
 // with s0-s15, FPSCR and a reserved word
@@ -303,7 +305,10 @@ static int start_handler(struct process *p, int sig, const struct pimix_sigactio
     record->info.signo = sig;
     record->info.code = 0;
     record->info.value = 0;
-    record->pad = 0;
+    // The handler finds the program's data through r9, which code written in assembly, such as the compiler's
+    // division of 64-bit numbers, may be using for something else.
+    record->r9 = t->uregs.r4_r11[R9];
+    t->uregs.r4_r11[R9] = (uint32_t)p->block;
 
     memset(frame, 0, size);
     frame[0] = (uint32_t)sig;
@@ -344,6 +349,7 @@ long signal_return(void)
     back[7] = (back[7] & ~0x1ffu) | XPSR_THUMB;
     t->uregs.psp = record->psp;
     t->uregs.exc_return = exc_return;
+    t->uregs.r4_r11[R9] = record->r9;
     p->sig_blocked = record->blocked & ~SIG_FIXED;
     notice(p);
     return 0;

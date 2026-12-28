@@ -603,6 +603,28 @@ static void test_interrupted_code(void)
     signal(SIGALRM, SIG_DFL);
 }
 
+// Waits for the alarm with something else in r9, through which the handler has to find its variables.
+static void test_borrowed_r9(void)
+{
+    uint32_t held;
+
+    install(SIGALRM, tick, 0);
+    ticked = 0;
+    alarm(1);
+    __asm volatile("mov r3, r9\n"
+                   "mov r9, #4\n"
+                   "1: ldr %0, [%1]\n"
+                   "cmp %0, #0\n"
+                   "beq 1b\n"
+                   "mov %0, r9\n"
+                   "mov r9, r3"
+                   : "=&r"(held)
+                   : "r"(&ticked)
+                   : "r3", "cc", "memory");
+    CHECK(held == 4 && ticked == 1);
+    signal(SIGALRM, SIG_DFL);
+}
+
 static int child(const char *mode)
 {
     if (strcmp(mode, "sleep") == 0) {
@@ -664,6 +686,7 @@ int main(int argc, char **argv)
     test_inheritance();
     test_faults();
     test_interrupted_code();
+    test_borrowed_r9();
     if (failures)
         printf("signals: %d failures\n", failures);
     return failures ? 1 : 0;
