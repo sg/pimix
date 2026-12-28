@@ -22,7 +22,9 @@
 // on keys that need more, and because so little can be on its way to it at a time. A user's RSA key
 // of 4096 bits needs the most.
 #define LITTLE   (56 * 1024)
-#define WINDOW   "8192"
+#define WINDOW_LITTLE "8192"
+// how much a client may send before it waits, so that it goes on sending while the card is written to
+#define WINDOW   "49152"
 
 static pid_t sessions[SESSIONS];
 static int little;
@@ -161,10 +163,8 @@ int main(int argc, char **argv)
         return 1;
     }
     little = little_memory();
-    if (little) {
-        server[n++] = "-W";
-        server[n++] = WINDOW;
-    }
+    server[n++] = "-W";
+    server[n++] = little ? WINDOW_LITTLE : WINDOW;
     if (keys_only)
         server[n++] = "-s";
     if (not_root)
