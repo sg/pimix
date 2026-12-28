@@ -27,12 +27,13 @@ compile() {
     (cd "$out/$1" && shift && xargs -n 8 -P "$jobs" "$root/tools/pimix-cc" -c $flags "$@")
 }
 
-# those left out are programs that are not built and tables that other files include
+# those left out are programs that are not built, tables that other files include and what chacha.c replaces
 find "$dropbear/src" -name '*.c' | grep -Ev '/(scp|scpmisc|progressmeter|dropbearconvert|keyimport|signkey_ossh)\.c$' |
     compile src -DDROPBEAR_CLIENT -DDROPBEAR_SERVER -DDROPBEAR_MULTI -DDBMULTI_dbclient -DDBMULTI_dropbear -DDBMULTI_dropbearkey
 echo "$here/pimix.c" | compile src
+printf '%s\n' "$here/chacha.c" "$here/chacha_block.S" | compile crypt
 find "$dropbear/libtommath" -maxdepth 1 -name '*.c' | compile math
-find "$dropbear/libtomcrypt/src" -name '*.c' | grep -v 'tab\.c$' | compile crypt -DLTC_SOURCE
+find "$dropbear/libtomcrypt/src" -name '*.c' | grep -Ev '(tab|/chacha_crypt)\.c$' | compile crypt -DLTC_SOURCE
 
 "$root/tools/pimix-cc" -o "$out/ssh.elf" "$out"/src/*.o "$out"/crypt/*.o "$out"/math/*.o
 arm-none-eabi-strip -o "$out/ssh" "$out/ssh.elf"
