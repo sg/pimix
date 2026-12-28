@@ -253,7 +253,7 @@ static int update_file(const char *name)
         snprintf(beside, sizeof beside, "%s.new", now);
         err = copy_file(new, beside, new);
         if (!err)
-            syslog(LOG_NOTICE, "/etc/%s is not this Pimix's, which is in /etc/%s.new", name, name);
+            syslog(LOG_NOTICE, "/etc/%s is not from the current Pimix firmware. The current version will be saved as /etc/%s.new", name, name);
     }
     if (!err)
         err = copy_file(new, shipped, new);
@@ -348,7 +348,7 @@ static int asked_and_agreed(const int wanted[])
     // in lines that fit the PicoCalc's screen
     puts("\nPimix can keep /etc and /root on this SD card.\n"
          "Otherwise accounts, settings and root's files are\n"
-         "lost each time the power goes off.");
+         "lost at power off.");
     for (int i = 0; i < DIRECTORIES; i++) {
         if (wanted[i])
             printf("  /%-5s %s\n", card_directory[i], on_card(i) ? "is there already" : "will be copied to it");
