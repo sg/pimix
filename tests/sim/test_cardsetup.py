@@ -125,7 +125,7 @@ class CardSetupTest(CardSetupCase):
         self.until_asked(keyboard=True)
         self.sim.expect_screen(r"Keep them on the card\? \[Y/n\]")
         # no line of it is broken in two
-        self.assertIn("Otherwise accounts, settings and root's files are\nlost each time the power goes off.\n",
+        self.assertIn("Otherwise accounts, settings and root's files are\nlost at power off.\n",
                       self.sim.screen().text)
         self.sim.type("y")
         self.assertTrue(self.until_prompt().startswith("yes\n"))
@@ -169,7 +169,7 @@ class NewFirmwareTest(CardSetupCase):
         said = self.start(self.image)
         self.assertEqual(sorted(re.findall("cardsetup: (.*)\n", said)), [
             "/etc/profile is updated",
-            "/etc/rc.network is not this Pimix's, which is in /etc/rc.network.new"])
+            "/etc/rc.network is not from the current Pimix firmware. The current version will be saved as /etc/rc.network.new"])
         self.assertEqual(self.command("cat /etc/rc.network /etc/mine; tail -n 1 /etc/passwd; ls /etc/motd 2>&1"),
                          "# old, and changed by the user\nthe user's own\nsam:x:1000:1000:Sam:/home/sam:/bin/sh\n"
                          "ls: lstat /etc/motd: No such file or directory\n")
@@ -190,7 +190,7 @@ class NewFirmwareTest(CardSetupCase):
         self.make()
         said = self.start(self.image)
         self.assertEqual(re.findall("cardsetup: (.*)\n", said),
-                         ["/etc/rc.network is not this Pimix's, which is in /etc/rc.network.new"])
+                         ["/etc/rc.network is not from the current Pimix firmware. The current version will be saved as /etc/rc.network.new"])
         self.assertEqual(self.command("cat /etc/shadow; ls /etc/*.new"), "root::20000::::::\n/etc/rc.network.new\n")
 
 
