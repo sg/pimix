@@ -32,6 +32,10 @@
 #define MAX_AUTH_TRIES 6
 #define UNAUTH_CLOSE_DELAY 2
 
+// The most data in a packet. All the work on a packet this small stays in the processor's cache of 16 KB,
+// as going back to the board's PSRAM for each step takes longer than the steps.
+#define RECV_MAX_CHANNEL_DATA_LEN 4096
+
 // the quicker code, as a connection takes seconds
 #define DROPBEAR_SMALL_CODE 0
 // The client asks for this key exchange before any other, and it takes 10 s where the others take 1 or 2.

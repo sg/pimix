@@ -19,6 +19,20 @@ index 55fe6d1..1780238 100644
  
  }
  
+diff --git a/src/common-channel.c b/src/common-channel.c
+index bb8d60c..6b93678 100644
+--- a/src/common-channel.c
++++ b/src/common-channel.c
+@@ -64,7 +64,9 @@ static void close_chan_fd(struct Channel *channel, int fd, int how);
+  * 4 bytes uint32    recipient channel
+  * 4 bytes string    data
+  */
++#ifndef RECV_MAX_CHANNEL_DATA_LEN
+ #define RECV_MAX_CHANNEL_DATA_LEN (RECV_MAX_PAYLOAD_LEN-(1+4+4))
++#endif
+ 
+ /* Initialise all the channels */
+ void chaninitialise(const struct ChanType *chantypes[]) {
 diff --git a/src/common-session.c b/src/common-session.c
 index b4ad3a4..9e48f36 100644
 --- a/src/common-session.c
