@@ -1,0 +1,404 @@
+.Dd December 29, 2026
+.Dt VI 1
+.Os Pimix
+.Sh NAME
+.Nm vi ,
+.Nm view
+.Nd edit text files
+.Sh SYNOPSIS
+.Nm vi
+.Op Fl R
+.Op Fl c Ar command
+.Op Cm + Ns Ar command
+.Op Ar
+.Nm view
+.Op Fl c Ar command
+.Op Ar
+.Sh DESCRIPTION
+.Nm
+is a screen editor in which each key is a command, except while text is
+being typed in.
+It starts out taking commands:
+.Ic i
+begins typing text in and Esc ends it,
+.Ic :w
+writes the file and
+.Ic :q
+quits.
+.Ic :q!
+quits without writing.
+.Pp
+The options are:
+.Bl -tag -width Ds
+.It Fl R
+Read only: the file is not written unless
+.Ic :w!
+is used.
+.Nm view
+does the same.
+.It Fl c Ar command , Cm + Ns Ar command
+Run a command as if it was typed after a colon, once the first file is read.
+.Cm + Ns Ar N
+goes to a line,
+.Cm +
+alone to the last, and
+.Cm +/ Ns Ar pattern
+to a pattern.
+.El
+.Pp
+The last row of the screen shows the file, with
+.Dq [+]
+if there are changes that are not written, and the cursor's line, the number
+of lines and the cursor's column.
+Messages take its place until the next key.
+.Pp
+Lines wider than the screen go on to the next row.
+A line that does not fit at the bottom of the screen is shown as
+.Dq @ ,
+and rows after the end of the text as
+.Dq ~ .
+Control characters are shown as ^X, bytes that are not UTF-8 as <e9>, and
+characters that take two places on some terminals by their numbers.
+.Sh MOVING
+Most commands may have a count before them, shown here as N.
+.Bl -tag -width "Ctrl-F, Ctrl-B"
+.It Ic h j k l , No arrows
+Left, down, up and right.
+.It Ic 0 ^ $
+The start of the line, its first character that is not a blank, its end.
+Home and End do as 0 and $.
+.It Ic w b e
+The next word, the start of this or the last one, the end of this or the
+next.
+.Ic W B E
+take only blanks as what is between words.
+.It Ic G , gg
+The last line, the first; with N, line N.
+.It Ic f Ns Ar x , Ic t Ns Ar x
+To the next
+.Ar x
+on the line, or beside it;
+.Ic F
+and
+.Ic T
+look to the left.
+.Ic \&;
+does the last again and
+.Ic \&,
+the other way.
+.It Ic H M L
+The top, middle and bottom line on the screen.
+.It Ic + - _
+The first character of the next line, the line before, and this one.
+Enter is as +.
+.It Ic N|
+Column N.
+.It Ic %
+The bracket that goes with this one or the next on the line; with N, N
+percent through the file.
+.It Ic ( ) { }
+By sentences and by paragraphs.
+.It Ic [[ ]]
+Lines that begin with {.
+.It Ic / Ns Ar pattern , Ic \&? Ns Ar pattern
+The next match, or the one before.
+.Ic / Ns Ar pattern Ns Ic /+2
+goes to the second line after it.
+.Ic n
+finds the next,
+.Ic N
+the other way.
+.It Ic * #
+The next or last place with the word under the cursor.
+.It Ic m Ns Ar x , Ic ' Ns Ar x , Ic ` Ns Ar x
+Mark this place as
+.Ar x ,
+a letter; go to the marked line; go to the marked place.
+.Ic ''
+goes back to where the last long movement began.
+.It Ctrl-F , Ctrl-B
+A screenful on or back, as PgDn and PgUp.
+Ctrl-D and Ctrl-U go half as far, and Ctrl-E and Ctrl-Y one line.
+.It Ic zt , zz , zb
+Put this line at the top, middle or bottom of the screen.
+.El
+.Sh CHANGING TEXT
+.Bl -tag -width "Ctrl-F, Ctrl-B"
+.It Ic i a
+Type text in before or after the cursor.
+.Ic I A
+do so at the start or end of the line, and
+.Ic o O
+on a new line below or above.
+Esc ends it.
+.It Ic x X
+Delete the character under the cursor or before it.
+.It Ic d Ns Ar movement
+Delete up to where a movement goes:
+.Ic dw
+a word,
+.Ic d$
+or
+.Ic D
+the rest of the line,
+.Ic dG
+the rest of the file.
+.Ic dd
+deletes the line.
+.It Ic c Ns Ar movement
+Change: delete, and type in what takes its place.
+.Ic cc
+or
+.Ic S
+is the line,
+.Ic C
+the rest of it, and
+.Ic s
+one character.
+.It Ic y Ns Ar movement
+Yank, which is to copy.
+.Ic yy
+or
+.Ic Y
+is the line.
+.It Ic p P
+Put what was last deleted or copied after or before the cursor.
+.It Ic \(dq Ns Ar x
+Before a command that deletes, copies or puts: use the register
+.Ar x ,
+a letter.
+A capital adds to what is there.
+.It Ic r Ns Ar x , R
+Replace one character with
+.Ar x ;
+type over text until Esc.
+.It Ic ~
+Change small letters to capitals and back.
+.It Ic J
+Join the next line to this one.
+.It Ic >> , <<
+Shift the line right or left;
+.Ic > Ns Ar movement
+shifts all the lines up to there.
+.It Ic \&! Ns Ar movement
+Put lines through a shell command, which is asked for:
+.Ic !Gsort
+sorts the rest of the file.
+.It Ic \&.
+Do the last change again.
+.It Ic u , No Ctrl-R
+Undo the last change; make it again.
+Every change since the file was read can be undone, as long as there is
+memory for them.
+.Ic U
+puts the line back as it was before the changes to it.
+.It Ic &
+Do the last
+.Ic :s
+again on this line.
+.El
+.Pp
+While typing, Backspace deletes what is before the cursor, Ctrl-W a word and
+Ctrl-U the line, Ctrl-T and Ctrl-D shift the line, Ctrl-V takes the next key
+as it is, and the arrows move about.
+.Pp
+.Ic ZZ
+writes the file if it was changed and quits, Ctrl-G shows where the cursor
+is, Ctrl-L draws the screen again, Ctrl-^ goes to the file edited before, and
+Ctrl-Z stops
+.Nm
+until the shell's
+.Ic fg .
+.Sh COLON COMMANDS
+A command may begin with the line or lines it is for:
+.Ic 5 ,
+.Ic 2,8 ,
+.Ic \&.
+for this line,
+.Ic $
+for the last,
+.Ic %
+for all,
+.Ic 'x
+for a mark,
+.Ic /pattern/ ,
+and any of these with
+.Ic +N
+or
+.Ic -N .
+Lines alone go there.
+Most names can be cut short to a letter or two, and
+.Ic |
+is between two commands.
+Up and Down bring back lines typed before.
+.Bl -tag -width "Ctrl-F, Ctrl-B"
+.It Ic :w Op Ar file
+Write the text, or the lines given.
+.Ic :w!
+writes over another file, or one that is read only;
+.Ic :w >> Ar file
+adds to it, and
+.Ic :w ! Ns Ar command
+gives it to a command.
+.It Ic :q , :wq , :x
+Quit; write and quit; the same, but write only if there are changes.
+.It Ic :e Op Ar file
+Edit another file, or read this one again.
+.Ic :e!
+gives up the changes.
+.Ic #
+stands for the file edited before and
+.Ic %
+for this one.
+.It Ic :r Ar file , Ic :r ! Ns Ar command
+Read a file, or what a command writes, in after the line.
+.It Ic :n , :prev , :rew , :args
+The next, last and first of the files given to
+.Nm ,
+and a list of them.
+.It Ic :s/ Ns Ar pattern Ns Ic / Ns Ar text Ns Ic /
+Replace the first match on the line with the text.
+After it,
+.Ic g
+is for all on the line,
+.Ic c
+asks at each,
+.Ic i
+ignores case and
+.Ic n
+only counts.
+In the text
+.Ic &
+is what was matched,
+.Ic \e1
+to
+.Ic \e9
+are its groups,
+.Ic \er
+begins a new line, and
+.Ic \eu \el \eU \eL \eE
+change case.
+.It Ic :g/ Ns Ar pattern Ns Ic / Ns Ar command
+Run a command on every line with a match;
+.Ic :v
+is for those without.
+.It Ic :d , :y , :pu , :j , :> , :<
+Delete, copy, put, join and shift lines.
+.It Ic :m Ar line , Ic :t Ar line
+Move or copy lines to after another; 0 is before the first.
+.It Ic :! Ns Ar command
+Run a command; with lines, put them through it.
+.Ic :sh
+starts a shell.
+.It Ic :f , := , :k Ns Ar x
+Show the file's name or give it another; show a line's number; mark a line.
+.It Ic :so Ar file
+Run the colon commands in a file.
+.It Ic :set Op Ar option ...
+Set options; alone, show them.
+.El
+.Ss Options
+.Ic :set no Ns Ar option
+turns one off.
+.Bl -tag -width "Ctrl-F, Ctrl-B"
+.It Ic autoindent , ai
+A new line begins with the blanks that the last one did.
+.It Ic expandtab , et
+Tab puts in spaces.
+.It Ic ignorecase , ic
+Searches ignore case, unless
+.Ic smartcase
+.Pq Ic scs
+is set and the pattern has a capital.
+.It Ic list
+Show tabs as ^I and the end of a line as $.
+.It Ic number , nu
+Show line numbers.
+.It Ic readonly , ro
+Write only if told to with
+.Ic :w! .
+.It Ic shiftwidth= Ns Ar N , Ic sw
+How far a shift is; 8 unless set.
+.It Ic showmatch , sm
+Show for a moment the bracket that goes with one that is typed.
+.It Ic tabstop= Ns Ar N , Ic ts
+How wide tabs are; 8 unless set.
+.It Ic wrapscan , ws
+Searches go on from the other end of the text; on unless turned off.
+.El
+.Sh PATTERNS
+Patterns are basic regular expressions:
+.Ic \&.
+for any character,
+.Ic [a-z]
+for one of a set,
+.Ic *
+for any number of what is before it,
+.Ic ^
+and
+.Ic $
+for the start and end of the line, and
+.Ic \e(
+and
+.Ic \e)
+around a group.
+As well as those there are
+.Ic \e<
+and
+.Ic \e>
+for the start and end of a word,
+.Ic \e+
+for one or more,
+.Ic \e?
+for none or one,
+.Ic \e|
+between two that will do, and
+.Ic \es \ed \ew
+for a blank, a digit and a part of a word.
+.Sh ENVIRONMENT
+.Bl -tag -width EXINIT
+.It Ev EXINIT
+Colon commands to run at the start, with
+.Ic |
+between them, instead of those in
+.Pa .exrc .
+.El
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa ~/.exrc
+Colon commands to run at the start, one to a line.
+Lines that begin with a double quote are remarks.
+.It Ar file Ns Pa .~tmp
+The new copy of a file while it is being written.
+It then takes the file's place, so that a write that fails leaves the old
+one whole.
+A file with other names (links) is written over instead, as is one in a
+directory that does not allow new files.
+.El
+.Sh EXIT STATUS
+.Ex -std vi
+.Sh EXAMPLES
+Edit a program at line 40, with settings for C:
+.Bd -literal -offset indent
+$ EXINIT='set ai sw=4 ts=4' vi +40 hello.c
+.Ed
+.Pp
+Replace a word all through the file:
+.Bd -literal -offset indent
+:%s/\e<colour\e>/color/g
+.Ed
+.Sh SEE ALSO
+.Xr ed 1 ,
+.Xr kilo 1 ,
+.Xr more 1 ,
+.Xr sed 1
+.Sh CAVEATS
+The text, what can be undone and the registers are all held in memory, 1 MB
+in all, or 64 KB on a Pico 2 W.
+A deletion too large to undo is only made after asking.
+.Pp
+There are no macros
+.Pq Ic q , :map , :ab ,
+windows, tags or numbered registers, and
+.Nm
+does not keep a copy of changes for when it is killed.

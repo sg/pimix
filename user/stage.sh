@@ -52,6 +52,7 @@ done < "$(dirname "$0")/on-card"
 # made here because CMake cannot carry a file called [ in a list of dependencies
 ln -s test "$STAGE/bin/["
 # programs that go by what they are called as
+ln -s vi "$STAGE/bin/view"
 ln -s ssh "$STAGE/bin/dropbearkey"
 ln -s ssh "$STAGE/bin/dropbear"
 ln -s fsck.ext2 "$STAGE/bin/fsck.ext4"

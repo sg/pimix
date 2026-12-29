@@ -6,6 +6,10 @@ file(GLOB SH_HEADERS CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/sh/*.h)
 pimix_program(SH_FILE sh ${SH_SOURCES} HEADERS ${SH_HEADERS})
 pimix_program(INIT_FILE init ${CMAKE_CURRENT_LIST_DIR}/init/init.c HEADERS ${CMAKE_CURRENT_LIST_DIR}/bin/clockfile.h)
 pimix_program(KILO_FILE kilo ${CMAKE_CURRENT_LIST_DIR}/kilo/kilo.c)
+file(GLOB VI_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/vi/*.c)
+pimix_program(VI_FILE vi ${VI_SOURCES} HEADERS ${CMAKE_CURRENT_LIST_DIR}/vi/vi.h
+    # it prints no fractions, for which printf would be 6 KB larger
+    OPTIONS -Wl,--defsym=vfprintf=__i_vfprintf)
 
 # Encrypted connections, with Mbed TLS.
 set(MBEDTLS ${CMAKE_SOURCE_DIR}/third_party/mbedtls)
@@ -100,10 +104,10 @@ set(EMPTY_DIRECTORIES --dir dev --dir home --dir mnt/fat --dir mnt/ram --dir mnt
     --mode etc/shadow=600 --mode bin/su=4755 --mode bin/passwd=4755)
 add_custom_command(OUTPUT ${PIMIX_BOOTFS}
     COMMAND ${CMAKE_CURRENT_LIST_DIR}/stage.sh ${STAGE} ${CMAKE_CURRENT_LIST_DIR}/root ${PIMIX_BOARD_DIR}
-            ${SBASE_DIR}/bin ${SH_FILE} ${KILO_FILE} ${INIT_FILE} ${TLS_FILE} ${SSH_PROGRAMS} ${FSCK_FILE} ${MKFS_FILE}
+            ${SBASE_DIR}/bin ${SH_FILE} ${KILO_FILE} ${VI_FILE} ${INIT_FILE} ${TLS_FILE} ${SSH_PROGRAMS} ${FSCK_FILE} ${MKFS_FILE}
             ${BIN_FILES}
     COMMAND ${CMAKE_SOURCE_DIR}/tools/mkbootfs -o ${PIMIX_BOOTFS} ${EMPTY_DIRECTORIES} ${STAGE}
-    DEPENDS ${SH_FILE} ${KILO_FILE} ${INIT_FILE} ${TLS_FILE} ${AUTHORITIES} ${SSH_PROGRAMS} ${FSCK_FILE} ${MKFS_FILE} ${BIN_FILES} ${SBASE_STAMP} ${ROOT_FILES} ${CMAKE_CURRENT_LIST_DIR}/stage.sh
+    DEPENDS ${SH_FILE} ${KILO_FILE} ${VI_FILE} ${INIT_FILE} ${TLS_FILE} ${AUTHORITIES} ${SSH_PROGRAMS} ${FSCK_FILE} ${MKFS_FILE} ${BIN_FILES} ${SBASE_STAMP} ${ROOT_FILES} ${CMAKE_CURRENT_LIST_DIR}/stage.sh
             ${CMAKE_CURRENT_LIST_DIR}/on-card ${PIMIX_BOARD_DIR}/memory ${PIMIX_BOARD_DIR}/board.cmake ${CMAKE_SOURCE_DIR}/tools/chmem ${CMAKE_SOURCE_DIR}/tools/mkbootfs
     VERBATIM)
 add_custom_target(pimix_bootfs DEPENDS ${PIMIX_BOOTFS})

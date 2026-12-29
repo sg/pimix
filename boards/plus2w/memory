@@ -5,6 +5,7 @@
 sh         128K
 # the whole of the file being edited
 kilo       1M
+vi         1M
 # a bit for every block and a byte for every inode, which comes to 2 MB for 40 GB
 fsck.ext2  2M
 # 32 bytes for every group of blocks
