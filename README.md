@@ -4,7 +4,7 @@ Pimix is a Unix-like operating system for the [PicoCalc](https://www.clockworkpi
 a Pimoroni Pico Plus 2W board (RP2350B, 16 MB flash, 8 MB PSRAM). It has a preemptive kernel with
 protected processes, virtual terminals, users and permissions, ext2 and FAT file systems, and a
 TCP/IP network stack. On top of that it has a POSIX-style shell, about 150 commands, manual
-pages, the kilo text editor, SSH, and a C compiler that runs on the device.
+pages, the vi and kilo text editors, SSH, and a C compiler that runs on the device.
 
 If you know your way around a Linux terminal, most of it will be familiar. This page covers how to
 install it and where it differs. On the device, `man COMMAND` has the details.
@@ -25,6 +25,7 @@ networking. That has only been tried on picocalc-sim too.
 | --- | --- | --- |
 | Memory for programs | 8 MB | 304 KB |
 | C compiler on the device | yes | no |
+| Largest file in `vi` | about 975 KB | about 48 KB |
 | Largest file in `kilo` | about 600 KB | about 40 KB |
 | SSH logins at a time | 4 | 2, usually with memory for one shell |
 | `/dev/ram0` (the mainboard's PSRAM) | free for you to use | used for `/tmp` and scrollback |
