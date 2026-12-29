@@ -65,4 +65,6 @@ irc        32K-20K
 ftpd       12K
 # a bit for every block and a byte for every file: 512 MB in blocks of 1 KB, with 20,000 files
 fsck.ext2  104K-24K
+# a bit for every cluster, in parts if need be, and 40 bytes for every directory
+fsck.fat   104K-40K
 mkfs.ext2  32K-16K

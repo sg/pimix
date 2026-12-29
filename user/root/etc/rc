@@ -40,6 +40,20 @@ if grep -q '^/dev/ram0[[:space:]]*/tmp[[:space:]]' /etc/fstab; then
         echo "/dev/ram0 cannot be used: /tmp is in the memory that programs share"
     fi
 fi
+# The FAT partition is checked too if it was cut off. Repairs that could lose something are left for whoever
+# uses the card to decide on, and until then it is mounted so that nothing can make it worse.
+fat=/dev/sd0p1
+if grep -q "^$fat[[:space:]]" /etc/fstab; then
+    fsck.fat -p $fat 2> /dev/null
+    case $? in
+    1) logger -t fsck.fat -p daemon.warning "$fat was not unmounted cleanly, and has been put right" ;;
+    4)
+        logger -t fsck.fat -p daemon.err "$fat has errors that -p did not put right"
+        echo "$fat can be read but not written until fsck.fat has put it right: see man fsck.fat"
+        grep "^$fat[[:space:]]" /etc/fstab | while read device directory rest; do mount -r $device $directory; done
+        ;;
+    esac
+fi
 mount -a
 
 if [ -f /etc/hostname ] && read name < /etc/hostname; then

@@ -30,6 +30,16 @@ static const char *work;
 static const char *device = "/dev/ram0";
 static uint32_t volume_start;
 
+// the writes to the device in their order, while they are kept
+struct kept_write {
+    uint32_t sector;
+    uint32_t count;
+    uint8_t *data;
+};
+static struct kept_write *kept;
+static size_t kept_count, kept_room;
+static int keeping;
+
 static int ram_read(struct blockdev *dev, uint32_t sector, uint32_t count, void *buf)
 {
     (void)dev;
@@ -46,6 +56,14 @@ static int ram_write(struct blockdev *dev, uint32_t sector, uint32_t count, cons
     (void)dev;
     CHECK(sector + count <= disk_sectors);
     device_writes++;
+    if (keeping) {
+        if (kept_count == kept_room) {
+            kept_room = kept_room * 2 + 256;
+            kept = realloc(kept, kept_room * sizeof *kept);
+        }
+        kept[kept_count] = (struct kept_write){ sector, count, malloc((size_t)count * SECTOR_SIZE) };
+        memcpy(kept[kept_count++].data, buf, (size_t)count * SECTOR_SIZE);
+    }
     memcpy(disk + (size_t)sector * SECTOR_SIZE, buf, (size_t)count * SECTOR_SIZE);
     return 0;
 }
@@ -863,6 +881,103 @@ static void test_cut_off(void)
     CHECK(mount_it(0) == 0 && logged[0] == 0 && free_clusters() == counted);
 }
 
+// What a power cut leaves while files are made, renamed, moved and deleted. fsck.fat -p, as it is run
+// when the system starts, has to put all of it right by itself, and Linux's has to agree; files that
+// were not being changed have to be as they were.
+static void test_cuts(const char *image, unsigned cuts)
+{
+    static const char *const names[] = { "/mnt/w/a", "/mnt/w/B.TXT", "/mnt/w/a rather long name.text", "/mnt/w/d/a", "/mnt/w/d/c.c" };
+    static uint8_t buf[20000];
+    char path[600], command[4000];
+    unsigned found = 0;
+    int ok = 1;
+
+    if (!load(image))
+        return;
+    CHECK(mount_it(0) == 0 && put("/mnt/still", "not touched") == 0 && vfs_mkdir("/mnt/w", 0755) == 0);
+    CHECK(vfs_mkdir("/mnt/w/d", 0755) == 0 && vfs_sync() == 0);
+    memcpy(snapshot, disk, (size_t)disk_sectors * SECTOR_SIZE);
+    keeping = 1;
+    for (int step = 0; step < 400; step++) {
+        const char *one = names[rnd(5)], *other = names[rnd(5)];
+
+        switch (rnd(9)) {
+        case 0:
+        case 1:
+        case 2: {
+            int fd = vfs_open(one, PIMIX_O_WRONLY | PIMIX_O_CREAT | (rnd(2) ? PIMIX_O_TRUNC : PIMIX_O_APPEND), 0644);
+
+            if (fd >= 0) {
+                vfs_write(fd, buf, 1 + rnd(sizeof buf - 1));
+                vfs_close(fd);
+            }
+            break;
+        }
+        case 3:
+            vfs_unlink(one);
+            break;
+        case 4:
+        case 5:
+            vfs_rename(one, other);
+            break;
+        case 6:
+            snprintf(path, sizeof path, "/mnt/w/%ssub %u", rnd(2) ? "d/" : "", rnd(3));
+            if (vfs_mkdir(path, 0755) && rnd(2))
+                vfs_rmdir(path);
+            break;
+        case 7:
+            snprintf(path, sizeof path, "/mnt/w/%ssub %u", rnd(2) ? "d/" : "", rnd(3));
+            snprintf(command, sizeof command, "/mnt/w/%ssub %u", rnd(2) ? "d/" : "", rnd(3));
+            vfs_rename(path, command);
+            break;
+        default:
+            vfs_sync();
+            break;
+        }
+    }
+    vfs_sync();
+    keeping = 0;
+    CHECK(vfs_umount("/mnt") == 0 && kept_count > 200);
+
+    for (unsigned i = 0; i < cuts && ok; i++) {
+        size_t cut = rnd((uint32_t)kept_count);
+        int status;
+        FILE *f;
+
+        memcpy(disk, snapshot, (size_t)disk_sectors * SECTOR_SIZE);
+        // the write that was cut off may be there in part
+        for (size_t w = 0; w <= cut; w++)
+            memcpy(disk + (size_t)kept[w].sector * SECTOR_SIZE, kept[w].data,
+                   (size_t)(w < cut ? kept[w].count : rnd(kept[w].count + 1)) * SECTOR_SIZE);
+        snprintf(path, sizeof path, "%s/cut.img", work);
+        f = fopen(path, "wb");
+        CHECK(f != NULL);
+        fwrite(disk, SECTOR_SIZE, disk_sectors, f);
+        fclose(f);
+        snprintf(command, sizeof command,
+                 "'%s/own-fsck.fat' -p '%s' > '%s/cut.log' 2>&1; s=$?; [ $s -le 1 ] || exit $s; "
+                 "'%s/own-fsck.fat' -n -f '%s' >> '%s/cut.log' 2>&1 && fsck.fat -n '%s' >> '%s/cut.log' 2>&1 || exit 9; exit $s",
+                 work, path, work, work, path, work, path, work);
+        status = system(command) >> 8;
+        found += status == 1;
+        ok = status <= 1 && load("cut.img") && mount_it(0) == 0 && !strstr(logged, "cleanly") &&
+             same(get("/mnt/still"), "not touched") && entries("/mnt/w", NULL, NULL) > 0 && vfs_umount("/mnt") == 0;
+        if (!ok) {
+            printf("     %s, with the power cut at write %zu of %zu, fsck.fat's status %d:\n", image, cut, kept_count, status);
+            fflush(stdout);
+            snprintf(command, sizeof command, "cat '%s/cut.log'", work);
+            if (system(command))
+                printf("     its report could not be shown\n");
+        }
+    }
+    CHECK(ok && found > cuts / 2);
+    while (kept_count)
+        free(kept[--kept_count].data);
+    free(kept);
+    kept = NULL;
+    kept_room = 0;
+}
+
 // When the kernel's memory runs out, or the device cannot be read, a call fails and leaves
 // nothing behind.
 static void test_failures(void)
@@ -1235,6 +1350,11 @@ int main(int argc, char **argv)
     test_volume("own32.img", 0);
     test_card("card.img");
     test_foreign_entries("fat16.img");
+    // more of them for a closer look
+    const char *cuts = getenv("FAT_CUTS");
+
+    test_cuts("fat16.img", cuts ? (unsigned)atoi(cuts) : 40);
+    test_cuts("fat32.img", cuts ? (unsigned)atoi(cuts) : 25);
     test_not_fat("fat16.img");
     CHECK(blocks_live == live);
     blockdev_changed(&ram, 0);

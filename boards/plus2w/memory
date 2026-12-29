@@ -9,6 +9,8 @@ vi         1M
 lua        3M-256K
 # a bit for every block and a byte for every inode, which comes to 2 MB for 40 GB
 fsck.ext2  2M
+# a bit for every cluster and 40 bytes for every directory
+fsck.fat   1M-256K
 # 32 bytes for every group of blocks
 mkfs.ext2  128K
 # every object file it links, and the index of every library

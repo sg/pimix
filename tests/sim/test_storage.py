@@ -462,12 +462,56 @@ class FatTest(CardCase):
         self.assertEqual(self.command("echo saved > /mnt/fat/file; sync"), "")
         self.sim.close()
         boot = self.start(self.image)
-        self.assertIn("sd0p1: was not unmounted cleanly; check it with fsck.fat\n", boot)
-        self.assertEqual(self.command("cat /mnt/fat/file; umount /mnt/fat"), "saved\n")
+        self.assertIn("/dev/sd0p1: was not unmounted cleanly; checking it\n", boot)
+        # it is in order by the time the kernel sees it
+        self.assertNotIn("check it with fsck.fat", boot)
+        self.assertEqual(self.command("cat /mnt/fat/file; umount /mnt/fat; fsck.fat /dev/sd0p1"), "saved\n/dev/sd0p1: clean\n")
         self.sim.close()
-        # nothing is wrong with it but the mark that says it was cut off, which stays
         status, said = check_fat(self.image, self.first)
-        self.assertIn("Dirty bit is set", said)
+        self.assertEqual(status, 0, said)
+
+    def test_missing_contents_are_saved(self):
+        """A file whose entry has lost its contents has them saved as another file at the next start."""
+        self.start(self.image)
+        self.assertEqual(self.command("echo precious > /mnt/fat/ONE.TXT; sync"), "")
+        self.sim.close()
+        with open(self.image, "r+b") as image:
+            image.seek(self.first[0] * SECTOR)
+            data = image.read(4 * 1024 * 1024)
+            image.seek(self.first[0] * SECTOR + data.index(b"ONE     TXT") + 26)
+            image.write(bytes(2))
+        boot = self.start(self.image)
+        self.assertRegex(boot, r"ONE.TXT has a size but no contents: fixed\n(?s:.*) as /FSCK0000.REC\n")
+        self.assertNotIn("can be read but not written", boot)
+        self.assertEqual(self.command("head -n 1 /mnt/fat/FSCK0000.REC; umount /mnt/fat"), "precious\n")
+        self.sim.close()
+        status, said = check_fat(self.image, self.first)
+        self.assertEqual(status, 0, said)
+
+    def test_what_is_left_to_the_user(self):
+        """Two files with the same clusters are not put right at a start, and the partition is not written."""
+        self.start(self.image)
+        self.assertEqual(self.command("cd /mnt/fat; dd if=/bin/sh of=ONE.BIN bs=512 count=20 2> /dev/null; "
+                                      "dd if=/bin/sh of=TWO.BIN bs=512 count=9 2> /dev/null; cd; sync"), "")
+        self.sim.close()
+        with open(self.image, "r+b") as image:
+            image.seek(self.first[0] * SECTOR)
+            data = image.read(4 * 1024 * 1024)
+            one, two = (data.index(name + b"BIN") for name in (b"ONE     ", b"TWO     "))
+            cluster = int.from_bytes(data[one + 26:one + 28], "little") + 1
+            image.seek(self.first[0] * SECTOR + two + 26)
+            image.write(cluster.to_bytes(2, "little"))
+        boot = self.start(self.image)
+        self.assertIn("TWO.BIN has clusters that another file has too; to be copied: not fixed\n", boot)
+        self.assertIn("/dev/sd0p1 can be read but not written until fsck.fat has put it right: see man fsck.fat\n", boot)
+        self.assertIn("/dev/sd0p1 on /mnt/fat type vfat (ro)\n", self.command("mount"))
+        self.assertIn("is mounted", self.command("fsck.fat -y /dev/sd0p1"))
+        self.assertRegex(self.command("umount /mnt/fat; fsck.fat -y /dev/sd0p1; echo $?; mount -a; "
+                                      "cmp /mnt/fat/ONE.BIN /mnt/fat/TWO.BIN; umount /mnt/fat"),
+                         r"to be copied: fixed\n(?s:.*) put right\n1\n.* differ")
+        self.sim.close()
+        status, said = check_fat(self.image, self.first)
+        self.assertEqual(status, 0, said)
 
 
 class ToolsTest(CardCase):

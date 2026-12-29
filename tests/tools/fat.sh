@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds mkfs.fat and fdisk for this machine with the sanitizers on, and checks what they
+# Builds mkfs.fat, fsck.fat and fdisk for this machine with the sanitizers on, and checks what they
 # make with the tools other systems have: fsck.fat for the file systems and sfdisk for the
 # partition tables. That Pimix mounts what mkfs.fat makes is checked by tests/host/run.sh.
 #
@@ -12,7 +12,7 @@ PATH=$PATH:/usr/sbin:/sbin
 
 flags="-std=c11 -D_XOPEN_SOURCE=700 -Wall -Wextra -Werror -g -O1 -fsanitize=address,undefined"
 flags="$flags -fno-sanitize-recover=undefined"
-for tool in mkfs.fat fdisk; do
+for tool in mkfs.fat fsck.fat fdisk; do
     ${CC:-cc} $flags -o "$work/$tool" "$repo/user/bin/$tool.c" || exit 1
 done
 mkfs=$work/mkfs.fat
@@ -188,6 +188,28 @@ if command -v fsck.fat > /dev/null; then
     if [ $got = 1 ]; then pass "mkfs.fat: a device that does not exist"; else fail "mkfs.fat: a device that does not exist"; fi
 else
     echo "mkfs.fat: left out, since fsck.fat (dosfstools) is not installed"
+fi
+
+# Volumes that are damaged at random are repaired, also with room for only some of the clusters at a time. FSCK_SEEDS
+# asks for other ones and FSCK_TURNS for more.
+if command -v fsck.fat > /dev/null; then
+    ${CC:-cc} $flags -DBITS_MOST=2048 -o "$work/fsck.fat-small" "$repo/user/bin/fsck.fat.c" || exit 1
+    checks=
+    for seed in ${FSCK_SEEDS:-1 2}; do
+        for which in fsck.fat fsck.fat-small; do
+            mkdir "$work/$which.$seed"
+            python3 "$here/fsck_fat.py" "$work/$which" "$work/$which.$seed" $seed ${FSCK_TURNS:-25} > "$work/$which.$seed/said" 2>&1 &
+            checks="$checks $!:$which.$seed"
+        done
+    done
+    for check in $checks; do
+        if wait "${check%%:*}"; then
+            pass "${check#*:}: what it repairs"
+        else
+            cat "$work/${check#*:}/said" > "$work/why"
+            fail "${check#*:}: what it repairs"
+        fi
+    done
 fi
 
 if command -v sfdisk > /dev/null; then

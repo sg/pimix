@@ -1,0 +1,141 @@
+.Dd December 29, 2026
+.Dt FSCK.FAT 8
+.Os Pimix
+.Sh NAME
+.Nm fsck.fat
+.Nd check and repair a FAT file system
+.Sh SYNOPSIS
+.Nm
+.Op Fl p | Fl y | Fl n
+.Op Fl f
+.Op Fl s
+.Ar device
+.Sh DESCRIPTION
+.Nm
+checks the FAT16 or FAT32 file system on
+.Ar device ,
+such as
+.Pa /dev/sd0p1 ,
+and puts right what a loss of power or a card taken out left wrong in it.
+A file system that was unmounted cleanly is passed at a glance unless
+.Fl f
+is given.
+.Pp
+It compares the copies of the FAT, which is the table that says which
+clusters each file has, and then checks every directory and its entries,
+where the clusters of each file lead, clusters that two files have or that
+none has, and the count of free ones.
+.Pp
+For each problem,
+.Nm
+says what is wrong and asks whether to fix it: y, n, or a for this and all
+that follow.
+When its standard input is not a terminal it asks nothing and changes
+nothing, unless
+.Fl p
+or
+.Fl y
+is given.
+The device must not be mounted, unless
+.Fl n
+is given.
+.Pp
+The options are:
+.Bl -tag -width Ds
+.It Fl f
+Check the file system even if it was unmounted cleanly.
+.It Fl n
+Change nothing, and say what is wrong.
+.It Fl p
+Without asking, make the repairs that a loss of power calls for, and leave
+those that could lose something or need a guess.
+Clusters that no file has are freed, unless a file or directory was found
+whose contents are missing.
+They may be those contents, so then they are saved as with
+.Fl s .
+.Fl a
+is the same.
+.It Fl s
+Keep clusters that no file has as files
+.Pa FSCK0000.REC
+and on in the file system's top directory, instead of freeing them.
+.It Fl y
+Make all repairs without asking.
+.El
+.Pp
+These are left by
+.Fl p :
+.Bl -bullet
+.It
+Clusters that two files have.
+The second file is given a copy of them.
+One file under two names, as a rename that was cut off leaves it, is copied
+by
+.Fl p
+as well.
+.It
+Files whose clusters lead to one that does not exist, or round in a circle,
+which are cut short there.
+.It
+Entries that make no sense, and directories that hold something else, which
+are removed.
+.It
+After damage to a directory, clusters that no file has, as they may be from
+files that were in it.
+.Fl s
+keeps them.
+.El
+.Pp
+If a directory has two files of the same name, or one with a character in its
+name that cannot be there, the second, or that one, is given a name such as
+.Pa FSCK0000.REN .
+.Sh EXIT STATUS
+.Bl -tag -width Ds -compact
+.It 0
+Nothing was wrong.
+.It 1
+Problems were put right, or the file system was not unmounted cleanly and
+nothing else was wrong.
+.It 4
+Problems were left.
+.It 8
+The check could not be made.
+.It 16
+The command line is wrong.
+.El
+.Pp
+When the system starts,
+.Pa /etc/rc
+runs
+.Ic fsck.fat -p /dev/sd0p1 ,
+and mounts the partition so that it can be read and not written if the
+status is 4.
+.Sh EXAMPLES
+Look at the card's FAT partition while it is mounted:
+.Dl # fsck.fat -f -n /dev/sd0p1
+.Pp
+Repair it, being asked about each problem:
+.Bd -literal -offset indent
+# umount /mnt/fat
+# fsck.fat /dev/sd0p1
+# mount -a
+.Ed
+.Sh SEE ALSO
+.Xr fsck.ext2 8 ,
+.Xr mkfs.fat 8 ,
+.Xr mount 8 ,
+.Xr umount 8
+.Sh CAVEATS
+On a Pico 2 W a large partition is checked in several parts, each of which
+reads all directories again.
+There, clusters that two files have can be found but not put right, and
+clusters that no file has cannot be saved.
+.Fl p
+says so and leaves them as they are, taking up space, if it would have saved
+them.
+.Ic fsck.fat -f -y
+frees them, and a PC can save them.
+.Pp
+A file saved from such clusters has no name, and may be only what was left of
+one that had been deleted.
+Delete it if it is not wanted.

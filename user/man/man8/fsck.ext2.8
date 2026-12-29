@@ -114,6 +114,7 @@ Check it all, which needs it unmounted:
 # mount -a
 .Ed
 .Sh SEE ALSO
+.Xr fsck.fat 8 ,
 .Xr mkfs.ext2 8 ,
 .Xr mount 8 ,
 .Xr umount 8
@@ -127,5 +128,3 @@ The check reads every inode, which is quick on a file system made by
 and can take minutes on a large one made by a PC's
 .Ic mke2fs
 with its usual settings.
-.Pp
-There is no check for FAT file systems.

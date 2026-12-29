@@ -44,6 +44,8 @@ if command -v mkfs.fat > /dev/null && command -v fsck.fat > /dev/null; then
     mkfs.fat -F 16 -s 32 -a -R 3 -C "$work/fat16big.img" 70000 > /dev/null
     ${CC:-cc} -std=c11 -D_XOPEN_SOURCE=700 -Wall -Wextra -g -O1 -fsanitize=address,undefined \
         -fno-sanitize-recover=undefined -o "$work/mkfs.fat" "$repo/user/bin/mkfs.fat.c"
+    ${CC:-cc} -std=c11 -D_XOPEN_SOURCE=700 -Wall -Wextra -g -O1 -fsanitize=address,undefined \
+        -fno-sanitize-recover=undefined -o "$work/own-fsck.fat" "$repo/user/bin/fsck.fat.c"
     truncate -s 6M "$work/own16.img"
     truncate -s 40M "$work/own32.img"
     "$work/mkfs.fat" "$work/own16.img" > /dev/null
