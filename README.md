@@ -2,7 +2,7 @@
 
 Pimix is a Unix-like operating system for the [PicoCalc](https://www.clockworkpi.com/picocalc) with
 a Pimoroni Pico Plus 2W board (RP2350B, 16 MB flash, 8 MB PSRAM). It has a preemptive kernel with
-protected processes, virtual terminals, users and permissions, ext2 and FAT file systems, and a
+protected processes, virtual terminals, users and permissions, ext4, ext2 and FAT file systems, and a
 TCP/IP network stack. On top of that it has a POSIX-style shell, about 150 commands, manual
 pages, the vi and kilo text editors, SSH, and a C compiler that runs on the device.
 
@@ -58,7 +58,7 @@ files in `/usr`, and leaves yours alone. On Windows or macOS, write `build/card.
 Raspberry Pi Imager or balenaEtcher instead. That erases everything, so copy the uf2loader's files back
 afterwards.
 
-Add `-t ext4` to make the second partition ext4 instead of ext2. Releases up to v0.2.0 can't read it.
+The second partition is ext4. Add `-t ext2` to make it ext2 instead.
 
 To update on the PicoCalc, run `pimix-update` as root with WiFi joined. It installs the latest release
 from GitHub, and keeps the old UF2 in case the new one doesn't load.
@@ -72,9 +72,9 @@ The card has an MBR partition table with two partitions:
 | Partition | Type | Mounted at | Holds |
 | --- | --- | --- | --- |
 | `/dev/sd0p1` | FAT32 | `/mnt/fat` | files to share with a PC, and the uf2loader's files if you use it |
-| `/dev/sd0p2` | ext2 | `/mnt/sd` | `etc`, `root`, `usr`, `home` and `var`, which are bind-mounted on `/etc`, `/root`, `/usr`, `/home` and `/var` |
+| `/dev/sd0p2` | ext4 | `/mnt/sd` | `etc`, `root`, `usr`, `home` and `var`, which are bind-mounted on `/etc`, `/root`, `/usr`, `/home` and `/var` |
 
-ext4 and ext3 made on Linux also work; on the Pico Plus 2 W they recover from a power cut without a full check.
+ext2 and ext3 also work. On the Pico Plus 2 W, ext4 and ext3 recover from a power cut without a full check.
 
 ### 3. Keep `/etc` and `/root` on the card
 
@@ -166,9 +166,9 @@ before powering off. Do not use a long hold of the power button as this will cut
 the device unceremoniously and the file systems will not have time to unmount cleanly. On a running
 system that you don't want to shut down, use `umount` on mounted file systems before you take the card out.
 Disk writes are initially cached in memory and get flushed to the card within about five seconds, or
-immediately if you run the `sync` command. After a power cut where the ext2 file system didn't get a
-chance to unmount cleanly, `fsck.ext2` will attempt to repair the ext2 partition at the next boot
-(ext4 on the Pico Plus 2 W recovers from its journal instead), but files that were being written can be lost. Pimix doesn't currently have `fsck.fat` so if the FAT32
+immediately if you run the `sync` command. After a power cut, ext4 on the Pico Plus 2 W recovers from its
+journal at the next boot. With ext2, or on the Pico 2 W, `fsck.ext2` checks the partition and attempts to
+repair it. Either way, files that were being written can be lost. Pimix doesn't currently have `fsck.fat` so if the FAT32
 partition isn't cleanly unmounted you'll need to repair it on a PC.
 
 ## The clock
