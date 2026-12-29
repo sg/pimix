@@ -32,7 +32,7 @@ class CardSetupCase(CardCase):
         shutil.copytree(os.path.join(STAGE, "etc"), os.path.join(self.tree, "etc"))
 
     def make(self, marked=False):
-        cards.ext2(self.image, self.second, self.tree, marked=marked)
+        cards.ext2(self.image, self.second, self.tree, marked=marked, kind="ext4")
 
     def until_asked(self, keyboard=False):
         self.sim = Simulator(UF2, card=self.image, terminal=True, keyboard=keyboard, args=("--fast",))
@@ -210,6 +210,7 @@ class MkcardTest(CardSetupCase):
         self.assertNotIn("Keep them", said)
         self.assertNotIn("cardsetup:", said)
         self.assertEqual(sorted(self.mounted()), ["etc", "root"])
+        self.assertIn("/dev/sd0p2 on /mnt/sd type ext4 (rw)\n", self.command("mount"))
         self.assertEqual(self.command("cd /mnt/fat; ls; ls pico2-apps; cat SHORT.TXT; wc -c < 'pico2-apps/a long name.uf2'; cd").split(),
                          "SHORT.TXT pico2-apps a long name.uf2 short 9000".split())
         self.assertRegex(self.mark(), r"^format=1\nversion=\S+\ncreated=\d{4}-\d\d-\d\d\netc=card\nroot=card\n$")

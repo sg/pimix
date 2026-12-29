@@ -38,7 +38,8 @@ After a loss of power it is whole again as soon as the journal is written
 back, where ext2 has to be checked from end to end.
 The Pico 2 W has too little memory to write the journal, and gains nothing
 by it.
-Pimix up to v0.2.0 cannot use ext4.
+ext4 is what Pimix's tools for a PC put on a card.
+Pimix up to v0.2.0 cannot use it.
 .Pp
 Linux and e2fsprogs take both as their own.
 ext2 is made as revision 1, with inodes of 128 bytes and the filetype,
@@ -83,10 +84,10 @@ is given, and that many kilobytes if not.
 .Ex -std
 .Sh EXAMPLES
 Make a file system with a label on the card's second partition:
-.Dl # mkfs.ext2 -L pimix /dev/sd0p2
-.Pp
-The same with a journal:
 .Dl # mkfs.ext4 -L pimix /dev/sd0p2
+.Pp
+The same without a journal:
+.Dl # mkfs.ext2 -L pimix /dev/sd0p2
 .Pp
 Make a file system in the mainboard's PSRAM, once, before the line for
 .Pa /dev/ram0

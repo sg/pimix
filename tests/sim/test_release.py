@@ -69,7 +69,7 @@ class ReleaseTest(NetworkCase):
             os.makedirs(os.path.dirname(os.path.join(tree, name)), exist_ok=True)
             with open(os.path.join(tree, name), "w") as f:
                 f.write(text)
-        cards.ext2(self.image, self.second, tree)
+        cards.ext2(self.image, self.second, tree, kind="ext4")
 
     def release(self, tag, archive=None):
         """Has the server offer a release."""

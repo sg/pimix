@@ -37,6 +37,7 @@ check "no such device" "$(said /dev/nothing)" "make-card: /dev/nothing is not a 
 touch "$work/file"
 check "a file" "$(said "$work/file")" "make-card: $work/file is not a disk"
 check "another device" "$(said /dev/null)" "make-card: /dev/null is not a disk"
+check "ext2" "$(said -t ext2 /dev/null)" "make-card: /dev/null is not a disk"
 check "ext4" "$(said -t ext4 /dev/null)" "make-card: /dev/null is not a disk"
 if [ "$(id -u)" != 0 ]; then
     for disk in $(lsblk -dnro NAME,TYPE | awk '$2 == "disk" { print $1 }'); do

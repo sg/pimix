@@ -28,6 +28,8 @@ class UpdateTest(CardCase):
         self.assertEqual([m.name for m in members if not re.match("mnt/(fat/pico2-apps|sd/usr)/", m.name)], [])
 
     def test_unpacking(self):
+        # room for the archive, what is in it and the journal
+        self.first, self.second = cards.partitioned(self.image, 96)
         cards.fat(self.image, self.first)
         tree = os.path.join(self.dir, "tree")
         for name, text in (("usr/bin/ed", "an old one\n"), ("usr/bin/mine", "the user's\n"), ("home/note", "kept\n")):
@@ -36,7 +38,7 @@ class UpdateTest(CardCase):
                 f.write(text)
         os.makedirs(os.path.join(tree, "var"))
         shutil.copy(ARCHIVE, os.path.join(tree, "home", "update.tar"))
-        cards.ext2(self.image, self.second, tree)
+        cards.ext2(self.image, self.second, tree, kind="ext4")
         self.start(self.image)
         self.command("mkdir /mnt/fat/pico2-apps; echo old > " + FIRMWARE)
         self.assertEqual(self.command("tar -C / -xf /home/update.tar; echo $?", timeout=240), "0\n")

@@ -9,8 +9,8 @@
 # manual pages, /etc and /root. Everything on the card is lost but the boot loader's BOOT2350.* and
 # BOOT2040.* files.
 #
-# TYPE is ext2 unless given, or ext4, which Pimix on the Pico Plus 2 W writes through its journal, so that
-# the card need not be checked after a loss of power. Pimix up to v0.2.0 cannot use it.
+# TYPE is ext4 unless given, or ext2. Pimix on the Pico Plus 2 W writes ext4 through its journal, so that
+# the card need not be checked after a loss of power. Pimix up to v0.2.0 can only use ext2.
 #
 # With --update only the UF2 and what Pimix has put in /usr are replaced. Pimix itself brings /etc up
 # to date when it next starts.
@@ -50,7 +50,7 @@ fail() {
 }
 
 usage() {
-    echo "usage: sudo $0 [-b plus2w|pico2w] [-t ext2|ext4 | --update] DEVICE" >&2
+    echo "usage: sudo $0 [-b plus2w|pico2w] [-t ext4|ext2 | --update] DEVICE" >&2
     exit 2
 }
 
@@ -85,7 +85,7 @@ done
 # a card that is brought up to date keeps the type it has
 [ -z "$type" ] || [ -z "$update" ] || usage
 case "$type" in
-'') type=ext2 ;;
+'') type=ext4 ;;
 ext2 | ext4) ;;
 *) usage ;;
 esac

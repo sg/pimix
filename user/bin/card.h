@@ -1,4 +1,4 @@
-// What an SD card's ext2 partition says of itself in the file .pimix, which is lines of
+// What an SD card's second partition says of itself in the file .pimix, which is lines of
 // KEY=VALUE:
 //
 //   format=1         how to read the rest, and what else to expect on the card

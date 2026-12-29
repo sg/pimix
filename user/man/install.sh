@@ -1,5 +1,5 @@
 #!/bin/sh
-# Lays out the manual pages in a tree as they go on the SD card's ext2 partition, under usr/share/man: Pimix's
+# Lays out the manual pages in a tree as they go on the SD card's second partition, under usr/share/man: Pimix's
 # own, and sbase's for each of its utilities that was built.
 #
 #   user/man/install.sh TREE SBASE_BIN_DIRECTORY

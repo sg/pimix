@@ -5,8 +5,8 @@
 
 The image has a partition table with two partitions: a FAT32 one of -f megabytes (half the
 card unless given), which is where the PicoCalc's boot loader looks for programs and which a
-PC reads, and one of TYPE, ext2 or ext4, that takes the rest, which Pimix mounts at /mnt/sd. TYPE is
-ext2 unless given. DIRECTORY, such as
+PC reads, and one of TYPE, ext4 or ext2, that takes the rest, which Pimix mounts at /mnt/sd. TYPE is
+ext4 unless given. DIRECTORY, such as
 build/card, is laid out as Pimix sees the card: what is in its mnt/fat goes into the first partition
 and what is in its mnt/sd into the second. Without one the second gets empty home, root, usr/bin and
 var directories, which Pimix then uses as /home, /root, /usr and /var. As in the archive mkbootfs
@@ -198,7 +198,7 @@ def main():
     parser = argparse.ArgumentParser(prog="mkcard", description="Makes an SD card image for Pimix.")
     parser.add_argument("-s", "--size", type=int, default=128, metavar="MEGABYTES", help="the size of the card (128)")
     parser.add_argument("-f", "--fat", type=int, metavar="MEGABYTES", help="the size of the FAT32 partition (half the card)")
-    parser.add_argument("-t", "--type", choices=("ext2", "ext4"), default="ext2", help="the file system of the second partition (ext2)")
+    parser.add_argument("-t", "--type", choices=("ext4", "ext2"), default="ext4", help="the file system of the second partition (ext4)")
     parser.add_argument("--label", default="PIMIX", help="the name of the FAT32 partition, and of the other in small letters")
     parser.add_argument("--system", metavar="STAGE", help="also put the etc of this directory and a root on the card")
     parser.add_argument("image")
