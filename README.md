@@ -117,6 +117,8 @@ of GNU's. Some of the less common commands, such as `ed` and `make`, are in `/us
 `man -k WORD` searches the manual pages. For looking at the system there are `ps`, `free`,
 `df`, `dmesg`, `netstat` and `/proc`.
 
+`lua` runs Lua 5.5 scripts, or gives you a prompt with history and Tab completion; see `man lua`.
+
 Logs are kept in `/var/log` on the card: `kernel`, `messages`, and `auth` for logins.
 
 ## Networking
