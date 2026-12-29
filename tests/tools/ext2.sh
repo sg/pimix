@@ -768,7 +768,7 @@ write tiny.bin lost+found"; do
         poke case.img $((${inode_at% *} * block_size + ${inode_at#* } + 16)) 1 2 3 4
         smash $kind "a wrong checksum of an inode" "a/big=big.bin"
         fresh $kind
-        poke case.img $((dir_at + block_size - 1)) 77
+        poke case.img $((dir_at + block_size - 1)) $(($(od -An -tu1 -j $((dir_at + block_size - 1)) -N 1 case.img) ^ 77))
         smash $kind "a wrong checksum of a directory" "a/big=big.bin"
         fresh $kind
         poke case.img $((dir_at + block_size - 5)) 0
