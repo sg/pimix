@@ -43,6 +43,9 @@
 #define HASH_SIZE    32u
 #define ALIAS_MAX    999999u
 
+// for a change to a directory
+#define BUF_SLOTS (BUF_META | BUF_KEEP)
+
 enum { IO_READ, IO_WRITE, IO_ZERO };
 
 struct fat_node {
@@ -489,7 +492,8 @@ static int chain_trim(struct fat_fs *fs, struct fat_node *n, uint32_t keep)
     return err ? err : chain_free(fs, rest);
 }
 
-// Fills a cluster with zeros, as one that is to be part of a directory must be.
+// Fills a cluster with zeros, as one that is to be part of a directory must be. As contents, these are on
+// the device before the table and the entries that lead to them.
 static int cluster_clear(struct fat_fs *fs, uint32_t cluster)
 {
     uint32_t sector = cluster_sector(fs, cluster), left = fs->sectors_per_cluster;
@@ -506,7 +510,7 @@ static int cluster_clear(struct fat_fs *fs, uint32_t cluster)
         if (err)
             return err;
         memset(b.data, 0, count * SECTOR_SIZE);
-        buf_dirty(&b, BUF_META);
+        buf_dirty(&b, 0);
         buf_put(&b);
         sector += count;
         left -= count;
@@ -1078,7 +1082,7 @@ static int entry_write(struct fat_fs *fs, struct fat_node *n)
     // a directory's entry gives no size
     put32(e + 28, S_ISDIR(n->v.mode) ? 0 : (uint32_t)n->v.size);
     node_times(n, e);
-    buf_dirty(&b, BUF_META);
+    buf_dirty(&b, BUF_SLOTS);
     buf_put(&b);
     return 0;
 }
@@ -1102,7 +1106,7 @@ static int dir_clear(struct fat_fs *fs, struct fat_node *dir, uint32_t first, ui
         if (err)
             break;
         e[0] = SLOT_FREE;
-        buf_dirty(&c.buf, BUF_META);
+        buf_dirty(&c.buf, BUF_SLOTS);
         err = cursor_next(fs, dir, &c);
     }
     cursor_drop(&c);
@@ -1206,7 +1210,7 @@ static int dir_add(struct fat_fs *fs, struct fat_node *dir, uint32_t skip, struc
             item->sector = c.sector;
             item->long_len = 0;
         }
-        buf_dirty(&c.buf, BUF_META);
+        buf_dirty(&c.buf, BUF_SLOTS);
         got = cursor_next(fs, dir, &c);
     }
     // an entry written over the mark of the end has the mark put after it, in case what
@@ -1215,7 +1219,7 @@ static int dir_add(struct fat_fs *fs, struct fat_node *dir, uint32_t skip, struc
         got = cursor_slot(fs, &c, &e);
         if (!got && e[0]) {
             e[0] = 0;
-            buf_dirty(&c.buf, BUF_META);
+            buf_dirty(&c.buf, BUF_SLOTS);
         }
     }
     cursor_drop(&c);
@@ -1422,7 +1426,7 @@ static int fat_mkdir(struct vnode *dir_v, const char *name, uint32_t mode)
             slot_fill(b.data + SLOT_SIZE, ATTR_DIR, parent_cluster(fs, dir));
             memset(b.data + SLOT_SIZE, ' ', 11);
             b.data[SLOT_SIZE] = b.data[SLOT_SIZE + 1] = '.';
-            buf_dirty(&b, BUF_META);
+            buf_dirty(&b, BUF_SLOTS);
             buf_put(&b);
             slot_fill(item.raw, ATTR_DIR, cluster);
             err = dir_add(fs, dir, UNKNOWN, &item);
@@ -1556,7 +1560,7 @@ static int fat_rename(struct vnode *from_v, const char *old, struct vnode *to_v,
             if (!err) {
                 put16(b.data + SLOT_SIZE + 20, parent_cluster(fs, to) >> 16);
                 put16(b.data + SLOT_SIZE + 26, parent_cluster(fs, to));
-                buf_dirty(&b, BUF_META);
+                buf_dirty(&b, BUF_SLOTS);
                 buf_put(&b);
             }
         }

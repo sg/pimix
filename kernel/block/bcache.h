@@ -21,6 +21,9 @@
 // With BUF_META: they are not to be written to the device, nor given up, until bcache_release(), since
 // a journal must have them first. Whoever holds sectors sees to it that most pieces hold none.
 #define BUF_HELD 2
+// With BUF_META: sectors that are waiting to be written as contents go on being that. A new part of a
+// directory is made as contents, so that it is on the device before the records that lead to it.
+#define BUF_KEEP 4
 
 struct bpiece;
 

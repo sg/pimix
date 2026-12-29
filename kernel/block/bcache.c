@@ -357,15 +357,17 @@ int buf_get(struct blockdev *dev, uint32_t sector, unsigned count, int flags, st
 void buf_dirty(struct buf *b, int flags)
 {
     struct bpiece *p = b->piece;
+    uint8_t before;
 
     // nothing is kept for a medium that has gone
     if (!p->dev)
         return;
+    before = writable(p, CONTENTS);
     if (!p->dirty)
         p->since = ++changes;
     p->dirty |= b->mask;
     if (flags & BUF_META) {
-        p->meta |= b->mask;
+        p->meta |= flags & BUF_KEEP ? b->mask & (uint8_t)~before : b->mask;
         if (flags & BUF_HELD)
             p->held |= b->mask;
     } else {
