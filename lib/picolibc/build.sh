@@ -40,6 +40,7 @@ if [ ! -f "$BUILD/build.ninja" ]; then
         -Dsingle-thread=true \
         -Datomic-ungetc=false \
         -Dthread-local-storage=false \
-        -Dnewlib-global-errno=true
+        -Dnewlib-global-errno=true \
+        -Denable-malloc=false
 fi
 ninja -C "$BUILD" install

@@ -34,6 +34,7 @@ set(LIBC_PROBE_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/start.S
     ${CMAKE_CURRENT_LIST_DIR}/probe_libc.c
     ${CMAKE_CURRENT_LIST_DIR}/sys_stubs.c
+    ${CMAKE_SOURCE_DIR}/lib/pimix/malloc.c
 )
 foreach(LEVEL O2 Os)
     set(ELF ${CMAKE_CURRENT_BINARY_DIR}/probe_libc_${LEVEL}.elf)
