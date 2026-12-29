@@ -65,6 +65,9 @@ class MemoryTest(unittest.TestCase):
                 said = self.command("kilo /etc/motd & sleep 1; tail -n 1 /etc/hostname; kill -9 $!; wait")
                 self.assertIn("pimix\n", said)
                 self.assertNotIn("Not enough memory", said)
+                # which has its settings and screen beside the text, so that a little room still is of use
+                said = self.command("vi -c 's/^/x/' -c wq /tmp/small > /dev/null; cat /tmp/small; rm /tmp/small")
+                self.assertIn("x\n", said)
                 self.command("rm /tmp/fill")
 
     def test_too_little_memory(self):
