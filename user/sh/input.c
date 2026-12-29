@@ -200,6 +200,13 @@ static int read_edited(struct input *in)
     free(prompt);
     if (got == -2)
         return 0;
+    if (got > 0) {
+        char *newline = in->edited.s + in->edited.len - 1;
+
+        *newline = 0;
+        history_add(in->edited.s);
+        *newline = '\n';
+    }
     in->from_editor = 1;
     in->at = 0;
     in->count = got > 0 ? in->edited.len : 0;

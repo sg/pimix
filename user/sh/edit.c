@@ -845,7 +845,6 @@ int edit_line(int fd, const char *prompt, struct buf *line)
         case '\r':
         case '\n':
             end_line(&e);
-            history_add(e.text.s);
             buf_put(line, e.text.s, e.text.len);
             buf_putc(line, '\n');
             result = 1;

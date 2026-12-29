@@ -11,8 +11,9 @@
 int edit_usable(int fd);
 // Writes the prompt and reads a line typed at the terminal fd, which can be edited with the
 // cursor keys and Tab and taken from the history. The line is put in *line with a newline at
-// its end. Returns 1, 0 at the end of the input (Ctrl-D on an empty line), -1 with errno set
-// (EINTR after the interrupt key), or -2 if the terminal cannot be put in raw mode.
+// its end; adding it to the history is left to the caller. Returns 1, 0 at the end of the input
+// (Ctrl-D on an empty line), -1 with errno set (EINTR after the interrupt key), or -2 if the
+// terminal cannot be put in raw mode.
 int edit_line(int fd, const char *prompt, struct buf *line);
 
 // ---- the history: the lines typed at the editor, oldest first
