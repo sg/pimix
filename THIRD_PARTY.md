@@ -21,6 +21,7 @@ license:
 - Dropbear, fetched, which `ssh`, `scp`, `dropbearkey` and `dropbear` (the server that `sshd` starts) in
   the firmware are built from: MIT, with parts under other licenses that are as free, all given in its
   `LICENSE`. The LibTomCrypt and LibTomMath in it are in the public domain or under licenses of the same kind.
+- Lua, fetched, which `lua` in the firmware is built from: MIT.
 - lwIP, which is built into the kernel from the copy in the Pico SDK: BSD 3-clause.
 - The radio's driver (cyw43-driver) and the radio's firmware, likewise from the Pico SDK and
   built into the kernel: under `LICENSE.RP` in the SDK's `lib/cyw43-driver`, which allows use

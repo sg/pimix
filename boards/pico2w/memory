@@ -37,6 +37,7 @@ xargs      16K
 dd         16K
 kilo       64K-16K
 vi         64K-20K
+lua        128K-48K
 more       12K
 # which has it read and make lines of up to 1 KB, not 4
 man        60K

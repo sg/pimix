@@ -1,7 +1,7 @@
 #!/bin/sh
 # Clones the third-party sources Pimix builds from, each at a fixed release: picolibc, sbase for
-# the utilities, Mbed TLS for encrypted connections, Dropbear for ssh, and the C compiler that runs on Pimix, which
-# is also built to run on this machine, for the parts of it that are compiled with it.
+# the utilities, Mbed TLS for encrypted connections, Dropbear for ssh, Lua, and the C compiler that runs on Pimix,
+# which is also built to run on this machine, for the parts of it that are compiled with it.
 #
 #   third_party/fetch.sh
 set -e
@@ -37,6 +37,8 @@ fetch dropbear https://github.com/mkj/dropbear.git DROPBEAR_2026.95 c83774d6d827
 if git -C dropbear apply --check ../patches/dropbear.patch 2>/dev/null; then
     git -C dropbear apply ../patches/dropbear.patch
 fi
+
+fetch lua https://github.com/lua/lua.git v5.5.1 7579fc9d7ed90240487251dfb69168f8e64e9294
 
 # picolibc is built with meson; the system's is used when there is one
 if ! command -v meson >/dev/null; then

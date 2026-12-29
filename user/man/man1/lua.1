@@ -1,0 +1,122 @@
+.Dd December 29, 2026
+.Dt LUA 1
+.Os Pimix
+.Sh NAME
+.Nm lua
+.Nd run Lua scripts, or lines as they are typed
+.Sh SYNOPSIS
+.Nm
+.Op Fl EiqvW
+.Op Fl e Ar statement
+.Op Fl l Ar module
+.Op Ar script Op Ar argument ...
+.Sh DESCRIPTION
+.Nm
+is Lua 5.5, as its authors publish it.
+It runs
+.Ar script ,
+or what comes on the standard input if that is not a terminal.
+With neither a script nor
+.Fl e
+or
+.Fl v ,
+it asks for lines and runs each one.
+.Pp
+A script finds its arguments in the table
+.Va arg
+and in
+.Va ... .
+One that begins with
+.Ql #!/bin/lua
+and may be executed can be run by its name.
+.Pp
+The options are:
+.Bl -tag -width Ds
+.It Fl e Ar statement
+Run a statement, before the script if there is one.
+.It Fl i
+Ask for lines after the script has run.
+.It Fl l Ar module
+Load a module as
+.Ic require
+does, and give it to the global variable of the same name;
+.Fl l Ar g Ns = Ns Ar module
+gives it to the variable
+.Ar g .
+.It Fl E
+Take no notice of the environment variables below.
+.It Fl v
+Print the version.
+.It Fl W
+Turn warnings on.
+.It Fl
+Stop taking options, and run the standard input as a script.
+.El
+.Ss The prompt
+A line that is an expression has its value printed.
+A statement that is not complete goes on after the prompt
+.Ql >> .
+.Pp
+Lines are edited as they are in the shell: with the arrows, Home, End and the
+Ctrl keys, Up and Down for the lines typed before, and Ctrl-R to search them.
+Tab completes the names of variables and of what is in tables, such as
+.Ql string.fo ;
+a second Tab lists what a name could be.
+Ctrl-C gives up what is being typed, or stops what is running.
+Ctrl-D on an empty line ends
+.Nm .
+.Pp
+A variable that is
+.Ic local
+lasts only for its line.
+.Ss Differences
+Modules written in C cannot be loaded, as programs on Pimix do not load
+libraries.
+All else that standard Lua has is there: whole numbers have 64 bits and others
+are double precision, which the processor does in software, so they are slower.
+.Pp
+Functions may call each other about 19000 deep before the error
+.Dq stack overflow ,
+or about 1000 deep on a Pico 2 W before memory runs out.
+.Sh ENVIRONMENT
+.Bl -tag -width LUA_INIT
+.It Ev LUA_INIT
+A statement to run first, or
+.Ql @
+and the file to run first.
+.It Ev LUA_PATH
+Where
+.Ic require
+looks for modules, with ? where the name goes and semicolons between places;
+two semicolons stand for the usual ones, which are
+.Pa /usr/lib/lua
+and the current directory.
+.El
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa ~/.lua_history
+The last 100 lines or so typed at the prompt.
+.El
+.Sh EXIT STATUS
+What the script gives
+.Ic os.exit ;
+otherwise 0, or 1 after an error.
+.Sh EXAMPLES
+Add up the sizes of the files here:
+.Bd -literal -offset indent
+$ ls -l | lua -e 'local n = 0
+> for l in io.lines() do
+>     n = n + (tonumber(l:match("^%-%S+%s+%S+%s+%S+%s+%S+%s+(%d+)")) or 0)
+> end
+> print(n)'
+.Ed
+.Sh SEE ALSO
+.Xr cc 1 ,
+.Xr sh 1
+.Pp
+The reference manual is at https://www.lua.org/manual/5.5.
+.Sh CAVEATS
+Scripts have up to 3 MB of memory, or 128 KB on a Pico 2 W, where Lua itself
+takes about 25 KB of that.
+A script that needs more gets the error
+.Dq not enough memory .

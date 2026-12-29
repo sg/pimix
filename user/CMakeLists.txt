@@ -11,6 +11,23 @@ pimix_program(VI_FILE vi ${VI_SOURCES} HEADERS ${CMAKE_CURRENT_LIST_DIR}/vi/vi.h
     # it prints no fractions, for which printf would be 6 KB larger
     OPTIONS -Wl,--defsym=vfprintf=__i_vfprintf)
 
+# Lua, whose prompt uses the shell's line editor.
+set(LUA ${CMAKE_SOURCE_DIR}/third_party/lua)
+if(NOT EXISTS ${LUA}/lua.c)
+    message(FATAL_ERROR "third_party/lua is missing; run third_party/fetch.sh")
+endif()
+file(GLOB LUA_SOURCES CONFIGURE_DEPENDS ${LUA}/*.c)
+# one is all the others together, and one is for Lua's authors to test it with
+list(FILTER LUA_SOURCES EXCLUDE REGEX "/(onelua|ltests)\\.c$")
+set(LUA_DIR ${CMAKE_CURRENT_LIST_DIR}/lua)
+pimix_program(LUA_FILE lua ${LUA_SOURCES} ${LUA_DIR}/prompt.c ${LUA_DIR}/heap.c
+    ${CMAKE_CURRENT_LIST_DIR}/sh/edit.c ${CMAKE_CURRENT_LIST_DIR}/sh/history.c ${CMAKE_CURRENT_LIST_DIR}/sh/util.c
+    HEADERS ${LUA_DIR}/pimix.h ${SH_HEADERS}
+    OPTIONS -O2 -DLUA_USE_POSIX -D_longjmp=longjmp -D_setjmp=setjmp -DLUA_USER_H=<pimix.h>
+            # as many as fit in the memory it has, so that endless recursion is an error for the script to see
+            -DLUAI_MAXSTACK=20000
+            -I${LUA_DIR} -I${LUA} -Wl,--wrap=sbrk -lm)
+
 # Encrypted connections, with Mbed TLS.
 set(MBEDTLS ${CMAKE_SOURCE_DIR}/third_party/mbedtls)
 if(NOT EXISTS ${MBEDTLS}/library/ssl_tls.c)
@@ -104,10 +121,10 @@ set(EMPTY_DIRECTORIES --dir dev --dir home --dir mnt/fat --dir mnt/ram --dir mnt
     --mode etc/shadow=600 --mode bin/su=4755 --mode bin/passwd=4755)
 add_custom_command(OUTPUT ${PIMIX_BOOTFS}
     COMMAND ${CMAKE_CURRENT_LIST_DIR}/stage.sh ${STAGE} ${CMAKE_CURRENT_LIST_DIR}/root ${PIMIX_BOARD_DIR}
-            ${SBASE_DIR}/bin ${SH_FILE} ${KILO_FILE} ${VI_FILE} ${INIT_FILE} ${TLS_FILE} ${SSH_PROGRAMS} ${FSCK_FILE} ${MKFS_FILE}
+            ${SBASE_DIR}/bin ${SH_FILE} ${KILO_FILE} ${VI_FILE} ${LUA_FILE} ${INIT_FILE} ${TLS_FILE} ${SSH_PROGRAMS} ${FSCK_FILE} ${MKFS_FILE}
             ${BIN_FILES}
     COMMAND ${CMAKE_SOURCE_DIR}/tools/mkbootfs -o ${PIMIX_BOOTFS} ${EMPTY_DIRECTORIES} ${STAGE}
-    DEPENDS ${SH_FILE} ${KILO_FILE} ${VI_FILE} ${INIT_FILE} ${TLS_FILE} ${AUTHORITIES} ${SSH_PROGRAMS} ${FSCK_FILE} ${MKFS_FILE} ${BIN_FILES} ${SBASE_STAMP} ${ROOT_FILES} ${CMAKE_CURRENT_LIST_DIR}/stage.sh
+    DEPENDS ${SH_FILE} ${KILO_FILE} ${VI_FILE} ${LUA_FILE} ${INIT_FILE} ${TLS_FILE} ${AUTHORITIES} ${SSH_PROGRAMS} ${FSCK_FILE} ${MKFS_FILE} ${BIN_FILES} ${SBASE_STAMP} ${ROOT_FILES} ${CMAKE_CURRENT_LIST_DIR}/stage.sh
             ${CMAKE_CURRENT_LIST_DIR}/on-card ${PIMIX_BOARD_DIR}/memory ${PIMIX_BOARD_DIR}/board.cmake ${CMAKE_SOURCE_DIR}/tools/chmem ${CMAKE_SOURCE_DIR}/tools/mkbootfs
     VERBATIM)
 add_custom_target(pimix_bootfs DEPENDS ${PIMIX_BOOTFS})
