@@ -168,8 +168,11 @@ system that you don't want to shut down, use `umount` on mounted file systems be
 Disk writes are initially cached in memory and get flushed to the card within about five seconds, or
 immediately if you run the `sync` command. After a power cut, ext4 on the Pico Plus 2 W recovers from its
 journal at the next boot. With ext2, or on the Pico 2 W, `fsck.ext2` checks the partition and attempts to
-repair it. Either way, files that were being written can be lost. Pimix doesn't currently have `fsck.fat` so if the FAT32
-partition isn't cleanly unmounted you'll need to repair it on a PC.
+repair it. Either way, files that were being written can be lost. The FAT32 partition is
+checked at boot by `fsck.fat` if it wasn't cleanly unmounted. If it finds data that may belong to a damaged
+file, it saves it as `FSCK0000.REC` and so on in the top directory of that partition. Damage that it can't
+safely repair by itself leaves the partition read-only until you unmount it and run `fsck.fat /dev/sd0p1`.
+See `man fsck.fat`.
 
 ## The clock
 
