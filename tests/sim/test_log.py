@@ -146,6 +146,47 @@ class LogTest(LogCase):
         self.start(self.image)
         self.assertIn("fsck.ext2: /dev/sd0p2 was not unmounted cleanly, and has been put right", self.log("messages"))
 
+    @unittest.skipUnless(cards.have_dosfstools(), "mkfs.fat and fsck.fat (dosfstools) are needed")
+    def test_a_check_of_the_fat_partition(self):
+        """All that it says is kept if it is short, else the beginning and the totals, and what stopped it."""
+        cards.fat(self.image, self.first)
+        self.begin()
+        self.command("cd /mnt/fat; for i in 0 1 2 3 4 5 6 7 8 9 10 11; do echo $i > LOG$i.TXT; done; cd; sync")
+        self.sim.close()
+        boot = self.start(self.image)
+        said = [line[len("fsck.fat: "):] for line in self.log("messages") if line.startswith("fsck.fat: ")]
+        self.assertEqual(said[0], "/dev/sd0p1: was not unmounted cleanly; checking it")
+        self.assertRegex(said[-1], "^/dev/sd0p1: 12 files, ")
+        for line in said:
+            self.assertIn(line + "\n", boot)
+        self.command("rm /var/log/messages; sync")
+        self.sim.close()
+
+        with open(self.image, "r+b") as image:
+            image.seek(self.first[0] * cards.SECTOR)
+            data = image.read(8 * 1024 * 1024)
+            for i in range(12):
+                image.seek(self.first[0] * cards.SECTOR + data.index(f"LOG{i}".ljust(8).encode() + b"TXT") + 26)
+                image.write(bytes(2))
+        boot = self.start(self.image)
+        said = [line[len("fsck.fat: "):] for line in self.log("messages") if line.startswith("fsck.fat: ")]
+        self.assertEqual(len(said), 12, said)
+        self.assertIn("LOG0.TXT has a size but no contents: fixed", said[1])
+        self.assertEqual(said[10], "...")
+        self.assertRegex(said[11], "problems put right$")
+        self.assertIn("LOG11.TXT has a size but no contents: fixed\n", boot)
+        self.command("rm /var/log/messages; sync")
+        self.sim.close()
+
+        with open(self.image, "r+b") as image:
+            image.seek(self.first[0] * cards.SECTOR + 11)
+            image.write(b"\xff\xff")
+        self.start(self.image)
+        said = self.log("messages")
+        self.assertIn("fsck.fat: the check of /dev/sd0p1 ended with status 8", said)
+        self.assertTrue(any("the boot sector is damaged" in line for line in said), said)
+        self.assertFalse([line for line in said if line.startswith("fsck.fat: fsck.fat:")])
+
 
 class AccountLogTest(LogCase):
     def ask(self, command, *answers):

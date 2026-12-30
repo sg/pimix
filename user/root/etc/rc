@@ -43,16 +43,16 @@ fi
 # The FAT partition is checked too if it was cut off. Repairs that could lose something are left for whoever
 # uses the card to decide on, and until then it is mounted so that nothing can make it worse.
 fat=/dev/sd0p1
-if grep -q "^$fat[[:space:]]" /etc/fstab; then
-    fsck.fat -p $fat 2> /dev/null
-    case $? in
-    1) logger -t fsck.fat -p daemon.warning "$fat was not unmounted cleanly, and has been put right" ;;
-    4)
-        logger -t fsck.fat -p daemon.err "$fat has errors that -p did not put right"
+checked=0
+if [ -e $fat ] && grep -q "^$fat[[:space:]]" /etc/fstab; then
+    { fsck.fat -p $fat 2> /tmp/fsck.err; echo $? > /tmp/fsck.status; } | tee /tmp/fsck.out
+    read checked < /tmp/fsck.status
+    # a partition with something else on it is no fault to report at every start
+    grep -q 'not a FAT file system' /tmp/fsck.err && [ ! -s /tmp/fsck.out ] && checked=0
+    if [ $checked -eq 4 ]; then
         echo "$fat can be read but not written until fsck.fat has put it right: see man fsck.fat"
         grep "^$fat[[:space:]]" /etc/fstab | while read device directory rest; do mount -r $device $directory; done
-        ;;
-    esac
+    fi
 fi
 mount -a
 
@@ -73,6 +73,16 @@ fi
 if [ -f /mnt/sd/.pimix ]; then
     syslogd &
 fi
+# What the check of the FAT partition said, which waits until now as there can be more of it than is kept
+# for a syslogd that has not started. The last line has the totals.
+if [ $checked -ne 0 ]; then
+    level=daemon.warning
+    [ $checked -eq 1 ] || level=daemon.err
+    { head -n 10 /tmp/fsck.out; [ $(wc -l < /tmp/fsck.out) -le 10 ] || { echo "..."; tail -n 1 /tmp/fsck.out; }; sed 's/^fsck.fat: //' /tmp/fsck.err; } |
+        logger -t fsck.fat -p $level
+    [ $checked -le 4 ] || logger -t fsck.fat -p $level "the check of $fat ended with status $checked"
+fi
+rm -f /tmp/fsck.out /tmp/fsck.err /tmp/fsck.status
 
 # The hardware that a user could spy or play tricks with is for root and the group hw, which
 # "adduser NAME hw" puts a user in: the keys as they are pressed, the screen's pixels, sound,

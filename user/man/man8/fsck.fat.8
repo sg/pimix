@@ -108,6 +108,8 @@ When the system starts,
 .Pa /etc/rc
 runs
 .Ic fsck.fat -p /dev/sd0p1 ,
+has what it says kept in
+.Pa /var/log/messages ,
 and mounts the partition so that it can be read and not written if the
 status is 4.
 .Sh EXAMPLES
